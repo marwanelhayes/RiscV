@@ -17,7 +17,7 @@ package execute_item_pkg;
     import shared_pkg::*;
 
     typedef enum {K_BUBBLE, K_ALU, K_ALUI, K_W, K_WI, K_LOAD, K_STORE, K_BRANCH, K_JAL, K_JALR,
-                  K_LUI, K_AUIPC, K_CSR, K_ECALL, K_EBREAK, K_MRET, K_SRET, K_ILLEGAL, K_NOP, K_FP, K_WFI} ex_kind_t;
+                  K_LUI, K_AUIPC, K_CSR, K_ECALL, K_EBREAK, K_MRET, K_SRET, K_ILLEGAL, K_NOP, K_FP, K_WFI, K_SFENCE, K_AMO} ex_kind_t;
 
     class execute_item extends uvm_sequence_item;
 
@@ -57,8 +57,15 @@ package execute_item_pkg;
         rand logic                                MRetE;
         rand logic                                SRetE;
         rand logic                                WfiE;
+        rand logic                                SFenceVmaE;
+        rand logic                                AmoE;
+        rand amo_op_t                             AmoOpE;
         rand logic                                EcallE;
         rand logic                                EbreakE;
+        rand logic                                FetchExcE;
+        rand exc_cause_t                          FetchExcCauseE;
+        rand logic                                DataExcM;
+        rand exc_cause_t                          DataExcCauseM;
         rand logic                                IllegaleInstructionE;
         rand fpr_t                                RdFE;
         rand logic [FINAL_FLP_WIDTH-1:0]          RD1FE;
@@ -96,7 +103,9 @@ package execute_item_pkg;
         logic [FINAL_DATA_WIDTH-1:0]              CsrOutM;
         logic                                     MemWriteM;
         logic                                     MemReadM;
-        logic                                     TrapIsSet;
+        logic                                     AmoM;
+        amo_op_t                                  AmoOpM;
+        logic                                     TrapIsSet, TrapTakenM, TrapPendingM, SerializeM;
         logic [FINAL_DATA_WIDTH-1:0]              CsrOutPC;
         fpr_t                                     RdFM;
         logic                                     OverflowM;
@@ -111,6 +120,8 @@ package execute_item_pkg;
         logic                                     FPUBusyE;
         logic                                     FPUDoneE;
         logic                                     WfiStallE;
+        logic                                     SatpMode, MStatusSUM, MStatusMXR, TLBFlush;
+        logic [21:0]                              SatpPpn;
 
         // ── Compare masks (set by the predictor on the expected item) ───────
         bit chk_csrout = 1;   // CsrOutM is predictable (not a cycle-counter read)
@@ -125,6 +136,16 @@ package execute_item_pkg;
         static bit wfi_can_wake = 0;
 
         constraint LowResetProb { rst dist {0:=2, 1:=1000}; }
+        // A fetch fault reaches EX as a NOP carrying the fault; a data fault of the M instruction is
+        // a load or store access fault (a free input here: the memory stage is not part of this env)
+        constraint AccessFaults
+        {
+            FetchExcE dist {0:=1, 1:=1};
+            FetchExcE -> (kind == K_NOP);
+            FetchExcCauseE == InstrAccessFault;
+            DataExcM dist {0:=95, 1:=5};
+            DataExcCauseM inside {LoadAccessFault, StoreAccessFault};
+        }
         constraint FreezeProb   { MemStallBit dist {0:=85, 1:=15}; }
         constraint IrqProb
         {
@@ -137,7 +158,7 @@ package execute_item_pkg;
         {
             kind dist {K_BUBBLE := 5, K_ALU := 14, K_ALUI := 10, K_W := 5, K_WI := 4, K_LOAD := 9,
                        K_STORE := 9, K_BRANCH := 10, K_JAL := 4, K_JALR := 5, K_LUI := 3, K_AUIPC := 3,
-                       K_CSR := 9, K_ECALL := 2, K_EBREAK := 1, K_MRET := 3, K_SRET := 2, K_ILLEGAL := 1, K_NOP := 1, K_FP := 8, K_WFI := 2};
+                       K_CSR := 9, K_ECALL := 2, K_EBREAK := 1, K_MRET := 3, K_SRET := 2, K_ILLEGAL := 1, K_NOP := 3, K_FP := 8, K_WFI := 2, K_SFENCE := 4, K_AMO := 4};
             !IS_RV64 -> !(kind inside {K_W, K_WI});
             !wfi_can_wake -> (kind != K_WFI);
         }
@@ -162,7 +183,7 @@ package execute_item_pkg;
             CsrIndexE inside {fflags, frm, fcsr, mstatus, misa, medeleg, mideleg, mie, mtvec, mscratch,
                               mepc, mcause, mtval, mip, mstatush, mcycle, minstret, mcycleh, minstreth,
                               cycle, instret, cycleh, instreth, mvendorid, marchid, mimpid, mhartid,
-                              mcounteren, menvcfg, menvcfgh, time_csr, timeh_csr};
+                              mcounteren, menvcfg, menvcfgh, time_csr, timeh_csr, satp, senvcfg, sstatus};
             CsrOperationE inside {csrrw, csrrs, csrrc, csrrwi, csrrsi, csrrci};
             // frm keeps a valid rounding mode (an invalid dynamic frm is a known B9.1 gap)
             (CsrAccessE && (CsrIndexE inside {frm, fcsr})) -> (CsrOperationE inside {csrrs, csrrc}) && (Rs1E == zero);
@@ -178,7 +199,8 @@ package execute_item_pkg;
             raw_index inside {12'hB03, 12'hB1F, 12'h323, 12'h320, 12'h7C0, 12'h180, 12'h100, 12'h200};
         }
         function void post_randomize();
-            if(raw_csr) CsrIndexE = csr_index_t'(raw_index);
+            if(raw_csr)
+                CsrIndexE = csr_index_t'(raw_index);
         endfunction
         // EX controls per kind, as the decoder produces them
         constraint Controls
@@ -189,29 +211,34 @@ package execute_item_pkg;
             JalrE    == (kind == K_JALR);
             AuipcE   == (kind == K_AUIPC);
             WordOpE  == (kind inside {K_W, K_WI});
-            MemReadE == (kind == K_LOAD);
-            MemWriteE == (kind == K_STORE);
+            // LR only reads, SC only writes, AMO* read and write (opcode_decoder AMO)
+            MemReadE == ((kind == K_LOAD) || ((kind == K_AMO) && (AmoOpE != AMO_SC)));
+            MemWriteE == ((kind == K_STORE) || ((kind == K_AMO) && (AmoOpE != AMO_LR)));
+            AmoE == (kind == K_AMO);
+            (kind != K_AMO) -> (AmoOpE == AMO_ADD);
             CsrAccessE == (kind == K_CSR);
             EcallE   == (kind == K_ECALL);
             EbreakE  == (kind == K_EBREAK);
             MRetE    == (kind == K_MRET);
             SRetE    == (kind == K_SRET);
             WfiE     == (kind == K_WFI);
+            SFenceVmaE == (kind == K_SFENCE);
             IllegaleInstructionE == (kind == K_ILLEGAL);
             FPUValidE == (kind == K_FP);
-            RegWriteE == ((kind inside {K_ALU, K_ALUI, K_W, K_WI, K_LOAD, K_JAL, K_JALR, K_LUI, K_AUIPC, K_CSR}) ||
+            RegWriteE == ((kind inside {K_ALU, K_ALUI, K_W, K_WI, K_LOAD, K_JAL, K_JALR, K_LUI, K_AUIPC, K_CSR, K_AMO}) ||
                           ((kind == K_FP) && (MoveOperationE == FPUToReg)));
             FPURegWriteE == ((kind == K_FP) && (MoveOperationE != FPUToReg));
-            ALUSrcE == (kind inside {K_ALUI, K_WI, K_LOAD, K_STORE, K_JAL, K_JALR, K_LUI, K_AUIPC});
-            SelectorE == ((kind == K_LOAD) ? MemToReg : (kind inside {K_JAL, K_JALR}) ? PCToReg :
+            ALUSrcE == (kind inside {K_ALUI, K_WI, K_LOAD, K_STORE, K_JAL, K_JALR, K_LUI, K_AUIPC, K_AMO});
+            SelectorE == ((kind inside {K_LOAD, K_AMO}) ? MemToReg : (kind inside {K_JAL, K_JALR}) ? PCToReg :
                           (kind == K_CSR) ? CSRToReg : ALUToReg);
             (kind inside {K_LOAD, K_STORE, K_JAL, K_JALR, K_LUI, K_AUIPC, K_BUBBLE, K_NOP,
-                          K_CSR, K_ECALL, K_EBREAK, K_MRET, K_SRET, K_ILLEGAL, K_FP, K_WFI}) -> ALUControlE == ADD;
+                          K_CSR, K_ECALL, K_EBREAK, K_MRET, K_SRET, K_ILLEGAL, K_FP, K_WFI, K_SFENCE, K_AMO}) -> ALUControlE == ADD;
             (kind == K_BRANCH) -> (ALUControlE == ((funct3E[2:1] == 2'b11) ? SLTU : SUB));
             (kind == K_BRANCH) -> !(funct3E inside {3'b010, 3'b011});
             (kind == K_LOAD)   -> (funct3E inside {3'b000, 3'b001, 3'b010, 3'b100, 3'b101}) ||
                                   (IS_RV64 && (funct3E inside {3'b011, 3'b110}));
             (kind == K_STORE)  -> (funct3E inside {3'b000, 3'b001, 3'b010}) || (IS_RV64 && (funct3E == 3'b011));
+            (kind == K_AMO)    -> (SignImmE == 0) && ((funct3E == 3'b010) || (IS_RV64 && (funct3E == 3'b011)));
             (kind == K_W)      -> (ALUControlE inside {ADD, SUB, SLL, SRL, SRA, MUL, DIV, DIVU, REM, REMU});
             (kind == K_WI)     -> (ALUControlE inside {ADD, SLL, SRL, SRA});
             (kind == K_ALUI)   -> !(ALUControlE inside {SUB, MUL, MULH, MULHSU, MULHU, DIV, DIVU, REM, REMU});
@@ -255,14 +282,23 @@ package execute_item_pkg;
                 return 1'b0;
             end
             ok = super.do_compare(rhs, comparer);
-            // Combinational EX outputs
+            // EX and M combinational outputs
             ok &= chk("PCSrcE", PCSrcE, e.PCSrcE) & chk("TrapIsSet", TrapIsSet, e.TrapIsSet);
+            ok &= chk("TrapTakenM", TrapTakenM, e.TrapTakenM) & chk("TrapPendingM", TrapPendingM, e.TrapPendingM);
+            ok &= chk("SerializeM", SerializeM, e.SerializeM);
             ok &= chk("WfiStallE", WfiStallE, e.WfiStallE);
-            if(e.PCSrcE)    ok &= chk("PCTargetE", PCTargetE, e.PCTargetE);
-            if(e.TrapIsSet) ok &= chk("CsrOutPC", CsrOutPC, e.CsrOutPC);
+            ok &= chk("TLBFlush", TLBFlush, e.TLBFlush);
+            ok &= chk("SatpMode", SatpMode, e.SatpMode) & chk("SatpPpn", SatpPpn, e.SatpPpn);
+            ok &= chk("MStatusSUM", MStatusSUM, e.MStatusSUM) & chk("MStatusMXR", MStatusMXR, e.MStatusMXR);
+            if(e.PCSrcE)
+                ok &= chk("PCTargetE", PCTargetE, e.PCTargetE);
+            if(e.TrapIsSet)
+                ok &= chk("CsrOutPC", CsrOutPC, e.CsrOutPC);
             // EX/MEM register
             ok &= chk("ValidM", ValidM, e.ValidM) & chk("RegWriteM", RegWriteM, e.RegWriteM);
             ok &= chk("MemWriteM", MemWriteM, e.MemWriteM) & chk("MemReadM", MemReadM, e.MemReadM);
+            ok &= chk("AmoM", AmoM, e.AmoM);
+            ok &= chk("AmoOpM", AmoOpM, e.AmoOpM);
             ok &= chk("FPURegWriteM", FPURegWriteM, e.FPURegWriteM);
             if(e.ValidM)
             begin
@@ -306,7 +342,17 @@ package execute_item_pkg;
             this.CsrOutM = o.CsrOutM;
             this.MemWriteM = o.MemWriteM;
             this.MemReadM = o.MemReadM;
+            this.AmoM = o.AmoM;
+            this.AmoOpM = o.AmoOpM;
             this.TrapIsSet = o.TrapIsSet;
+            this.TrapTakenM = o.TrapTakenM;
+            this.TrapPendingM = o.TrapPendingM;
+            this.SerializeM = o.SerializeM;
+            this.TLBFlush = o.TLBFlush;
+            this.SatpMode = o.SatpMode;
+            this.SatpPpn = o.SatpPpn;
+            this.MStatusSUM = o.MStatusSUM;
+            this.MStatusMXR = o.MStatusMXR;
             this.CsrOutPC = o.CsrOutPC;
             this.RdFM = o.RdFM;
             this.OverflowM = o.OverflowM;
@@ -361,8 +407,15 @@ package execute_item_pkg;
             this.MRetE = o.MRetE;
             this.SRetE = o.SRetE;
             this.WfiE = o.WfiE;
+            this.SFenceVmaE = o.SFenceVmaE;
+            this.AmoE = o.AmoE;
+            this.AmoOpE = o.AmoOpE;
             this.EcallE = o.EcallE;
             this.EbreakE = o.EbreakE;
+            this.FetchExcE = o.FetchExcE;
+            this.FetchExcCauseE = o.FetchExcCauseE;
+            this.DataExcM = o.DataExcM;
+            this.DataExcCauseM = o.DataExcCauseM;
             this.IllegaleInstructionE = o.IllegaleInstructionE;
             this.RdFE = o.RdFE;
             this.RD1FE = o.RD1FE;

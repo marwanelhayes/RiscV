@@ -9,7 +9,7 @@
 //   - Run the multi-cycle divider (DIV/DIVU/REM/REMU) and hold EX while it works
 //   - Handle branch evaluation and jump targets
 //   - Perform data forwarding from later pipeline stages
-//   - Manage CSR read/write operations and take traps in the same cycle
+//   - Commit CSR operations, traps and returns for the instruction in MEM
 //   - Compute memory addresses for loads/stores and the JALR target
 //   - Run RV64 word operations (OP-32 / OP-IMM-32) when DATA_WIDTH = 64
 //
@@ -37,6 +37,10 @@ module execute_stage
 
     // ── EX/MEM register inputs ────────────────────────────────────────────────
     input ValidE,                              // ID/EX holds a real instruction
+    input FetchExcE,                           // ID/EX holds a fetch access fault
+    input exc_cause_t FetchExcCauseE,          // Cause of that fault
+    input DataExcM,                            // M instruction takes a data access fault
+    input exc_cause_t DataExcCauseM,           // Cause of that fault
     input signed [DATA_WIDTH-1:0] RD1E,        // GPR rs1 value
     input signed [DATA_WIDTH-1:0] RD2E,        // GPR rs2 value
     input signed [DATA_WIDTH-1:0] SignImmE,    // Sign-extended immediate
@@ -90,6 +94,7 @@ module execute_stage
     input EcallE,                              // ECALL instruction flag
     input EbreakE,                             // EBREAK instruction flag
     input WfiE,                                // WFI instruction flag
+    input SFenceVmaE,                          // SFENCE.VMA instruction flag
     input IllegaleInstructionE,                // Illegal instruction flag
 
     // ── FPR inputs from decode stage ─────────────────────────────────────────
@@ -130,6 +135,9 @@ module execute_stage
 
     // ── Trap and CSR outputs ────────────────────────────────────────────────
     output logic TrapIsSet,                         // Trap/MRET redirect this cycle
+    output logic TrapTakenM,                        // Squash the trapping M instruction
+    output logic TrapPendingM,                      // Suppress its memory side effects before commit
+    output logic SerializeM,                         // Refetch after a committed CSR instruction, WFI or SFENCE.VMA
     output logic [DATA_WIDTH-1:0] CsrOutPC,          // Trap vector or mepc
 
     // ── FPU outputs to memory stage ─────────────────────────────────────────
@@ -146,6 +154,15 @@ module execute_stage
     output logic FPUBusyE,                          // FPU busy flag
     output logic FPUDoneE,                          // FPU result valid this cycle
     output logic DivWaitE,                          // Divide in EX, result not ready
+    output priv_mode_t PrivMode,
+    output priv_mode_t DataMode,
+    output logic [7:0] PmpCfg [PMP_ENTRIES],
+    output logic [PMP_ADDR_W-1:0] PmpAddr [PMP_ENTRIES],
+    output logic SatpMode,                          // satp.MODE (Sv32)
+    output logic [21:0] SatpPpn,                    // satp.PPN
+    output logic MStatusSUM,                        // mstatus.SUM
+    output logic MStatusMXR,                        // mstatus.MXR
+    output logic TLBFlush,                          // Flush both TLBs
     output logic WfiStallE                          // Hold EX after WFI until an interrupt is pending
 );
 
@@ -162,15 +179,22 @@ module execute_stage
     logic signed [DATA_WIDTH-1:0] ResultM;            // Value the M instruction will write
     logic branch_true;
     logic TakenE;                                     // Branch/jump is taken
-    logic Commit;                                     // EX instruction advances this cycle
-    logic TrapTaken;                                  // EX instruction is squashed by a trap
-    priv_mode_t PrivModeE;                            // Current privilege mode
-    traps_t TrapsE;
-    logic [DATA_WIDTH-1:0] TvalE;                     // Trap value of the exception
+    logic AdvanceE;                                   // EX instruction advances this cycle
+    logic ExcValidE, ExcValidM;
+    exc_cause_t ExcCauseE, ExcCauseM;
+    logic [DATA_WIDTH-1:0] ExcTvalE, ExcTvalM;
+    logic CsrAccessM, MRetM, SRetM, WfiM, SFenceVmaM, FpOpM;
+    csr_t CsrOperationM;
+    csr_index_t CsrIndexM;
+    gpr_t Rs1M;
+    logic [DATA_WIDTH-1:0] CsrInM;
+    logic ExternalInterruptM, TimerInterruptM, SoftwareInterruptM, SExternalInterruptM;
+    logic IrqPendingM;
     logic [FLP_WIDTH-1:0] FPUInAE,FPUInBE, FPUInAETemp;
     logic [FLP_WIDTH-1:0] FPUResultE;
     logic FPUOverflowE, FPUUnderflowE, FPUNaNE, FPUInfE, FPUZeroE, FPUInvalidDivE;
-    logic [DATA_WIDTH-1:0] CsrReadE;
+    logic [FLP_WIDTH-1:0] HeldFPUOutW;
+    logic UseHeldFpAE, UseHeldFpBE;
     logic [DATA_WIDTH-1:0] PCE;
     logic [DATA_WIDTH-1:0] AddressE;                  // Load/store address
     logic DivE;                                       // Valid divide/remainder in EX
@@ -194,10 +218,10 @@ module execute_stage
     (
         .clk(clk),
         .rst(rst),
-        .valid(FPUValidE & ValidE & !FPUDoneE),
+        .valid(FPUValidE & ValidE & !FPUDoneE & !ValidM),
         .hold(StallE),                // A freeze in the done cycle keeps the result
         .InA(FPUInAE),
-        .InB(FPUInBE),
+        .InB(UseHeldFpBE ? HeldFPUOutW : FPUInBE),
         .round_mode(ActualRoundMode),
         .operation(FPUControlE),
         .Overflow(FPUOverflowE),
@@ -224,7 +248,7 @@ module execute_stage
     (
         .clk(clk),
         .rst(rst),
-        .start(DivE),
+        .start(DivE && !ValidM),
         .hold(StallE),                // A freeze in the done cycle keeps the result
         .done(DivDoneE),
         .sign(ALUControlE inside {DIV, REM}),
@@ -297,33 +321,79 @@ module execute_stage
     (
         .clk(clk),
         .rst(rst),
-        .CsrOperation(CsrOperationE),
-        .Rs(Rs1E),
-        .Traps(TrapsE),
-        .mret(MRetE),
-        .sret(SRetE),
-        .Wfi(WfiE),
-        .FpOp(FPUValidE),
-        .FpRegWrite(FPUValidE && FPURegWriteE),
+        .CsrOperation(CsrOperationM),
+        .Rs(Rs1M),
+        .ExcValid(ExcValidM || DataExcM),
+        .ExcCause(ExcValidM ? ExcCauseM : DataExcCauseM),
+        .mret(MRetM),
+        .sret(SRetM),
+        .Wfi(WfiM),
+        .SfenceVma(SFenceVmaM),
+        .FpOp(FpOpM),
+        .FpRegWrite(FpOpM && FPURegWriteM),
         .MTime(MTime),
-        .PC(PCE),
-        .Address(TvalE),
-        .CsrAccess(CsrAccessE),
-        .Commit(Commit),
-        .ExternalInterrupt(ExternalInterrupt),
-        .TimerInterrupt(TimerInterrupt),
-        .SoftwareInterrupt(SoftwareInterrupt),
-        .SExternalInterrupt(SExternalInterrupt),
-        .CsrIn($unsigned(SrcAE)),
-        .CsrIndex(CsrIndexE),
+        .PC(PCPlus4M - DATA_WIDTH'(4)),
+        .Address(ExcValidM ? ExcTvalM : ALUOutM),
+        .CsrAccess(CsrAccessM),
+        .Commit(ValidM && !StallM),
+        .ExternalInterrupt(ExternalInterruptM),
+        .TimerInterrupt(TimerInterruptM),
+        .SoftwareInterrupt(SoftwareInterruptM),
+        .SExternalInterrupt(SExternalInterruptM),
+        .CsrIn(CsrInM),
+        .CsrIndex(CsrIndexM),
         .CsrOutPC(CsrOutPC),
-        .CsrOut(CsrReadE),
+        .CsrOut(CsrOutM),
         .TrapIsSet(TrapIsSet),
-        .TrapTaken(TrapTaken),
+        .TrapTaken(TrapTakenM),
+        .InterruptPending(IrqPendingM),
         .RoundingMode(DynRoundMode),
-        .PrivMode(PrivModeE),
+        .PrivMode(PrivMode),
+        .DataMode(DataMode),
+        .PmpCfg(PmpCfg),
+        .PmpAddr(PmpAddr),
+        .SatpMode(SatpMode),
+        .SatpPpn(SatpPpn),
+        .MStatusSUM(MStatusSUM),
+        .MStatusMXR(MStatusMXR),
+        .TLBFlush(TLBFlush),
         .WfiStall(WfiStallE)
     );
+
+    assign TrapPendingM = ExcValidM || IrqPendingM;
+    assign SerializeM = ValidM && !StallM && !TrapIsSet && (CsrAccessM || WfiM || SFenceVmaM);
+
+    // Sample before any D-cache request. Bubbles still sample the lines to wake WFI.
+    always_ff @(posedge clk or negedge rst)
+    begin
+        if (!rst)
+            {ExternalInterruptM, TimerInterruptM, SoftwareInterruptM, SExternalInterruptM} <= '0;
+        else if (!StallM)
+            {ExternalInterruptM, TimerInterruptM, SoftwareInterruptM, SExternalInterruptM} <=
+                {ExternalInterrupt, TimerInterrupt, SoftwareInterrupt, SExternalInterrupt};
+    end
+
+    // A delayed FP issue still needs a forwarded WB operand after its producer leaves WB.
+    always_ff @(posedge clk or negedge rst)
+    begin
+        if (!rst)
+        begin
+            UseHeldFpAE <= 1'b0;
+            UseHeldFpBE <= 1'b0;
+            HeldFPUOutW <= '0;
+        end
+        else
+        begin
+            UseHeldFpAE <= 1'b0;
+            UseHeldFpBE <= 1'b0;
+            if (ValidM && !StallM && ValidE && FPUValidE && !FPUDoneE && !TrapIsSet && !SerializeM)
+            begin
+                UseHeldFpAE <= (ForwardFloatingAE == 2'b01);
+                UseHeldFpBE <= (ForwardFloatingBE == 2'b01);
+                HeldFPUOutW <= FPUOutW;
+            end
+        end
+    end
 
     always_ff @(posedge clk or negedge rst)
     begin
@@ -342,7 +412,19 @@ module execute_stage
             RdM <= zero;
             funct3M <= 0;
             PCPlus4M <= 0;
-            CsrOutM <= 0;
+            ExcValidM <= 0;
+            ExcCauseM <= InstrAddrMisaligned;
+            ExcTvalM <= '0;
+            CsrAccessM <= 0;
+            CsrOperationM <= system;
+            CsrIndexM <= csr_index_t'(0);
+            CsrInM <= '0;
+            Rs1M <= zero;
+            MRetM <= 0;
+            SRetM <= 0;
+            WfiM <= 0;
+            SFenceVmaM <= 0;
+            FpOpM <= 0;
             RdFM <= f0;
             FPUOutM <= 0;
             FPURegWriteM <= 0;
@@ -369,7 +451,19 @@ module execute_stage
             RdM <= zero;
             funct3M <= 0;
             PCPlus4M <= 0;
-            CsrOutM <= 0;
+            ExcValidM <= 0;
+            ExcCauseM <= InstrAddrMisaligned;
+            ExcTvalM <= '0;
+            CsrAccessM <= 0;
+            CsrOperationM <= system;
+            CsrIndexM <= csr_index_t'(0);
+            CsrInM <= '0;
+            Rs1M <= zero;
+            MRetM <= 0;
+            SRetM <= 0;
+            WfiM <= 0;
+            SFenceVmaM <= 0;
+            FpOpM <= 0;
             RdFM <= f0;
             FPUOutM <= 0;
             FPURegWriteM <= 0;
@@ -396,7 +490,19 @@ module execute_stage
             RdM <= RdE;
             funct3M <= funct3E;
             PCPlus4M <= PCPlus4E;
-            CsrOutM <= CsrReadE;
+            ExcValidM <= ExcValidE;
+            ExcCauseM <= ExcCauseE;
+            ExcTvalM <= ExcTvalE;
+            CsrAccessM <= CsrAccessE;
+            CsrOperationM <= CsrOperationE;
+            CsrIndexM <= CsrIndexE;
+            CsrInM <= SrcAE;
+            Rs1M <= Rs1E;
+            MRetM <= MRetE;
+            SRetM <= SRetE;
+            WfiM <= WfiE;
+            SFenceVmaM <= SFenceVmaE;
+            FpOpM <= FPUValidE;
             RdFM <= RdFE;
             FPUOutM <= FPUResultE;
             FPURegWriteM <= FPURegWriteE;
@@ -468,64 +574,59 @@ module execute_stage
         PCE = PCPlus4E - DATA_WIDTH'(4);
         PCTargetE = JalrE ? {AddressE[DATA_WIDTH-1:1], 1'b0} : PCBranchE;
         TakenE = (BranchE & branch_true) | JumpE;
-        Commit = ValidE && !StallE;
-        PCSrcE = Commit && TakenE && !TrapTaken;
+        AdvanceE = ValidE && !StallE;
     end
 
-    assign FenceIStartE = Commit && FenceIE && !TrapIsSet;
+    assign PCSrcE = AdvanceE && TakenE && !ExcValidE;
+    assign FenceIStartE = AdvanceE && FenceIE && !TrapIsSet && !SerializeM;
 
 
     // ─── Synchronous exceptions of the EX instruction ───────────────────────
     always_comb
     begin
-        TrapsE = NoTraps;
-        TvalE = '0;
-        if(IllegaleInstructionE)
+        ExcValidE = 1'b1;
+        ExcCauseE = InstrAddrMisaligned;
+        ExcTvalE = '0;
+        if(FetchExcE)
         begin
-            TrapsE = IllegalInstructionOrHypervisorSoftwareInterrupt;
+            ExcCauseE = FetchExcCauseE;
+            ExcTvalE = PCE;
         end
+        else if(IllegaleInstructionE)
+            ExcCauseE = IllegalInstr;
         else if(TakenE && PCTargetE[1])
-        begin
-            TrapsE = InstructionAddressMisalignedOrUserSoftwareInterrupt;
-            TvalE = PCTargetE;
-        end
+            ExcTvalE = PCTargetE;
         else if(EbreakE)
-        begin
-            TrapsE = BreakpointOrMachineSoftwareInterrupt;
-        end
+            ExcCauseE = Breakpoint;
         else if(EcallE)
         begin
-            case(PrivModeE)
-                UserMode:       TrapsE = EcallUOrUserExternalInterrupt;
-                SupervisorMode: TrapsE = EcallSOrSupervisorExternalInterrupt;
-                default:        TrapsE = EcallMOrMachineExternalInterrupt;
+            case(PrivMode)
+                UserMode:       ExcCauseE = EcallU;
+                SupervisorMode: ExcCauseE = EcallS;
+                default:        ExcCauseE = EcallM;
             endcase
         end
-        else if(MemReadE && !MemWriteE)                   // AMO* (read + write) traps as a store
+        else if(MemReadE || MemWriteE)
         begin
-            if(((load_store_t'(funct3E) == HW) || (load_store_t'(funct3E) == HWU)) && AddressE[0])
-                TrapsE = LoadAddressMisalignedOrUserSoftwareInterrupt;
-            else if(((load_store_t'(funct3E) == W) || (load_store_t'(funct3E) == WU)) && (|AddressE[1:0]))
-                TrapsE = LoadAddressMisalignedOrUserSoftwareInterrupt;
-            else if((load_store_t'(funct3E) == D) && (|AddressE[2:0]))
-                TrapsE = LoadAddressMisalignedOrUserSoftwareInterrupt;
-            TvalE = AddressE;
+            // AMOs read and write, so a misaligned AMO takes the store exception.
+            ExcCauseE = MemWriteE ? StoreAddrMisaligned : LoadAddrMisaligned;
+            ExcTvalE = AddressE;
+            case(load_store_t'(funct3E))
+                HW:      ExcValidE = AddressE[0];
+                HWU:     ExcValidE = !MemWriteE && AddressE[0];
+                W:       ExcValidE = |AddressE[1:0];
+                WU:      ExcValidE = !MemWriteE && (|AddressE[1:0]);
+                D:       ExcValidE = |AddressE[2:0];
+                default: ExcValidE = 1'b0;
+            endcase
         end
-        else if(MemWriteE)
-        begin
-            if((load_store_t'(funct3E) == HW) && AddressE[0])
-                TrapsE = StoreAddressMisalignedOrHyperVisorTimerInterrupt;
-            else if((load_store_t'(funct3E) == W) && (|AddressE[1:0]))
-                TrapsE = StoreAddressMisalignedOrHyperVisorTimerInterrupt;
-            else if((load_store_t'(funct3E) == D) && (|AddressE[2:0]))
-                TrapsE = StoreAddressMisalignedOrHyperVisorTimerInterrupt;
-            TvalE = AddressE;
-        end
+        else
+            ExcValidE = 1'b0;
     end
 
     always_comb
     begin
-        FPUInAE = FPUInAETemp;
+        FPUInAE = UseHeldFpAE ? HeldFPUOutW : FPUInAETemp;
         if(MoveOperationE == RegToFPU)
             FPUInAE = SrcAE[FLP_WIDTH-1:0];
     end

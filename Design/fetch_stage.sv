@@ -5,6 +5,10 @@
 //
 // Responsibilities:
 //   - Fetch instructions through the I-cache using PC (XLEN wide)
+//   - Translate PC through the ITLB in S/U mode when satp.MODE = Sv32; a miss
+//     asks the shared walker (memory_stage) and fetches nothing
+//   - Check the physical fetch address against PMP and RAM (access fault) and
+//     carry fetch page/access faults down the pipeline with a NOP
 //   - Select the 32-bit instruction inside a 64-bit word when XLEN = 64
 //   - Compute next sequential PC (PC + 4)
 //   - Handle pipeline stalls and flushes from hazard unit
@@ -13,6 +17,8 @@
 // Instantiates:
 //   - pc_adder: calculates PC+4
 //   - cache: L1 instruction cache
+//   - tlb: instruction TLB
+//   - pmp: fetch PMP check
 // =============================================================================
 import shared_pkg::*;
 
@@ -33,6 +39,24 @@ module fetch_stage
 
     // ── Program counter from previous stage ──────────────────────────────────
     input [DATA_WIDTH-1:0] PCF,
+    input priv_mode_t PrivMode,
+    input logic [7:0] PmpCfg [PMP_ENTRIES],
+    input logic [PMP_ADDR_W-1:0] PmpAddr [PMP_ENTRIES],
+
+    // ── Translation (Sv32) ───────────────────────────────────────────────────
+    input logic SatpMode,                        // satp.MODE = Sv32
+    input logic MStatusSUM,                      // mstatus.SUM
+    input logic MStatusMXR,                      // mstatus.MXR
+    input logic TLBFlush,                        // SFENCE.VMA or satp write
+    input logic RefillI,                         // Walker refills the ITLB
+    input logic [19:0] RefillVPN,
+    input logic [21:0] RefillPPN,
+    input logic RefillMega,
+    input logic [5:0] RefillFlags,               // {D, A, U, X, W, R}
+    input logic FaultI,                          // Held walk fault for the fetch side
+    input logic FaultAccI,                       // ... is an access fault (else page fault)
+    output logic ITLBMissF,                      // Fetch needs a walk
+    output logic FaultClearI,                    // Drop the held walk fault
 
     // ── Pipeline control from hazard unit ────────────────────────────────────
     input StallD,      // Stall the pipeline (hold current state)
@@ -45,6 +69,8 @@ module fetch_stage
     output logic [DATA_WIDTH-1:0] PCPlus4D,      // PC+4 for current instruction
     output logic [INSTR_WIDTH-1:0] InstructionD, // Fetched instruction
     output logic ValidD,                         // IF/ID holds a real instruction
+    output logic FetchExcD,                      // IF/ID holds a fetch page or access fault
+    output exc_cause_t FetchExcCauseD,           // Cause of that fault
 
     // ── Outputs to previous stage ────────────────────────────────────────────
     output wire [DATA_WIDTH-1:0] PCPlus4F,        // PC+4 for next fetch address
@@ -89,10 +115,18 @@ module fetch_stage
 );
 
     localparam logic [INSTR_WIDTH-1:0] NOP = 32'h00_00_00_13;    // ADDI x0, x0, 0
+    localparam int PA_W = (DATA_WIDTH == 64) ? 64 : 34;          // Physical address (Sv32: 34 bits)
 
     // ─── Internal wires – instruction fetch ───────────────────────────────────
     logic [DATA_WIDTH-1:0] CacheWordF;     // Word returned by the I-cache
     logic [INSTR_WIDTH-1:0] InstructionF;  // Instruction at PCF (combinational)
+    logic FetchExcF;                       // Fetch page or access fault
+    logic FetchPageF;                      // ... is a page fault
+    logic FetchPmpAllow;
+    logic TranslateF;                      // PCF is a virtual address
+    logic ITLBHit, ITLBPageFault;
+    logic [33:0] ITLBPAddr;
+    logic [PA_W-1:0] PAddrF;               // Physical fetch address
 
     // A DATA_WIDTH word holds DATA_WIDTH/32 instructions; PCF picks one.
     generate
@@ -111,6 +145,52 @@ module fetch_stage
             end
         end:gen_word
     endgenerate
+
+    // ─── Fetch translation (ITLB) ─────────────────────────────────────────────
+    tlb #(.DATA_WIDTH(DATA_WIDTH)) ITLB
+    (
+        .clk(clk),
+        .rst(rst),
+        .VAddr(PCF),
+        .IsFetch(1'b1),
+        .IsStore(1'b0),
+        .Mode(PrivMode),
+        .Sum(MStatusSUM),
+        .Mxr(MStatusMXR),
+        .TLBHit(ITLBHit),
+        .PAddr(ITLBPAddr),
+        .PageFault(ITLBPageFault),
+        .RefillEn(RefillI),
+        .RefillVPN(RefillVPN),
+        .RefillPPN(RefillPPN),
+        .RefillMega(RefillMega),
+        .RefillFlags(RefillFlags),
+        .FlushAll(TLBFlush)
+    );
+
+    assign TranslateF  = SatpMode && (PrivMode != MachineMode);
+    assign PAddrF      = TranslateF ? PA_W'(ITLBPAddr) : PA_W'(PCF);
+    assign ITLBMissF   = TranslateF && !ITLBHit && !FaultI;
+    // Kept until a redirect: every later fetch is younger and is flushed with the faulting one
+    assign FaultClearI = FlushD;
+
+    // ─── Fetch PMP (physical address) ─────────────────────────────────────────
+    pmp #(.DATA_WIDTH(DATA_WIDTH)) FetchPmp
+    (
+        .PAddr(PMP_PA_W'(PAddrF)),
+        .Double(1'b0),
+        .IsFetch(1'b1),
+        .IsStore(1'b0),
+        .Mode(PrivMode),
+        .PmpCfg(PmpCfg),
+        .PmpAddr(PmpAddr),
+        .Allow(FetchPmpAllow)
+    );
+    // A walk fault or a page fault beats the PMP/RAM check of the final address (Spike order)
+    assign FetchPageF = (TranslateF && ITLBHit && ITLBPageFault) || (FaultI && !FaultAccI);
+    assign FetchExcF  = FetchPageF ||
+                        (FaultI && FaultAccI) ||
+                        ((!TranslateF || ITLBHit) && (!FetchPmpAllow || (PAddrF >> ADDR_WIDTH) != 0));
 
     // ─── fetch_stage: PC+4 calculation ───────────────────────────────────────
     pc_adder #(.ADDR_WIDTH(DATA_WIDTH)) P1 
@@ -132,11 +212,11 @@ module fetch_stage
                     
         .clk(clk),
         .rst(rst),
-        .CPUAddr(PCF[ADDR_WIDTH-1:0]),
+        .CPUAddr(PAddrF[ADDR_WIDTH-1:0]),
         .CPUWriteData('0),
         .CPUByteEn('0),
         .CPUWriteEn(1'b0),
-        .CPUReadEn(!FenceIM),
+        .CPUReadEn(!FenceIM && !ITLBMissF && !FetchExcF),
         .CPUFlushAll(1'b0),
         .CPUFlushDone(),
         .CPUInvalidateAll(CPUInvalidateAll),
@@ -178,18 +258,23 @@ module fetch_stage
             PCPlus4D <= '0;
             InstructionD <= NOP;                // Bubble
             ValidD <= 1'b0;
+            FetchExcD <= 1'b0;
+            FetchExcCauseD <= InstrAccessFault;
         end
         else if(FlushD)
         begin
             PCPlus4D <= '0;
             InstructionD <= NOP;                // Flush with a bubble
             ValidD <= 1'b0;
+            FetchExcD <= 1'b0;
         end
         else if(!StallD)
         begin
             PCPlus4D <= PCPlus4F;                // Latch PC+4 on valid cycle
-            InstructionD <= InstructionF;        // Latch fetched instruction
+            InstructionD <= FetchExcF ? NOP : InstructionF;  // A faulting fetch carries a NOP
             ValidD <= 1'b1;
+            FetchExcD <= FetchExcF;
+            FetchExcCauseD <= FetchPageF ? InstrPageFault : InstrAccessFault;
         end
     end
 

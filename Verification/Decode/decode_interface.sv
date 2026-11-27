@@ -17,6 +17,8 @@ interface decode_interface
     logic [FINAL_DATA_WIDTH-1:0]           PCPlus4D;
     logic [INSTR_WIDTH-1:0]                InstructionD;
     logic                                  ValidD;
+    logic                                  FetchExcD, FetchExcE;
+    exc_cause_t                            FetchExcCauseD, FetchExcCauseE;
     gpr_t                                  RdW;
     logic                                  FlushE;
     logic                                  StallE;
@@ -41,7 +43,7 @@ interface decode_interface
     logic                                  MemWriteE, MemReadE, BranchE, CsrAccessE, ALUSrcE, AuipcE, WordOpE;
     logic                                  AmoE;
     amo_op_t                               AmoOpE;
-    logic                                  EcallE, EbreakE, MRetE, SRetE, WfiE, IllegaleInstructionE;
+    logic                                  EcallE, EbreakE, MRetE, SRetE, WfiE, SFenceVmaE, IllegaleInstructionE;
     fpr_t                                  RdFE;
     logic [FINAL_FLP_WIDTH-1:0]            RD1FE, RD2FE;
     fpu_operation_t                        FPUControlE;
@@ -53,24 +55,27 @@ interface decode_interface
 
     clocking mck @(posedge clk);
         default input #1step output #CLK;
+        output FetchExcD, FetchExcCauseD;
+        input  FetchExcE, FetchExcCauseE;
         output rst, PCPlus4D, InstructionD, ValidD, RdW, FlushE, StallE, RegWriteW, ResultW, RdFW;
         output FPUOutW, FPURegWriteW;
         input  Rs1E, Rs2E, Rs1D, Rs2D, RdE, ValidE, JumpE, JalrE, ALUControlE, CsrOperationE;
         input  RD1E, RD2E, SignImmE, PCBranchE, CsrIndexE, funct3E, PCPlus4E;
         input  RegWriteE, SelectorE, MemWriteE, MemReadE, BranchE, CsrAccessE, ALUSrcE, AuipcE, WordOpE, AmoE, AmoOpE;
-        input  EcallE, EbreakE, MRetE, SRetE, WfiE, IllegaleInstructionE;
+        input  EcallE, EbreakE, MRetE, SRetE, WfiE, SFenceVmaE, IllegaleInstructionE;
         input  RdFE, RD1FE, RD2FE, FPUControlE, RoundModeE, FPURegWriteE;
         input  MoveOperationE, Rs1FE, Rs2FE, FPUValidE;
     endclocking:mck
 
     clocking pck @(posedge clk);
         default input #1step;
+        input FetchExcD, FetchExcCauseD, FetchExcE, FetchExcCauseE;
         input rst, PCPlus4D, InstructionD, ValidD, RdW, FlushE, StallE, RegWriteW, ResultW, RdFW;
         input FPUOutW, FPURegWriteW;
         input Rs1E, Rs2E, Rs1D, Rs2D, RdE, ValidE, JumpE, JalrE, ALUControlE, CsrOperationE;
         input RD1E, RD2E, SignImmE, PCBranchE, CsrIndexE, funct3E, PCPlus4E;
         input RegWriteE, SelectorE, MemWriteE, MemReadE, BranchE, CsrAccessE, ALUSrcE, AuipcE, WordOpE, AmoE, AmoOpE;
-        input EcallE, EbreakE, MRetE, SRetE, WfiE, IllegaleInstructionE;
+        input EcallE, EbreakE, MRetE, SRetE, WfiE, SFenceVmaE, IllegaleInstructionE;
         input RdFE, RD1FE, RD2FE, FPUControlE, RoundModeE, FPURegWriteE;
         input MoveOperationE, Rs1FE, Rs2FE, FPUValidE;
     endclocking:pck
@@ -80,6 +85,8 @@ interface decode_interface
         PCPlus4D       <= '0;
         InstructionD   <= 32'h0000_0013;
         ValidD         <= 1'b0;
+        FetchExcD      <= 1'b0;
+        FetchExcCauseD <= InstrAccessFault;
         RdW            <= zero;
         FlushE         <= 1'b0;
         StallE         <= 1'b0;
@@ -98,6 +105,8 @@ interface decode_interface
         mck.PCPlus4D       <= drv.PCPlus4D;
         mck.InstructionD   <= drv.InstructionD;
         mck.ValidD         <= drv.ValidD;
+        mck.FetchExcD      <= drv.FetchExcD;
+        mck.FetchExcCauseD <= drv.FetchExcCauseD;
         mck.RdW            <= drv.RdW;
         mck.FlushE         <= drv.FlushE;
         mck.StallE         <= drv.StallE;
@@ -114,6 +123,10 @@ interface decode_interface
         mon.PCPlus4D             = pck.PCPlus4D;
         mon.InstructionD         = pck.InstructionD;
         mon.ValidD               = pck.ValidD;
+        mon.FetchExcD            = pck.FetchExcD;
+        mon.FetchExcCauseD       = pck.FetchExcCauseD;
+        mon.FetchExcE            = pck.FetchExcE;
+        mon.FetchExcCauseE       = pck.FetchExcCauseE;
         mon.RdW                  = pck.RdW;
         mon.FlushE               = pck.FlushE;
         mon.StallE               = pck.StallE;
@@ -155,6 +168,7 @@ interface decode_interface
         mon.MRetE                = pck.MRetE;
         mon.SRetE                = pck.SRetE;
         mon.WfiE                 = pck.WfiE;
+        mon.SFenceVmaE           = pck.SFenceVmaE;
         mon.IllegaleInstructionE = pck.IllegaleInstructionE;
         mon.RdFE                 = pck.RdFE;
         mon.RD1FE                = pck.RD1FE;

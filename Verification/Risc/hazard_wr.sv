@@ -25,6 +25,8 @@ interface hazard_wr
     input   selector_t SelectorE,
     input   logic PCSrcE,
     input   logic TrapIsSet,
+    input   logic TrapTakenM,
+    input   logic SerializeM,
     input   fpr_t RdFM,
     input   fpr_t RdFW,
     input   fpr_t Rs1FE,
@@ -38,6 +40,8 @@ interface hazard_wr
     input   logic FenceIBusyM,
     input   logic FenceIFlush,
     input   logic WfiStallE,
+    input   logic PTWBusy,
+    input   logic ITLBWaitF,
     
     input  logic [2:0] ForwardAE,
     input  logic [2:0] ForwardBE,
@@ -49,6 +53,7 @@ interface hazard_wr
     input  logic StallM,
     input  logic StallW,
     input  logic FlushM,
+    input  logic FlushW,
     input  logic [1:0] ForwardFloatingAE,
     input  logic [1:0] ForwardFloatingBE 
 );
@@ -70,6 +75,8 @@ interface hazard_wr
         hazard_intf.SelectorE =SelectorE; 
         hazard_intf.PCSrcE =PCSrcE;  
         hazard_intf.TrapIsSet = TrapIsSet;
+        hazard_intf.TrapTakenM = TrapTakenM;
+        hazard_intf.SerializeM = SerializeM;
         hazard_intf.RdFM = RdFM;
         hazard_intf.RdFW = RdFW;
         hazard_intf.Rs1FE = Rs1FE;
@@ -83,6 +90,8 @@ interface hazard_wr
         hazard_intf.FenceIBusyM = FenceIBusyM;
         hazard_intf.FenceIFlush = FenceIFlush;
         hazard_intf.WfiStallE = WfiStallE;
+        hazard_intf.PTWBusy = PTWBusy;
+        hazard_intf.ITLBWaitF = ITLBWaitF;
     
         hazard_intf.ForwardAE = ForwardAE;
         hazard_intf.ForwardBE = ForwardBE;
@@ -94,6 +103,7 @@ interface hazard_wr
         hazard_intf.StallM = StallM;
         hazard_intf.StallW = StallW;
         hazard_intf.FlushM = FlushM;
+        hazard_intf.FlushW = FlushW;
         hazard_intf.ForwardFloatingAE = ForwardFloatingAE;
         hazard_intf.ForwardFloatingBE = ForwardFloatingBE;
     end

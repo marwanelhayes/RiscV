@@ -137,6 +137,15 @@ module cache
         end:gen_bad_geometry
     endgenerate
 
+    // The index must stay inside the 4 KiB page offset, so a later VIPT split
+    // stays legal (the caches are indexed with the translated PA today).
+    generate
+        if(SETS * LINE_BYTES > 4096)
+        begin:gen_index_beyond_page
+            $error("cache: index bits leave the 4 KiB page offset");
+        end:gen_index_beyond_page
+    endgenerate
+
     logic valid_reg [SETS][WAY];  // valid bits
     logic valid [SETS][WAY];
     logic dirty_reg [SETS][WAY];
@@ -339,9 +348,9 @@ module cache
                 begin
                     CPUReadData = rt_data_reg;
                 end
-                else if(hit_array[0] && CacheHit)
+                else if(hit_array[0] && CacheHit && (state == AXI_IDLE))
                 begin
-                    CPUReadData = rd_data;              // Only a valid line: data has no reset
+                    CPUReadData = rd_data;              // Idle port only: the array read serves the refill otherwise
                 end
                 else
                 begin
@@ -382,7 +391,7 @@ module cache
             begin
                 // Same priority as a per-way scan: the last way's hit beats the
                 // read-through word, which beats a hit in any other way
-                if(hit_array[WAY-1] && CacheHit)
+                if(hit_array[WAY-1] && CacheHit && (state == AXI_IDLE))
                 begin
                     CPUReadData = rd_data;              // rd_way = hit_way
                 end
@@ -390,7 +399,7 @@ module cache
                 begin
                     CPUReadData = rt_data_reg;
                 end
-                else if((|hit_array) && CacheHit)
+                else if((|hit_array) && CacheHit && (state == AXI_IDLE))
                 begin
                     CPUReadData = rd_data;
                 end

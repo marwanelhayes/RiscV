@@ -6,9 +6,8 @@
 // The execute stage is checked as a block under the pipeline contract of the
 // hazard unit, which execute_top emulates: a random cache freeze
 // (MemStallBit) holds EX/MEM and EX; an FP instruction holds EX until the FPU
-// is done, and the instruction after a WFI until WfiStallE drops; a trap
-// squashes the EX instruction (FlushM). While StallE is high
-// the driver keeps the EX inputs unchanged, exactly like the ID/EX register.
+// is done, and the instruction after a WFI until WfiStallE drops; an M redirect
+// squashes the younger EX instruction even when that instruction is waiting.
 // =============================================================================
 import shared_pkg::*;
 import execute_item_pkg::*;
@@ -22,6 +21,10 @@ interface execute_interface
     // ─── DUT input signals ──────────────────────────────────────────────────
     logic rst;
     logic                                    ValidE;
+    logic                                    FetchExcE;
+    exc_cause_t                              FetchExcCauseE;
+    logic                                    DataExcM;
+    exc_cause_t                              DataExcCauseM;
     logic signed [FINAL_DATA_WIDTH-1:0]      RD1E;
     logic signed [FINAL_DATA_WIDTH-1:0]      RD2E;
     logic signed [FINAL_DATA_WIDTH-1:0]      SignImmE;
@@ -49,6 +52,9 @@ interface execute_interface
     logic                                    MRetE;
     logic                                    SRetE;
     logic                                    WfiE;
+    logic                                    SFenceVmaE;
+    logic                                    AmoE;
+    amo_op_t                                 AmoOpE;
     logic                                    EcallE;
     logic                                    EbreakE;
     logic                                    IllegaleInstructionE;
@@ -92,7 +98,9 @@ interface execute_interface
     logic [FINAL_DATA_WIDTH-1:0]             CsrOutM;
     logic                                    MemWriteM;
     logic                                    MemReadM;
-    logic                                    TrapIsSet;
+    logic                                    AmoM;
+    amo_op_t                                 AmoOpM;
+    logic                                    TrapIsSet, TrapTakenM, TrapPendingM, SerializeM;
     logic [FINAL_DATA_WIDTH-1:0]             CsrOutPC;
     fpr_t                                    RdFM;
     logic                                    OverflowM;
@@ -107,35 +115,45 @@ interface execute_interface
     logic                                    FPUBusyE;
     logic                                    FPUDoneE;
     logic                                    WfiStallE;
+    logic                                    SatpMode, MStatusSUM, MStatusMXR, TLBFlush;
+    logic [21:0]                             SatpPpn;
 
     clocking mck @(posedge clk);
         default input #1step output #CLK;
         output rst;
+        output FetchExcE, FetchExcCauseE, DataExcM, DataExcCauseM;
         output ValidE, RD1E, RD2E, SignImmE, PCPlus4E, PCBranchE, ALUControlE, funct3E;
         output BranchE, JumpE, JalrE, AuipcE, WordOpE, ForwardAE, ForwardBE, Rs1E;
         output RdE, RegWriteE, CsrAccessE, CsrOperationE, CsrIndexE, SelectorE, ALUSrcE, MemWriteE;
-        output MemReadE, MRetE, SRetE, WfiE, EcallE, EbreakE, IllegaleInstructionE, RdFE, RD1FE, RD2FE;
+        output MemReadE, MRetE, SRetE, WfiE, SFenceVmaE, EcallE, EbreakE, IllegaleInstructionE, RdFE, RD1FE, RD2FE;
+        output AmoE, AmoOpE;
         output FPUControlE, RoundModeE, FPURegWriteE, FPUValidE, MoveOperationE, ForwardFloatingAE, ForwardFloatingBE, Rs1FE;
         output Rs2FE, ResultW, FPUOutW, TimerInterrupt, ExternalInterrupt, SoftwareInterrupt, SExternalInterrupt, MemStallBit, MTime;
         input  StallE, StallM, FlushM, ValidM, ALUOutM, WriteDataM, RdM, PCSrcE;
         input  PCTargetE, RegWriteM, PCPlus4M, SelectorM, funct3M, CsrOutM, MemWriteM, MemReadM;
-        input  TrapIsSet, CsrOutPC, RdFM, OverflowM, UnderflowM, NaNM, InfM, ZeroM;
+        input  TrapIsSet, TrapTakenM, TrapPendingM, SerializeM, CsrOutPC, RdFM, OverflowM, UnderflowM, NaNM, InfM, ZeroM;
         input  InvalidDivM, FPUOutM, FPURegWriteM, MoveOperationM, FPUBusyE, FPUDoneE, WfiStallE;
+        input  SatpMode, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush;
+        input  AmoM, AmoOpM;
     endclocking:mck
 
     clocking pck @(posedge clk);
         default input #1step;
         input rst;
+        input FetchExcE, FetchExcCauseE, DataExcM, DataExcCauseM;
         input ValidE, RD1E, RD2E, SignImmE, PCPlus4E, PCBranchE, ALUControlE, funct3E;
         input BranchE, JumpE, JalrE, AuipcE, WordOpE, ForwardAE, ForwardBE, Rs1E;
         input RdE, RegWriteE, CsrAccessE, CsrOperationE, CsrIndexE, SelectorE, ALUSrcE, MemWriteE;
-        input MemReadE, MRetE, SRetE, WfiE, EcallE, EbreakE, IllegaleInstructionE, RdFE, RD1FE, RD2FE;
+        input MemReadE, MRetE, SRetE, WfiE, SFenceVmaE, EcallE, EbreakE, IllegaleInstructionE, RdFE, RD1FE, RD2FE;
+        input AmoE, AmoOpE;
         input FPUControlE, RoundModeE, FPURegWriteE, FPUValidE, MoveOperationE, ForwardFloatingAE, ForwardFloatingBE, Rs1FE;
         input Rs2FE, ResultW, FPUOutW, TimerInterrupt, ExternalInterrupt, SoftwareInterrupt, SExternalInterrupt, MemStallBit, MTime, StallE;
         input StallM, FlushM, ValidM, ALUOutM, WriteDataM, RdM, PCSrcE, PCTargetE;
-        input RegWriteM, PCPlus4M, SelectorM, funct3M, CsrOutM, MemWriteM, MemReadM, TrapIsSet;
+        input RegWriteM, PCPlus4M, SelectorM, funct3M, CsrOutM, MemWriteM, MemReadM, TrapIsSet, TrapTakenM, TrapPendingM, SerializeM;
         input CsrOutPC, RdFM, OverflowM, UnderflowM, NaNM, InfM, ZeroM, InvalidDivM;
         input FPUOutM, FPURegWriteM, MoveOperationM, FPUBusyE, FPUDoneE, WfiStallE;
+        input SatpMode, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush;
+        input AmoM, AmoOpM;
     endclocking:pck
 
     task initialize ();
@@ -168,8 +186,15 @@ interface execute_interface
         MRetE <= 1'b0;
         SRetE <= 1'b0;
         WfiE <= 1'b0;
+        SFenceVmaE <= 1'b0;
+        AmoE <= 1'b0;
+        AmoOpE <= AMO_ADD;
         EcallE <= 1'b0;
         EbreakE <= 1'b0;
+        FetchExcE <= 1'b0;
+        FetchExcCauseE <= InstrAccessFault;
+        DataExcM <= 1'b0;
+        DataExcCauseM <= LoadAccessFault;
         IllegaleInstructionE <= 1'b0;
         RdFE <= f0;
         RD1FE <= '0;
@@ -207,8 +232,10 @@ interface execute_interface
         mck.SoftwareInterrupt <= drv.SoftwareInterrupt;
         mck.SExternalInterrupt <= drv.SExternalInterrupt;
         mck.MemStallBit <= drv.MemStallBit;
+        mck.DataExcM <= drv.DataExcM;
+        mck.DataExcCauseM <= drv.DataExcCauseM;
         mck.MTime <= drv.MTime;
-        if(!pck.StallE || !pck.rst)
+        if(!pck.StallE || pck.TrapIsSet || pck.SerializeM || !pck.rst)
         begin
             mck.ValidE <= drv.ValidE;
             mck.RD1E <= drv.RD1E;
@@ -238,8 +265,13 @@ interface execute_interface
             mck.MRetE <= drv.MRetE;
             mck.SRetE <= drv.SRetE;
             mck.WfiE <= drv.WfiE;
+            mck.SFenceVmaE <= drv.SFenceVmaE;
+            mck.AmoE <= drv.AmoE;
+            mck.AmoOpE <= drv.AmoOpE;
             mck.EcallE <= drv.EcallE;
             mck.EbreakE <= drv.EbreakE;
+            mck.FetchExcE <= drv.FetchExcE;
+            mck.FetchExcCauseE <= drv.FetchExcCauseE;
             mck.IllegaleInstructionE <= drv.IllegaleInstructionE;
             mck.RdFE <= drv.RdFE;
             mck.RD1FE <= drv.RD1FE;
@@ -287,8 +319,15 @@ interface execute_interface
         mon.MRetE = pck.MRetE;
         mon.SRetE = pck.SRetE;
         mon.WfiE = pck.WfiE;
+        mon.SFenceVmaE = pck.SFenceVmaE;
+        mon.AmoE = pck.AmoE;
+        mon.AmoOpE = pck.AmoOpE;
         mon.EcallE = pck.EcallE;
         mon.EbreakE = pck.EbreakE;
+        mon.FetchExcE = pck.FetchExcE;
+        mon.FetchExcCauseE = pck.FetchExcCauseE;
+        mon.DataExcM = pck.DataExcM;
+        mon.DataExcCauseM = pck.DataExcCauseM;
         mon.IllegaleInstructionE = pck.IllegaleInstructionE;
         mon.RdFE = pck.RdFE;
         mon.RD1FE = pck.RD1FE;
@@ -326,7 +365,12 @@ interface execute_interface
         mon.CsrOutM = pck.CsrOutM;
         mon.MemWriteM = pck.MemWriteM;
         mon.MemReadM = pck.MemReadM;
+        mon.AmoM = pck.AmoM;
+        mon.AmoOpM = pck.AmoOpM;
         mon.TrapIsSet = pck.TrapIsSet;
+        mon.TrapTakenM = pck.TrapTakenM;
+        mon.TrapPendingM = pck.TrapPendingM;
+        mon.SerializeM = pck.SerializeM;
         mon.CsrOutPC = pck.CsrOutPC;
         mon.RdFM = pck.RdFM;
         mon.OverflowM = pck.OverflowM;
@@ -341,6 +385,11 @@ interface execute_interface
         mon.FPUBusyE = pck.FPUBusyE;
         mon.FPUDoneE = pck.FPUDoneE;
         mon.WfiStallE = pck.WfiStallE;
+        mon.SatpMode = pck.SatpMode;
+        mon.SatpPpn = pck.SatpPpn;
+        mon.MStatusSUM = pck.MStatusSUM;
+        mon.MStatusMXR = pck.MStatusMXR;
+        mon.TLBFlush = pck.TLBFlush;
     endtask:intf2mon
 
     modport RISC (clocking pck);

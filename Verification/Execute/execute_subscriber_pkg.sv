@@ -49,6 +49,11 @@ package execute_subscriber_pkg;
             MemWriteE_cg: coverpoint sub_item.MemWriteE iff(sub_item.rst)    { bins lo = {0}; bins hi = {1}; }
             MRetE_cg: coverpoint sub_item.MRetE iff(sub_item.rst)            { bins lo = {0}; bins hi = {1}; }
             WfiE_cg: coverpoint sub_item.WfiE iff(sub_item.rst)              { bins lo = {0}; bins hi = {1}; }
+            SFenceVmaE_cg: coverpoint sub_item.SFenceVmaE iff(sub_item.rst)  { bins lo = {0}; bins hi = {1}; }
+            TLBFlush_cg: coverpoint sub_item.TLBFlush iff(sub_item.rst)      { bins lo = {0}; bins hi = {1}; }
+            SatpMode_cg: coverpoint sub_item.SatpMode iff(sub_item.rst)      { bins lo = {0}; bins hi = {[0:1]} with (item == 1 && FINAL_DATA_WIDTH == 32); }
+            MStatusSUM_cg: coverpoint sub_item.MStatusSUM iff(sub_item.rst)  { bins lo = {0}; bins hi = {[0:1]} with (item == 1 && FINAL_DATA_WIDTH == 32); }
+            MStatusMXR_cg: coverpoint sub_item.MStatusMXR iff(sub_item.rst)  { bins lo = {0}; bins hi = {[0:1]} with (item == 1 && FINAL_DATA_WIDTH == 32); }
             WfiStallE_cg: coverpoint sub_item.WfiStallE iff(sub_item.rst)    { bins lo = {0}; bins hi = {1}; }
             EcallE_cg: coverpoint sub_item.EcallE iff(sub_item.rst)          { bins lo = {0}; bins hi = {1}; }
             EbreakE_cg: coverpoint sub_item.EbreakE iff(sub_item.rst)        { bins lo = {0}; bins hi = {1}; }
@@ -95,7 +100,7 @@ package execute_subscriber_pkg;
             {
                 bins idx[] = {fflags, frm, fcsr, mstatus, misa, medeleg, mideleg, mie,
                               mtvec, mscratch, mepc, mcause, mtval, mip, mcycle, cycle,
-                              mhartid, mvendorid, mcounteren, time_csr};
+                              mhartid, mvendorid, mcounteren, time_csr, satp};
             }
 
             // Result selector.
@@ -142,6 +147,7 @@ package execute_subscriber_pkg;
             PCSrcE_cg: coverpoint sub_item.PCSrcE iff(sub_item.rst)       { bins lo = {0}; bins hi = {1}; }
             RegWriteM_cg: coverpoint sub_item.RegWriteM iff(sub_item.rst) { bins lo = {0}; bins hi = {1}; }
             MemWriteM_cg: coverpoint sub_item.MemWriteM iff(sub_item.rst) { bins lo = {0}; bins hi = {1}; }
+            AmoOpM_cg: coverpoint sub_item.AmoOpM iff(sub_item.rst && sub_item.AmoM);
             TrapIsSet_cg: coverpoint sub_item.TrapIsSet iff(sub_item.rst) { bins lo = {0}; bins hi = {1}; }
             SelectorM_cg: coverpoint sub_item.SelectorM iff(sub_item.rst)
             {

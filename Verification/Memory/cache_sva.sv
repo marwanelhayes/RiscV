@@ -73,7 +73,8 @@ module cache_sva #(
     function automatic bit any_invalid(int idx);
         any_invalid = 1'b0;
         for(int i = 0; i < WAY; i++)
-            if(!valid_reg[idx][i]) any_invalid = 1'b1;
+            if(!valid_reg[idx][i])
+                any_invalid = 1'b1;
     endfunction
 
     // ── A1: at most one way may claim a hit ──────────────────────────────────
@@ -138,7 +139,8 @@ module cache_sva #(
             function automatic int ref_lru(int s);
                 ref_lru = 0;
                 for(int j = 1; j < WAY; j++)
-                    if(ref_age[s][j] > ref_age[s][ref_lru]) ref_lru = j;
+                    if(ref_age[s][j] > ref_age[s][ref_lru])
+                        ref_lru = j;
             endfunction
 
             always @(posedge clk)
@@ -146,7 +148,11 @@ module cache_sva #(
                 if(!rst)
                 begin
                     foreach(ref_age[s, w]) ref_age[s][w] = w;
-                    foreach(prev_valid[s, w]) begin prev_valid[s][w] = 1'b0; prev_tag[s][w] = '0; end
+                    foreach(prev_valid[s, w])
+                    begin
+                        prev_valid[s][w] = 1'b0;
+                        prev_tag[s][w] = '0;
+                    end
                 end
                 else
                 begin
@@ -177,16 +183,22 @@ module cache_sva #(
                     if((state == AXI_IDLE) && !maintenance_active &&
                        (CPUReadEn || CPUWriteEn) && (|hit_array))
                         for(int w = 0; w < WAY; w++)
-                            if(hit_array[w]) ref_touch(CpuIdx, w);
+                            if(hit_array[w])
+                                ref_touch(CpuIdx, w);
 
-                    foreach(valid_reg[s, w]) begin prev_valid[s][w] = valid_reg[s][w]; prev_tag[s][w] = tags_reg[s][w]; end
+                    foreach(valid_reg[s, w])
+                    begin
+                        prev_valid[s][w] = valid_reg[s][w];
+                        prev_tag[s][w] = tags_reg[s][w];
+                    end
                 end
             end
         end
     endgenerate
 
     // ── A5-A10: miss / refill timing ─────────────────────────────────────────
-    default clocking @(posedge clk); endclocking
+    default clocking @(posedge clk);
+    endclocking
     default disable iff ($sampled(rst) !== 1'b1);   // reset as the flops saw it at this edge
 
     a_miss_starts: assert property ((state == AXI_IDLE) && !maintenance_active &&

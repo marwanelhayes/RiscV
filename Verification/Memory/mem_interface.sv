@@ -13,6 +13,11 @@
 //     freezes the pipeline), and drv2intf holds the *M inputs while StallW.
 //   - intf2mon samples the *M inputs, the *W outputs, and CacheHitM so the
 //     predictor can gate its single-cycle golden model on the hit response.
+//   - Sv32: satp.MODE/SUM/MXR/TLBFlush are driven with the *M inputs (a flush
+//     is one cycle, when the item enters MEM; on RV32 only a flush item
+//     changes PmpCfg); SatpPpn is the mem_test root
+//     table; the ITLB request (ITLBMissF, VAddrI, FaultClearI) comes from the
+//     ITLB stand-in in mem_top. The walker outputs are sampled.
 // =============================================================================
 import shared_pkg::*;
 import mem_item_pkg::*;
@@ -25,7 +30,11 @@ interface mem_interface
 
     // ─── DUT input signals (*M) ──────────────────────────────────────────────
     logic rst;
+    priv_mode_t DataMode;
+    logic [7:0] PmpCfg [PMP_ENTRIES];
+    logic [PMP_ADDR_W-1:0] PmpAddr [PMP_ENTRIES];
     logic ValidM;
+    logic TrapPendingM;
     logic MemReadM;
     logic signed [FINAL_DATA_WIDTH-1:0] ALUOutM;
     logic signed [FINAL_DATA_WIDTH-1:0] WriteDataM;
@@ -48,9 +57,32 @@ interface mem_interface
     logic FPURegWriteM;
     logic AmoM;
     amo_op_t AmoOpM;
+    logic SatpMode;
+    logic [21:0] SatpPpn;
+    logic MStatusSUM;
+    logic MStatusMXR;
+    logic TLBFlush;
+    logic FenceIM;                   // driven by mem_top
+    logic ITLBMissF;                 // ITLB stand-in (mem_top)
+    logic [FINAL_DATA_WIDTH-1:0] VAddrI;
+    logic FaultClearI;
+
+    // ─── Walker outputs (DUT) ────────────────────────────────────────────────
+    logic PTWBusy;
+    logic ITLBWaitF;
+    logic RefillI;
+    logic [19:0] RefillVPN;
+    logic [21:0] RefillPPN;
+    logic RefillMega;
+    logic [5:0] RefillFlags;
+    logic FaultI;
+    logic FaultAccI;
 
     // ─── Cache hit response (DUT output) and the stall it causes ────────────
     logic CacheHitM;
+    logic DataExcM;                  // PMP or RAM access fault (DUT output)
+    exc_cause_t DataExcCauseM;
+    logic FlushW;
     logic StallW;                    // hazard-unit contract, driven by mem_top
 
     // ─── DUT output signals (*W) ─────────────────────────────────────────────
@@ -78,7 +110,9 @@ interface mem_interface
         default input #1step output #CLK;
 
         output rst;
+        output DataMode, PmpCfg, PmpAddr;
         output ValidM;
+        output TrapPendingM;
         output MemReadM;
         output ALUOutM;
         output WriteDataM;
@@ -101,8 +135,11 @@ interface mem_interface
         output FPURegWriteM;
         output AmoM;
         output AmoOpM;
+        output SatpMode, MStatusSUM, MStatusMXR, TLBFlush;
 
         input CacheHitM;
+        input DataExcM;
+        input DataExcCauseM;
         input ValidW;
         input ReadDataW;
         input RdW;
@@ -127,7 +164,10 @@ interface mem_interface
         default input #1step;
 
         input rst;
+        input DataMode, PmpCfg, PmpAddr;
         input ValidM;
+        input TrapPendingM;
+        input FlushW;
         input MemReadM;
         input StallW;
         input ALUOutM;
@@ -151,8 +191,13 @@ interface mem_interface
         input FPURegWriteM;
         input AmoM;
         input AmoOpM;
+        input SatpMode, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush, FenceIM;
+        input ITLBMissF, VAddrI, FaultClearI;
+        input PTWBusy, ITLBWaitF, RefillI, RefillVPN, RefillPPN, RefillMega, RefillFlags, FaultI, FaultAccI;
 
         input CacheHitM;
+        input DataExcM;
+        input DataExcCauseM;
         input ValidW;
         input ReadDataW;
         input RdW;
@@ -176,7 +221,11 @@ interface mem_interface
 
     task initialize;
         rst = 0;
+        DataMode <= MachineMode;
+        PmpCfg <= '{0:8'h1f, default:'0};
+        PmpAddr <= '{0:'1, default:'0};
         ValidM <= 0;
+        TrapPendingM <= 0;
         MemReadM <= 0;
         ALUOutM <= 0;
         WriteDataM <= 0;
@@ -199,6 +248,11 @@ interface mem_interface
         FPURegWriteM <= 0;
         AmoM <= 0;
         AmoOpM <= AMO_ADD;
+        SatpMode <= 0;
+        SatpPpn <= 22'(TABLE_PA >> 12);
+        MStatusSUM <= 0;
+        MStatusMXR <= 0;
+        TLBFlush <= 0;
 
         repeat(5)
         begin
@@ -217,6 +271,13 @@ interface mem_interface
         if(!pck.StallW)
         begin
             mck.ValidM <= drv.ValidM;
+            mck.DataMode <= drv.DataMode;
+            // RV32: a PMP write is followed by SFENCE.VMA (card B5.3 lock-step rule; the DTLB
+            // keeps a translation whose PTE reads passed the old PMP)
+            if ((FINAL_DATA_WIDTH == 64) || drv.TLBFlush)
+                mck.PmpCfg <= drv.PmpCfg;
+            mck.PmpAddr <= drv.PmpAddr;
+            mck.TrapPendingM <= drv.TrapPendingM;
             mck.MemReadM <= drv.MemReadM;
             mck.ALUOutM <= drv.ALUOutM;
             mck.WriteDataM <= drv.WriteDataM;
@@ -239,15 +300,27 @@ interface mem_interface
             mck.FPURegWriteM <= drv.FPURegWriteM;
             mck.AmoM <= drv.AmoM;
             mck.AmoOpM <= drv.AmoOpM;
+            mck.SatpMode <= drv.SatpMode;
+            mck.MStatusSUM <= drv.MStatusSUM;
+            mck.MStatusMXR <= drv.MStatusMXR;
+            mck.TLBFlush <= drv.TLBFlush;
         end
-        // else: StallW -> hold *M inputs (pipeline stall during refill)
+        else
+        begin
+            mck.TLBFlush <= 0;             // StallW: hold the other *M inputs; a flush lasts one cycle
+        end
     endtask:drv2intf
 
 
     task intf2mon (mem_item mon);
         @(pck);
         mon.rst = pck.rst;
+        mon.DataMode = pck.DataMode;
+        mon.PmpCfg = pck.PmpCfg;
+        mon.PmpAddr = pck.PmpAddr;
         mon.ValidM = pck.ValidM;
+        mon.TrapPendingM = pck.TrapPendingM;
+        mon.FlushW = pck.FlushW;
         mon.MemReadM = pck.MemReadM;
         mon.StallW = pck.StallW;
         mon.ALUOutM = pck.ALUOutM;
@@ -271,8 +344,28 @@ interface mem_interface
         mon.FPURegWriteM = pck.FPURegWriteM;
         mon.AmoM = pck.AmoM;
         mon.AmoOpM = pck.AmoOpM;
+        mon.SatpMode = pck.SatpMode;
+        mon.SatpPpn = pck.SatpPpn;
+        mon.MStatusSUM = pck.MStatusSUM;
+        mon.MStatusMXR = pck.MStatusMXR;
+        mon.TLBFlush = pck.TLBFlush;
+        mon.FenceIM = pck.FenceIM;
+        mon.ITLBMissF = pck.ITLBMissF;
+        mon.VAddrI = pck.VAddrI;
+        mon.FaultClearI = pck.FaultClearI;
+        mon.PTWBusy = pck.PTWBusy;
+        mon.ITLBWaitF = pck.ITLBWaitF;
+        mon.RefillI = pck.RefillI;
+        mon.RefillVPN = pck.RefillVPN;
+        mon.RefillPPN = pck.RefillPPN;
+        mon.RefillMega = pck.RefillMega;
+        mon.RefillFlags = pck.RefillFlags;
+        mon.FaultI = pck.FaultI;
+        mon.FaultAccI = pck.FaultAccI;
 
         mon.CacheHitM = pck.CacheHitM;
+        mon.DataExcM = pck.DataExcM;
+        mon.DataExcCauseM = pck.DataExcCauseM;
         mon.ValidW = pck.ValidW;
         mon.ReadDataW = pck.ReadDataW;
         mon.RdW = pck.RdW;

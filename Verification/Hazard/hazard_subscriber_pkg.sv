@@ -64,6 +64,7 @@ package hazard_subscriber_pkg;
             StallM_cg: coverpoint sub_item.StallM { bins lo = {0}; bins hi = {1}; }
             StallW_cg: coverpoint sub_item.StallW { bins lo = {0}; bins hi = {1}; }
             FlushM_cg: coverpoint sub_item.FlushM { bins lo = {0}; bins hi = {1}; }
+            FlushW_cg: coverpoint sub_item.FlushW { bins lo = {0}; bins hi = {1}; }
 
             // Control inputs driving the hazard logic.
             RegWriteM_cg: coverpoint sub_item.RegWriteM       { bins lo = {0}; bins hi = {1}; }
@@ -72,11 +73,15 @@ package hazard_subscriber_pkg;
             FPURegWriteW_cg: coverpoint sub_item.FPURegWriteW { bins lo = {0}; bins hi = {1}; }
             PCSrcE_cg: coverpoint sub_item.PCSrcE             { bins lo = {0}; bins hi = {1}; }
             TrapIsSet_cg: coverpoint sub_item.TrapIsSet       { bins lo = {0}; bins hi = {1}; }
+            TrapTakenM_cg: coverpoint sub_item.TrapTakenM       { bins lo = {0}; bins hi = {1}; }
+            SerializeM_cg: coverpoint sub_item.SerializeM       { bins lo = {0}; bins hi = {1}; }
             FPUValidE_cg: coverpoint sub_item.FPUValidE       { bins lo = {0}; bins hi = {1}; }
             FPUDoneE_cg: coverpoint sub_item.FPUDoneE         { bins lo = {0}; bins hi = {1}; }
             ICacheHit_cg: coverpoint sub_item.ICacheHit       { bins lo = {0}; bins hi = {1}; }
             DCacheHit_cg: coverpoint sub_item.DCacheHit       { bins lo = {0}; bins hi = {1}; }
             WfiStallE_cg: coverpoint sub_item.WfiStallE       { bins lo = {0}; bins hi = {1}; }
+            PTWBusy_cg: coverpoint sub_item.PTWBusy           { bins lo = {0}; bins hi = {1}; }
+            ITLBWaitF_cg: coverpoint sub_item.ITLBWaitF       { bins lo = {0}; bins hi = {1}; }
 
             SelectorE_cg: coverpoint sub_item.SelectorE
             {
@@ -92,6 +97,8 @@ package hazard_subscriber_pkg;
             ForwardA_x_ForwardB_cx:   cross ForwardAE_cg, ForwardBE_cg;
             // WFI wait vs cache freeze: bubble M or freeze it.
             WfiStall_x_DCacheHit_cx:  cross WfiStallE_cg, DCacheHit_cg;
+            // I-walk wait vs walk freeze: hold F/D with a bubble, or freeze everything.
+            ITLBWait_x_PTWBusy_cx:    cross ITLBWaitF_cg, PTWBusy_cg;
             // Load-use bubble vs freeze, and trap squash vs FPU bubble into M.
             StallD_x_StallE_cx:       cross StallD_cg, StallE_cg
             {
@@ -100,8 +107,7 @@ package hazard_subscriber_pkg;
             }
             FlushM_x_StallM_cx:       cross FlushM_cg, StallM_cg
             {
-                // A freeze holds M, so FlushM can only come from a trap, and
-                // a trap needs E to advance (no freeze).
+                // A freeze holds M and prevents M from committing a redirect.
                 ignore_bins flush_frozen = binsof(FlushM_cg.hi) && binsof(StallM_cg.hi);
             }
 

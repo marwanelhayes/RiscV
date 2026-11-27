@@ -9,14 +9,11 @@
 // the next rising edge latches them.
 //
 // Events compared:
-//   - EX commit (ValidE && !StallE): the ISS steps once. PC, trap/no-trap and
-//     the next PC (or trap vector) must match; one cycle after a trap the
-//     DUT's mepc/mcause/mtval must equal the ISS's, and one cycle after
-//     every commit the DUT's privilege mode must equal the ISS's.
-//   - MEM store (a new store in EX/MEM): PC, address, size and data must
-//     match the oldest store the ISS performed. An SC / AMO* is checked when
-//     its D-cache write completes instead (AtomicStoreM): its data is only
-//     known then, and a failed SC writes nothing.
+//   - M commit (ValidM && !StallM): step the ISS with the interrupt lines
+//     sampled at M entry. Compare the PC, trap decision and trap/xRET target.
+//     Check privilege and trap CSRs after the committing edge.
+//   - Compare stores with the same ISS step. An SC / AMO* cache write can
+//     complete before commit during an I-cache stall; retain its data until M advances.
 //   - WB write (a new instruction in MEM/WB): rd/value and frd/value must match
 //     the oldest register write the ISS performed.
 //
@@ -52,29 +49,24 @@ module commit_checker
     input logic                        rst,
 
     // ── Interrupt lines ───────────────────────────────────────────────────────
-    input logic                        ExternalInterrupt,
-    input logic                        TimerInterrupt,
-    input logic                        SoftwareInterrupt,
-    input logic                        SExternalInterrupt,   // S external line (TB pulse until the PLIC)
+    input logic                        ExternalInterruptM,
+    input logic                        TimerInterruptM,
+    input logic                        SoftwareInterruptM,
+    input logic                        SExternalInterruptM,   // S external line (TB pulse until the PLIC)
     input logic [63:0]                 MTime,                // TB mtime (time/timeh)
 
-    // ── EX stage (commit point) ───────────────────────────────────────────────
-    input logic                        ValidE,
-    input logic                        StallE,
-    input logic [FINAL_DATA_WIDTH-1:0] PCPlus4E,
-    input logic                        PCSrcE,
-    input logic [FINAL_DATA_WIDTH-1:0] PCTargetE,
+    // ── M stage (commit point) ────────────────────────────────────────────────
     input logic                        TrapIsSet,
-    input logic                        TrapTakenE,
+    input logic                        TrapTakenM,
     input logic [FINAL_DATA_WIDTH-1:0] CsrOutPC,
-    input logic [FINAL_DATA_WIDTH-1:0] CsrReadE,
-    input logic [FINAL_DATA_WIDTH-1:0] MepcE,
-    input logic [FINAL_DATA_WIDTH-1:0] McauseE,
-    input logic [FINAL_DATA_WIDTH-1:0] MtvalE,
-    input logic [FINAL_DATA_WIDTH-1:0] SepcE,
-    input logic [FINAL_DATA_WIDTH-1:0] ScauseE,
-    input logic [FINAL_DATA_WIDTH-1:0] StvalE,
-    input priv_mode_t                  PrivModeE,            // csr_file.PrivMode
+    input logic [FINAL_DATA_WIDTH-1:0] CsrOutM,
+    input logic [FINAL_DATA_WIDTH-1:0] MepcM,
+    input logic [FINAL_DATA_WIDTH-1:0] McauseM,
+    input logic [FINAL_DATA_WIDTH-1:0] MtvalM,
+    input logic [FINAL_DATA_WIDTH-1:0] SepcM,
+    input logic [FINAL_DATA_WIDTH-1:0] ScauseM,
+    input logic [FINAL_DATA_WIDTH-1:0] StvalM,
+    input priv_mode_t                  PrivModeM,            // csr_file.PrivMode
 
     // ── MEM stage (stores) ────────────────────────────────────────────────────
     input logic                        ValidM,
@@ -103,7 +95,6 @@ module commit_checker
     localparam logic [31:0] SELF_LOOP = 32'h0000_006F;      // JAL x0, 0
 
     typedef struct { int rd; logic [XL-1:0] val; xlen_t pc; } wr_t;
-    typedef struct { xlen_t addr; int size; xlen_t data; xlen_t pc; } st_t;
 
     // ── Spike lock-step (Verification/Risc/spike/spike_dpi.cc) ─────────────────
     import "DPI-C" function int  spike_init(int xlen, string image, int unsigned mvendorid, string data_image);
@@ -125,15 +116,19 @@ module commit_checker
 
     riscv_iss    iss;
     wr_t         gpr_q[$], fpr_q[$];
-    st_t         st_q[$];
+    bit          AtomicSeen;
+    logic [XL-1:0] AtomicData;
     iss_commit_t hist[$];                 // last commits, for error context
-    bit          m_new, w_new;            // EX/MEM, MEM/WB loaded at the last edge
+    bit          w_new;                   // MEM/WB loaded at the last edge
     bit          check_trap_csrs;         // a trap was taken at the last edge
     bit          check_priv;              // an instruction committed at the last edge
     bit          done;
     bit          tohost_on;               // compliance program: end on a store to tohost
     xlen_t       tohost_addr, tohost_val;
-    int unsigned commits, traps, interrupts, errors;
+    int unsigned commits, traps, interrupts, errors, pmp_faults;
+    int unsigned cause_n[int unsigned];   // exceptions by cause
+    int unsigned to_s_n;                  // traps taken in S-mode
+    int unsigned pf_to_s_n;               // page faults (12, 13, 15) taken in S-mode
     uvm_event    done_ev, final_ev;
 
     initial
@@ -160,9 +155,9 @@ module commit_checker
             spike_on = 1;
         end
         final_ev.wait_trigger();
-        if(gpr_q.size() || st_q.size() || fpr_q.size())
-            `uvm_error("ISS_CHK", $sformatf("expected writes never seen: %0d integer, %0d FP, %0d stores",
-                                            gpr_q.size(), fpr_q.size(), st_q.size()))
+        if(gpr_q.size() || fpr_q.size())
+            `uvm_error("ISS_CHK", $sformatf("expected writes never seen: %0d integer, %0d FP",
+                                            gpr_q.size(), fpr_q.size()))
         if(commits == 0)
             `uvm_error("ISS_CHK", "no instruction was committed")
         if(!done)
@@ -174,8 +169,12 @@ module commit_checker
             else
                 `uvm_error("COMPLIANCE", $sformatf("FAIL: test case %0d failed (tohost = %h)", tohost_val >> 1, tohost_val))
         end
-        `uvm_info("ISS_CHK", $sformatf("summary: %0d commits, %0d traps, %0d interrupts, %0d mismatches",
-                                       commits, traps, interrupts, errors), UVM_LOW)
+        begin
+            string causes = "";
+            foreach(cause_n[c]) causes = {causes, $sformatf(" cause[%0d]=%0d", c, cause_n[c])};
+            `uvm_info("ISS_CHK", $sformatf("summary: %0d commits, %0d traps, %0d interrupts, %0d mismatches,%s to_s=%0d pf_to_s=%0d pmp_faults=%0d",
+                                           commits, traps, interrupts, errors, causes, to_s_n, pf_to_s_n, pmp_faults), UVM_LOW)
+        end
         if(use_spike)
         begin
             if(spike_commits == 0)
@@ -187,7 +186,8 @@ module commit_checker
 
     function automatic bit file_exists(string path);
         int fd = $fopen(path, "r");
-        if(fd != 0) $fclose(fd);
+        if(fd != 0)
+            $fclose(fd);
         return fd != 0;
     endfunction
 
@@ -219,28 +219,48 @@ module commit_checker
                    rd_we, rd, rd_val, frd_we, frd, frd_val, st_we, st_addr, st_size, st_data, next_pc);
         spike_commits++;
         s = '{default:0};
-        s.pc = xlen_t'(pc); s.insn = insn; s.trap = trap; s.interrupt = intr;
-        s.cause = xlen_t'(cause); s.tval = xlen_t'(tval);
-        s.rd_we = rd_we; s.rd = rd; s.rd_val = xlen_t'(rd_val);
-        s.frd_we = frd_we; s.frd = frd; s.frd_val = frd_val;
-        s.st_we = st_we; s.st_addr = xlen_t'(st_addr); s.st_size = st_size; s.st_data = xlen_t'(st_data);
+        s.pc = xlen_t'(pc);
+        s.insn = insn;
+        s.trap = trap;
+        s.interrupt = intr;
+        s.cause = xlen_t'(cause);
+        s.tval = xlen_t'(tval);
+        s.rd_we = rd_we;
+        s.rd = rd;
+        s.rd_val = xlen_t'(rd_val);
+        s.frd_we = frd_we;
+        s.frd = frd;
+        s.frd_val = frd_val;
+        s.st_we = st_we;
+        s.st_addr = xlen_t'(st_addr);
+        s.st_size = st_size;
+        s.st_data = xlen_t'(st_data);
         s.next_pc = xlen_t'(next_pc);
 
         diff = "";
-        if((s.pc !== r.pc) || (s.insn !== r.insn))       diff = {diff, " pc/insn"};
-        if(s.trap != r.trap)                              diff = {diff, " trap"};
+        if((s.pc !== r.pc) || (s.insn !== r.insn))
+            diff = {diff, " pc/insn"};
+        if(s.trap != r.trap)
+            diff = {diff, " trap"};
         else if(r.trap)
         begin
-            if((s.cause !== r.cause) || (s.interrupt != r.interrupt)) diff = {diff, " cause"};
-            if(s.tval !== r.tval)                         diff = {diff, " tval"};
+            if((s.cause !== r.cause) || (s.interrupt != r.interrupt))
+                diff = {diff, " cause"};
+            if(s.tval !== r.tval)
+                diff = {diff, " tval"};
         end
         else
         begin
-            if((r.rd_we && r.rd != 0) != s.rd_we)         diff = {diff, " rd_we"};
-            else if(s.rd_we && ((s.rd != r.rd) || (s.rd_val !== r.rd_val))) diff = {diff, " rd"};
-            if(s.frd_we != r.frd_we)                      diff = {diff, " frd_we"};
-            else if(s.frd_we && ((s.frd != r.frd) || (s.frd_val !== r.frd_val))) diff = {diff, " frd"};
-            if(s.st_we != r.st_we)                        diff = {diff, " st_we"};
+            if((r.rd_we && r.rd != 0) != s.rd_we)
+                diff = {diff, " rd_we"};
+            else if(s.rd_we && ((s.rd != r.rd) || (s.rd_val !== r.rd_val)))
+                diff = {diff, " rd"};
+            if(s.frd_we != r.frd_we)
+                diff = {diff, " frd_we"};
+            else if(s.frd_we && ((s.frd != r.frd) || (s.frd_val !== r.frd_val)))
+                diff = {diff, " frd"};
+            if(s.st_we != r.st_we)
+                diff = {diff, " st_we"};
             else if(s.st_we)
             begin
                 st_mask = (s.st_size >= XL/8) ? '1 : ((XL'(1) << (8*s.st_size)) - 1);
@@ -249,7 +269,8 @@ module commit_checker
                     diff = {diff, " store"};
             end
         end
-        if(s.next_pc !== r.next_pc)                       diff = {diff, " next_pc"};
+        if(s.next_pc !== r.next_pc)
+            diff = {diff, " next_pc"};
 
         if(diff != "")
         begin
@@ -269,9 +290,15 @@ module commit_checker
         if(!rst)
         begin
             iss.reset();
-            if(use_spike) spike_reset();
-            gpr_q.delete(); fpr_q.delete(); st_q.delete(); hist.delete();
-            m_new = 0; w_new = 0; check_trap_csrs = 0; check_priv = 0;
+            if(use_spike)
+                spike_reset();
+            gpr_q.delete();
+            fpr_q.delete();
+            hist.delete();
+            AtomicSeen = 0;
+            w_new = 0;
+            check_trap_csrs = 0;
+            check_priv = 0;
         end
         else
         begin
@@ -284,19 +311,19 @@ module commit_checker
             begin
                 if(iss.last_trap_to_s)
                 begin
-                    if((SepcE !== iss.sepc) || (ScauseE !== iss.scause) || (StvalE !== iss.stval))
+                    if((SepcM !== iss.sepc) || (ScauseM !== iss.scause) || (StvalM !== iss.stval))
                         fail($sformatf("trap CSRs: DUT sepc=%h scause=%h stval=%h, ISS sepc=%h scause=%h stval=%h",
-                                       SepcE, ScauseE, StvalE, iss.sepc, iss.scause, iss.stval));
+                                       SepcM, ScauseM, StvalM, iss.sepc, iss.scause, iss.stval));
                 end
-                else if((MepcE !== iss.mepc) || (McauseE !== iss.mcause) || (MtvalE !== iss.mtval))
+                else if((MepcM !== iss.mepc) || (McauseM !== iss.mcause) || (MtvalM !== iss.mtval))
                     fail($sformatf("trap CSRs: DUT mepc=%h mcause=%h mtval=%h, ISS mepc=%h mcause=%h mtval=%h",
-                                   MepcE, McauseE, MtvalE, iss.mepc, iss.mcause, iss.mtval));
+                                   MepcM, McauseM, MtvalM, iss.mepc, iss.mcause, iss.mtval));
                 check_trap_csrs = 0;
             end
             if(check_priv)
             begin
-                if(PrivModeE !== iss.priv)
-                    fail($sformatf("privilege mode: DUT %0d ISS %0d", PrivModeE, iss.priv));
+                if(PrivModeM !== iss.priv)
+                    fail($sformatf("privilege mode: DUT %0d ISS %0d", PrivModeM, iss.priv));
                 check_priv = 0;
             end
 
@@ -307,7 +334,8 @@ module commit_checker
                 begin
                     if(gpr_q.size() == 0)
                     begin
-                        if(!done) fail($sformatf("DUT writes x%0d=%h but the ISS expected no integer write", RdW, ResultW));
+                        if(!done)
+                            fail($sformatf("DUT writes x%0d=%h but the ISS expected no integer write", RdW, ResultW));
                     end
                     else
                     begin
@@ -322,7 +350,8 @@ module commit_checker
                 begin
                     if(fpr_q.size() == 0)
                     begin
-                        if(!done) fail($sformatf("DUT writes f%0d=%h but the ISS expected no FP write", RdFW, FPUOutW));
+                        if(!done)
+                            fail($sformatf("DUT writes f%0d=%h but the ISS expected no FP write", RdFW, FPUOutW));
                     end
                     else
                     begin
@@ -335,66 +364,75 @@ module commit_checker
                 end
             end
 
-            // ── MEM: store of the instruction that entered EX/MEM, or the
-            //    completed cache write of an SC / AMO* ─────────────────────────
-            if((m_new && ValidM && MemWriteM && !AmoM) || AtomicStoreM)
+            if(AtomicStoreM)
             begin
-                int size;
-                logic [XL-1:0] mask, data, pc;
-                size = 1 << funct3M[1:0];
-                mask = (size == XL/8) ? '1 : ((XL'(1) << (8*size)) - 1);
-                data = (AmoM ? AtomicStoreDataM : WriteDataM) & mask;
-                pc = PCPlus4M - XL'(4);
-                if(st_q.size() == 0)
-                begin
-                    if(!done) fail($sformatf("DUT stores to %h (pc %h) but the ISS expected no store", ALUOutM, pc));
-                end
-                else
-                begin
-                    st_t e;
-                    e = st_q.pop_front();
-                    if((e.pc !== pc) || (e.addr !== ALUOutM) || (e.size != size) || (e.data !== data))
-                        fail($sformatf("store mismatch: DUT pc %h [%h] size %0d data %h, ISS pc %h [%h] size %0d data %h",
-                                       pc, ALUOutM, size, data, e.pc, e.addr, e.size, e.data));
-                end
+                if(AtomicSeen)
+                    fail("atomic instruction wrote the cache twice");
+                AtomicSeen = 1;
+                AtomicData = AtomicStoreDataM;
             end
 
-            // ── EX: commit point ───────────────────────────────────────────────
-            if(ValidE && !StallE && !done)
+            // ── M: commit point ────────────────────────────────────────────────
+            if(ValidM && !StallM && !done)
             begin
                 iss_commit_t r;
-                logic [XL-1:0] dut_pc, dut_next;
-                dut_pc = PCPlus4E - XL'(4);
-                r = iss.step(ExternalInterrupt, TimerInterrupt, SoftwareInterrupt, CsrReadE, MTime, SExternalInterrupt);
-                if(spike_on) spike_check(r, ExternalInterrupt, TimerInterrupt, SoftwareInterrupt, SExternalInterrupt, CsrReadE, MTime);
+                logic [XL-1:0] dut_pc, mask, data;
+                logic dut_store;
+                int size;
+                dut_pc = PCPlus4M - XL'(4);
+                r = iss.step(ExternalInterruptM, TimerInterruptM, SoftwareInterruptM, CsrOutM, MTime, SExternalInterruptM);
+                if(spike_on)
+                    spike_check(r, ExternalInterruptM, TimerInterruptM, SoftwareInterruptM, SExternalInterruptM, CsrOutM, MTime);
                 commits++;
                 check_priv = 1;
                 hist.push_back(r);
-                if(hist.size() > 10) void'(hist.pop_front());
+                if(hist.size() > 10)
+                    void'(hist.pop_front());
 
                 if(r.pc !== dut_pc)
                     fail($sformatf("PC mismatch: DUT executes %h, ISS executes %h", dut_pc, r.pc));
-                else if(r.trap != TrapTakenE)
+                else if(r.trap != TrapTakenM)
                     fail($sformatf("trap mismatch at pc %h: DUT trap=%0d ISS trap=%0d (ISS cause %h)",
-                                   r.pc, TrapTakenE, r.trap, r.cause));
+                                   r.pc, TrapTakenM, r.trap, r.cause));
                 else if(r.trap)
                 begin
                     traps++;
-                    if(r.interrupt) interrupts++;
+                    if(r.interrupt)
+                        interrupts++;
+                    else if(cause_n.exists(int'(r.cause)))
+                        cause_n[int'(r.cause)]++;
+                    else
+                        cause_n[int'(r.cause)] = 1;
+                    if(!r.interrupt && r.cause inside {1, 5, 7} && iss.pa_ok(r.tval))
+                        pmp_faults++;
+                    if(r.to_s)
+                        to_s_n++;
+                    if(r.to_s && !r.interrupt && r.cause inside {12, 13, 15})
+                        pf_to_s_n++;
                     check_trap_csrs = 1;
                     if(CsrOutPC !== r.next_pc)
                         fail($sformatf("trap vector mismatch at pc %h: DUT %h ISS %h", r.pc, CsrOutPC, r.next_pc));
                 end
-                else
-                begin
-                    dut_next = TrapIsSet ? CsrOutPC : (PCSrcE ? PCTargetE : PCPlus4E);
-                    if(dut_next !== r.next_pc)
-                        fail($sformatf("next-PC mismatch at pc %h: DUT %h ISS %h", r.pc, dut_next, r.next_pc));
-                end
+                else if(TrapIsSet && CsrOutPC !== r.next_pc)
+                    fail($sformatf("return target mismatch at pc %h: DUT %h ISS %h", r.pc, CsrOutPC, r.next_pc));
 
-                if(r.rd_we)  gpr_q.push_back('{r.rd, r.rd_val, r.pc});
-                if(r.frd_we) fpr_q.push_back('{r.frd, XL'(r.frd_val), r.pc});
-                if(r.st_we)  st_q.push_back('{r.st_addr, r.st_size, r.st_data, r.pc});
+                if(r.rd_we)
+                    gpr_q.push_back('{r.rd, r.rd_val, r.pc});
+                if(r.frd_we)
+                    fpr_q.push_back('{r.frd, XL'(r.frd_val), r.pc});
+
+                dut_store = (MemWriteM && !AmoM && !TrapTakenM) || AtomicSeen;
+                if(dut_store !== r.st_we)
+                    fail($sformatf("store enable mismatch at pc %h: DUT %b ISS %b", dut_pc, dut_store, r.st_we));
+                else if(dut_store)
+                begin
+                    size = 1 << funct3M[1:0];
+                    mask = (size == XL/8) ? '1 : ((XL'(1) << (8*size)) - 1);
+                    data = (AtomicSeen ? AtomicData : WriteDataM) & mask;
+                    if(ALUOutM !== r.st_addr || size != r.st_size || data !== r.st_data)
+                        fail($sformatf("store mismatch at pc %h: DUT [%h] size %0d data %h, ISS [%h] size %0d data %h",
+                                       dut_pc, ALUOutM, size, data, r.st_addr, r.st_size, r.st_data));
+                end
 
                 if(tohost_on && !r.trap && r.st_we && (r.st_addr == tohost_addr))
                 begin
@@ -412,7 +450,8 @@ module commit_checker
                     done_ev.trigger();
                 end
             end
-            m_new = !StallM;
+            if(!StallM)
+                AtomicSeen = 0;
             w_new = !StallW;
         end
     end

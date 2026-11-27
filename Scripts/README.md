@@ -18,6 +18,9 @@ Scripts/
 ├── sim_fpu.do       # Simulate FPU verification
 ├── sim_csr.do       # Simulate CSR verification
 ├── sim_hazard.do    # Simulate Hazard unit verification
+├── sim_tlb.do       # Simulate TLB verification
+├── sim_ptw.do       # Simulate PTW verification
+├── sim_pmp.do       # Simulate PMP verification
 ├── sim_risc.do      # Simulate full processor verification
 ├── regress.sh       # Headless regression (all tops x XLEN x seeds, compliance, merged coverage)
 ├── synth.sh         # Yosys synthesis (outputs in Scratch/syn/out_rv<XLEN>/)
@@ -60,6 +63,9 @@ Each `sim_*.do` recompiles, loads its `*_top`, adds waves, and runs to completio
 | FPU | `do ../Scripts/sim_fpu.do` |
 | CSR | `do ../Scripts/sim_csr.do` |
 | Hazard unit | `do ../Scripts/sim_hazard.do` |
+| TLB | `do ../Scripts/sim_tlb.do` |
+| PTW | `do ../Scripts/sim_ptw.do` |
+| PMP | `do ../Scripts/sim_pmp.do` |
 | Full processor | `do ../Scripts/sim_risc.do` |
 
 Batch (no GUI), e.g.:
@@ -69,7 +75,7 @@ vsim -c -64 -voptargs=+acc mem_top +UVM_VERBOSITY=UVM_LOW -do "run -all; quit -f
 
 Regression (all tops × XLEN 32/64 × random seeds, one PASS/FAIL table, works in a scratch dir outside the repo):
 ```sh
-Scripts/regress.sh                          # 3 random seeds, XLEN 32 and 64, all nine tops
+Scripts/regress.sh                          # 3 random seeds, XLEN 32 and 64, all twelve tops
 Scripts/regress.sh -n 10                    # 10 random seeds
 Scripts/regress.sh -x 64 -s 1234 -t mem_top # reproduce one failing row
 Scripts/regress.sh -c                       # also run the riscv-tests compliance suite on risc_top
@@ -80,11 +86,11 @@ JOBS=4 Scripts/regress.sh                   # fewer parallel simulations (defaul
 
 **Merged coverage:** after the runs of each XLEN, all UCDBs are merged with `vcover merge` into `Scratch/x<xlen>/merged.ucdb`, and the end of the regression prints one coverage line per covergroup type (also in `Scratch/x<xlen>/coverage.txt`). Open the merged database with `vsim -viewcov Scratch/x32/merged.ucdb` or report it with `vcover report -details`.
 
-**Compliance (`-c`):** `Verification/Program/build_tests.py` builds the riscv-tests rv<XLEN>ui/um/ua/uf/mi `-p-` programs (unmodified sources, a link script for the core's 4 KiB address space) and each one runs on `risc_top` with `+UVM_TESTNAME=risc_compliance_test`. A test passes when it writes `tohost = 1` and the ISS lock-step reports no mismatch. Needs `riscv64-unknown-elf-gcc` and the riscv-tests sources in `third_party/riscv-tests` (`git clone --recursive https://github.com/riscv-software-src/riscv-tests third_party/riscv-tests`). Programs that do not fit the address space are listed as SKIP.
+**Compliance (`-c`):** `Verification/Program/build_tests.py` builds the riscv-tests rv<XLEN>ui/um/ua/uf/mi/si `-p-` programs (unmodified sources, a link script for the core's 128 KiB address space) and, at XLEN 32 only, the rv32ui/um/ua `-v-` (Sv32 virtual-memory) programs from a build-time copy of `env/` with `DRAM_BASE = 0` (`link_v.ld`, `tohost.txt` = kernel VA `0xFFC00000 + tohost`) and each one runs on `risc_top` with `+UVM_TESTNAME=risc_compliance_test`. A test passes when it writes `tohost = 1` and the ISS lock-step reports no mismatch. Needs `riscv64-unknown-elf-gcc` and the riscv-tests sources in `third_party/riscv-tests` (`git clone --recursive https://github.com/riscv-software-src/riscv-tests third_party/riscv-tests`). Programs that do not fit the address space are listed as SKIP.
 
 `-c` also runs the local self-modifying-code test `rv<XLEN>ui-p-fence_i_smc`. Use `-f` to select that test and the upstream `rv<XLEN>ui-p-fence_i` for each requested XLEN.
 
-**Spike lock-step (risc_top):** when `Verification/Risc/spike/libspike_dpi.so` exists, `regress.sh` and `sim_risc.do` load it with `+SPIKE`, and the commit checker steps Spike next to the in-house ISS on every commit (`SPIKE_CHK` messages). Build it with `cd Verification/Risc/spike && make` once Spike is installed (steps in that Makefile). The core profile Spike runs with is listed at the top of `spike_dpi.cc`.
+**Spike lock-step (risc_top):** when `Verification/Risc/spike/libspike_dpi.so` exists, `regress.sh` and `sim_risc.do` load it with `+SPIKE`, and the commit checker steps Spike next to the in-house ISS on every commit (`SPIKE_CHK` messages). The directed `rv<XLEN>mi-p-priv_pmp` test runs with Spike at both widths. Build the DPI library with `cd Verification/Risc/spike && make` once Spike is installed (steps in that Makefile). The core profile Spike runs with is listed at the top of `spike_dpi.cc`.
 
 `-voptargs=+acc` is required: the UVM RAL checkers (Fetch, Decode, CSR, Memory) read DUT storage through backdoor HDL paths.
 

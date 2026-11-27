@@ -66,15 +66,26 @@ _start:
     csrr t0, satp
     EQ(t0, zero)
 
-    # WARL: medeleg keeps bits 0-9 and 19, mideleg SSIP/STIP/SEIP, scounteren 2:0, stvec bit 1 clear
+    # WARL: medeleg keeps bits 0-9 and 19 (+ page faults 12, 13, 15 with Sv32 on RV32), mideleg
+    # SSIP/STIP/SEIP, scounteren 2:0, stvec bit 1 clear; satp (ASID reads 0) and senvcfg.FIOM
+    # exist on RV32 only (B5.3: RV64 is Bare only)
+#if __riscv_xlen == 32
+    WR(medeleg, -1, 0x8B3FF)
+#else
     WR(medeleg, -1, 0x803FF)
+#endif
     WR(mideleg, -1, 0x222)
     WR(scounteren, -1, 7)
     WR(stvec, -1, -3)
+#if __riscv_xlen == 32
+    WR(satp, -1, 0x803FFFFF)
+    csrw satp, zero
+    WR(senvcfg, -1, 1)
+    csrw senvcfg, zero
+    WR(medelegh, -1, 0)
+#else
     WR(satp, -1, 0)
     WR(senvcfg, -1, 0)
-#if __riscv_xlen == 32
-    WR(medelegh, -1, 0)
 #endif
     WR(sepc, -1, -4)           # sepc drops bits 1:0
     csrw medeleg, zero
@@ -83,14 +94,14 @@ _start:
     csrw stvec, zero
     csrw sepc, zero
 
-    # sstatus is a view: SIE, SPIE, SPP, FS, SD (+UXL); a write leaves the M fields alone
+    # sstatus is a view: SIE, SPIE, SPP, FS, SD (+UXL on RV64, + SUM, MXR on RV32); a write leaves the M fields alone
     li t0, -1
     csrw sstatus, t0
     csrr t0, sstatus
 #if __riscv_xlen == 64
     li t1, 0x8000000200006122
 #else
-    li t1, 0x80006122
+    li t1, 0x800C6122
 #endif
     EQ(t0, t1)
     csrr t0, mstatus

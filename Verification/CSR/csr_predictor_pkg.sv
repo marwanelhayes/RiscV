@@ -64,7 +64,7 @@ package csr_predictor_pkg;
             cen_bit_cp: coverpoint (idx inside {cycle, cycleh} ? cen[0] : idx inside {time_csr, timeh_csr} ? cen[1] : cen[2]) iff(csr);
             counter_cx: cross counter_cp, cen_bit_cp, mode_cp iff(csr);
             // Exception cause / interrupt x mode
-            exc_cp:  coverpoint code iff(trap && !intr) { bins c[] = {[0:11]}; }
+            exc_cp:  coverpoint code iff(trap && !intr) { bins c[] = {[0:11], 12, 13, 15}; }
             irq_cp:  coverpoint code iff(trap && intr) { bins c[] = {3, 7, 11}; }
             exc_cx:  cross mode_cp, exc_cp iff(trap && !intr);
             irq_cx:  cross mode_cp, irq_cp iff(trap && intr);
@@ -134,6 +134,14 @@ package csr_predictor_pkg;
             }
         endgroup
 
+        // B5.3: SFENCE.VMA and satp access in each mode with TVM clear / set (legal in M, in S iff TVM = 0, never in U)
+        covergroup mmu_cg with function sample(logic [1:0] mode, bit tvm, bit sfence);
+            mode_cp: coverpoint mode { bins u = {2'b00}; bins s = {2'b01}; bins m = {2'b11}; }
+            tvm_cp:  coverpoint tvm  { bins clear = {0}; bins set = {[0:1]} with (item == 1 && XL == 32); }   // TVM reads 0 on RV64
+            op_cp:   coverpoint sfence { bins satp = {0}; bins sfence = {1}; }
+            mmu_cx:  cross mode_cp, tvm_cp, op_cp;
+        endgroup
+
         function new (string name = "csr_predictor", uvm_component parent = null);
             super.new(name,parent);
             priv_cg = new();
@@ -142,6 +150,7 @@ package csr_predictor_pkg;
             s_trap_cg = new();
             sret_cg = new();
             fs_cg = new();
+            mmu_cg = new();
         endfunction:new
 
         csr_reg_block reg_block;
@@ -164,43 +173,63 @@ package csr_predictor_pkg;
             mirror();
         endtask:reset_phase
 
-        function automatic int trap_code(traps_t t);
-            case(t)
-                InstructionAddressMisalignedOrUserSoftwareInterrupt: return 0;
-                InstructionAccessFaultOrSupervisorSoftwareInterrupt: return 1;
-                IllegalInstructionOrHypervisorSoftwareInterrupt:     return 2;
-                BreakpointOrMachineSoftwareInterrupt:                return 3;
-                LoadAddressMisalignedOrUserSoftwareInterrupt:        return 4;
-                LoadAddressFaultOrSupervisorTimerInterrupt:          return 5;
-                StoreAddressMisalignedOrHyperVisorTimerInterrupt:    return 6;
-                StoreAddressFaultOrMachineTimerInterrupt:            return 7;
-                EcallUOrUserExternalInterrupt:                       return 8;
-                EcallSOrSupervisorExternalInterrupt:                 return 9;
-                EcallHOrHypervisorExternalInterrupt:                 return 10;
-                EcallMOrMachineExternalInterrupt:                    return 11;
-                default:                                             return 0;
-            endcase
-        endfunction:trap_code
-
         // Copy the model's stored CSR state into the RAL mirror
         function void mirror();
             x_t v;
+            foreach (m.pmpaddr[i])
+                void'(reg_block.regs[csr_index_t'(pmpaddr0+i)].predict(x_t'(m.pmpaddr[i]), .kind(UVM_PREDICT_DIRECT)));
+            for (int first = 0; first < PMP_ENTRIES; first += XL/8)
+            begin
+                for (int k = 0; k < XL/8; k++)
+                    v[8*k +: 8] = m.pmpcfg[first+k];
+                void'(reg_block.regs[csr_index_t'(pmpcfg0+first/4)].predict(v, .kind(UVM_PREDICT_DIRECT)));
+            end
             void'(reg_block.regs[fflags].predict(x_t'(m.fflags), .kind(UVM_PREDICT_DIRECT)));
             void'(reg_block.regs[frm].predict(x_t'(m.frm), .kind(UVM_PREDICT_DIRECT)));
-            v = '0; v[3] = m.mstatus_mie; v[7] = m.mstatus_mpie;
-            v[12:11] = m.mstatus_mpp; v[17] = m.mstatus_mprv; v[21] = m.mstatus_tw;
-            v[1] = m.mstatus_sie; v[5] = m.mstatus_spie; v[8] = m.mstatus_spp; v[22] = m.mstatus_tsr;
+            v = '0;
+            v[3] = m.mstatus_mie;
+            v[7] = m.mstatus_mpie;
+            v[12:11] = m.mstatus_mpp;
+            v[17] = m.mstatus_mprv;
+            v[21] = m.mstatus_tw;
+            v[1] = m.mstatus_sie;
+            v[5] = m.mstatus_spie;
+            v[8] = m.mstatus_spp;
+            v[22] = m.mstatus_tsr;
+            v[18] = m.mstatus_sum;
+            v[19] = m.mstatus_mxr;
+            v[20] = m.mstatus_tvm;
             v[14:13] = m.mstatus_fs;
             void'(reg_block.regs[mstatus].predict(v, .kind(UVM_PREDICT_DIRECT)));
-            v = '0; v[1] = m.mstatus_sie; v[5] = m.mstatus_spie; v[8] = m.mstatus_spp; v[14:13] = m.mstatus_fs;
+            v = '0;
+            v[1] = m.mstatus_sie;
+            v[5] = m.mstatus_spie;
+            v[8] = m.mstatus_spp;
+            v[14:13] = m.mstatus_fs;
+            v[18] = m.mstatus_sum;
+            v[19] = m.mstatus_mxr;
             void'(reg_block.regs[sstatus].predict(v, .kind(UVM_PREDICT_DIRECT)));
+            void'(reg_block.regs[satp].predict(x_t'({m.satp_mode, 9'b0, m.satp_ppn}), .kind(UVM_PREDICT_DIRECT)));
+            void'(reg_block.regs[menvcfg].predict(x_t'(m.menvcfg_fiom), .kind(UVM_PREDICT_DIRECT)));
+            void'(reg_block.regs[senvcfg].predict(x_t'(m.senvcfg_fiom), .kind(UVM_PREDICT_DIRECT)));
             void'(reg_block.regs[mcounteren].predict(x_t'(m.mcounteren), .kind(UVM_PREDICT_DIRECT)));
-            v = '0; v[3] = m.mie_msie; v[7] = m.mie_mtie; v[11] = m.mie_meie;
-            v[1] = m.mie_ssie; v[5] = m.mie_stie; v[9] = m.mie_seie;
+            v = '0;
+            v[3] = m.mie_msie;
+            v[7] = m.mie_mtie;
+            v[11] = m.mie_meie;
+            v[1] = m.mie_ssie;
+            v[5] = m.mie_stie;
+            v[9] = m.mie_seie;
             void'(reg_block.regs[mie].predict(v, .kind(UVM_PREDICT_DIRECT)));
-            v = '0; v[1] = m.mip_ssip; v[5] = m.mip_stip; v[9] = m.mip_seip_sw;     // software bits only
+            v = '0;
+            v[1] = m.mip_ssip;
+            v[5] = m.mip_stip;
+            v[9] = m.mip_seip_sw;   // software bits only
             void'(reg_block.regs[mip].predict(v, .kind(UVM_PREDICT_DIRECT)));
-            v = '0; v[1] = m.mideleg[0]; v[5] = m.mideleg[1]; v[9] = m.mideleg[2];
+            v = '0;
+            v[1] = m.mideleg[0];
+            v[5] = m.mideleg[1];
+            v[9] = m.mideleg[2];
             void'(reg_block.regs[mideleg].predict(v, .kind(UVM_PREDICT_DIRECT)));
             void'(reg_block.regs[medeleg].predict(x_t'(m.medeleg), .kind(UVM_PREDICT_DIRECT)));
             void'(reg_block.regs[scounteren].predict(x_t'(m.scounteren), .kind(UVM_PREDICT_DIRECT)));
@@ -233,7 +262,10 @@ package csr_predictor_pkg;
             end
 
             // ── Combinational outputs from the current state ────────────────
-            m.irq_ext = t.ExternalInterrupt; m.irq_tmr = t.TimerInterrupt; m.irq_sw = t.SoftwareInterrupt; m.irq_sext = t.SExternalInterrupt;
+            m.irq_ext = t.ExternalInterrupt;
+            m.irq_tmr = t.TimerInterrupt;
+            m.irq_sw = t.SoftwareInterrupt;
+            m.irq_sext = t.SExternalInterrupt;
             m.dut_csr_rdata = '0;
             m.mtime = t.MTime;
             priv = m.priv;
@@ -242,9 +274,10 @@ package csr_predictor_pkg;
             exists = m.csr_read(t.CsrIndex, rv);            // read mux value, whatever the mode
             m.priv = priv;
             illegal = (t.CsrAccess && !legal) || m.sys_illegal(t.mret, t.sret, t.Wfi) ||
+                      (t.SfenceVma && (XL == 64 || priv == 2'b00 || (priv == 2'b01 && m.mstatus_tvm))) ||
                       (t.FpOp && m.mstatus_fs == 2'b00);
-            exc  = (t.Traps != NoTraps) || illegal;
-            code = illegal ? 2 : trap_code(t.Traps);
+            exc  = t.ExcValid || illegal;
+            code = illegal ? 2 : int'(t.ExcCause);
             irq_code = m.irq_code(t.ExternalInterrupt, t.TimerInterrupt, t.SoftwareInterrupt, t.SExternalInterrupt);
             irq  = (irq_code >= 0);
             wake = |(m.mip_value() & m.mie_value());       // mip & mie, ignores MIE and mode
@@ -258,10 +291,18 @@ package csr_predictor_pkg;
             exp.CsrOut       = rv;
             exp.chk_csrout   = exists && !(t.CsrIndex inside {mcycle, cycle, mcycleh, cycleh});   // a missing CSR traps, its read value is never used
             exp.TrapTaken    = trap_taken;
+            exp.InterruptPending = irq;
             exp.TrapIsSet    = trap_taken || mret_taken || sret_taken;
             exp.RoundingMode = round_mode_t'(m.frm);
             exp.PrivMode     = priv_mode_t'(priv);
+            exp.DataMode     = priv_mode_t'(m.mstatus_mprv ? m.mstatus_mpp : priv);
             exp.WfiStall     = wfi_wait && !wake;
+            exp.TLBFlush     = t.Commit && !trap_taken && (t.SfenceVma ||
+                               (t.CsrAccess && (t.CsrIndex == satp) && ((t.CsrOperation inside {csrrw, csrrwi}) || (t.Rs != zero))));
+            exp.SatpMode     = m.satp_mode;
+            exp.SatpPpn      = m.satp_ppn;
+            exp.MStatusSUM   = m.mstatus_sum;
+            exp.MStatusMXR   = m.mstatus_mxr;
             tvec = to_s ? m.stvec : m.mtvec;
             base = {tvec[XL-1:2], 2'b00};
             exp.CsrOutPC = trap_taken ? ((irq && (tvec[1:0] == 2'b01)) ? base + x_t'(4 * irq_code) : base) :
@@ -290,6 +331,8 @@ package csr_predictor_pkg;
                     s_trap_cg.sample(priv, code);
                 if(t.sret)
                     sret_cg.sample(m.mstatus_spp, m.mstatus_spie, m.mstatus_sie, m.mstatus_tsr, priv, illegal);
+                if(t.SfenceVma || (t.CsrAccess && t.CsrIndex == satp))
+                    mmu_cg.sample(priv, m.mstatus_tvm, t.SfenceVma);
                 fs_cg.sample(m.mstatus_fs, t.FpOp, t.CsrAccess && (t.CsrIndex inside {fflags, frm, fcsr}), illegal);
             end
 
@@ -311,7 +354,8 @@ package csr_predictor_pkg;
                     src = (t.CsrOperation inside {csrrwi, csrrsi, csrrci}) ? x_t'(t.Rs) : t.CsrIn;
                     wr  = (t.CsrOperation inside {csrrw, csrrwi}) || (t.Rs != zero);
                     rmw = rv;
-                    if(t.CsrIndex == mip) rmw[9] = m.mip_seip_sw;   // RMW base: software SEIP, not the line
+                    if(t.CsrIndex == mip)
+                        rmw[9] = m.mip_seip_sw;   // RMW base: software SEIP, not the line
                     case(t.CsrOperation)
                         csrrw, csrrwi: wv = src;
                         csrrs, csrrsi: wv = rmw | src;
@@ -319,15 +363,19 @@ package csr_predictor_pkg;
                     endcase
                     // Writes to the read-only space are trapped by decode, so the
                     // CSR file just ignores them (as the model's csr_write does).
-                    if(wr && (t.CsrIndex[11:10] != 2'b11)) minstret_written = m.csr_write(t.CsrIndex, wv);
-                    if(wr && (t.CsrIndex == mstatus)) mpp_cg.sample(wv[12:11], m.mstatus_mpp);
+                    if(wr && (t.CsrIndex[11:10] != 2'b11))
+                        minstret_written = m.csr_write(t.CsrIndex, wv);
+                    if(wr && (t.CsrIndex == mstatus))
+                        mpp_cg.sample(wv[12:11], m.mstatus_mpp);
                 end
                 if(t.Commit && !trap_taken && t.FpOp && t.FpRegWrite)
                     m.mstatus_fs = 2'b11;                           // an FPR write dirties FS
                 if(t.Commit && !trap_taken && !minstret_written)
                     m.minstret = m.minstret + 1;
-                if(t.Commit && t.Wfi && !trap_taken) wfi_wait = 1;
-                else if(wake)                         wfi_wait = 0;
+                if(t.Commit && t.Wfi && !trap_taken)
+                    wfi_wait = 1;
+                else if(wake)
+                    wfi_wait = 0;
                 mirror();
             end
         endfunction:write

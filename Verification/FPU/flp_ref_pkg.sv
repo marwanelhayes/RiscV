@@ -65,7 +65,8 @@ package flp_ref_pkg;
 
     function automatic int bit_length(wide_t v);
         for(int i = WIDE-1; i >= 0; i--)
-            if(v[i]) return i + 1;
+            if(v[i])
+                return i + 1;
         return 0;
     endfunction:bit_length
 
@@ -85,7 +86,9 @@ package flp_ref_pkg;
         begin
             if(shift > WIDE)
             begin
-                n = '0; g = 1'b0; s = (mag != 0) || sticky;
+                n = '0;
+                g = 1'b0;
+                s = (mag != 0) || sticky;
             end
             else
             begin
@@ -134,15 +137,18 @@ package flp_ref_pkg;
         mb = wide_t'(b.m) << (b.e - e);
         if(a.sign == b.sign)
         begin
-            mag = ma + mb; sign = a.sign;
+            mag = ma + mb;
+            sign = a.sign;
         end
         else if(ma >= mb)
         begin
-            mag = ma - mb; sign = a.sign;
+            mag = ma - mb;
+            sign = a.sign;
         end
         else
         begin
-            mag = mb - ma; sign = b.sign;
+            mag = mb - ma;
+            sign = b.sign;
         end
         if(mag == 0)
             return {(rm == RDN), 31'b0};             // exact cancellation: +0 (-0 in RDN)
@@ -195,22 +201,29 @@ package flp_ref_pkg;
 
     // ── Comparisons (true IEEE semantics: NaN unordered, -0 == +0) ───────────
     function automatic bit fp_lt(fp_t a, fp_t b, logic [31:0] ab, logic [31:0] bb);
-        if(a.nan || b.nan) return 1'b0;
-        if(a.zero && b.zero) return 1'b0;
-        if(a.sign != b.sign) return a.sign;          // negative < positive (zeros handled above)
-        if(a.sign) return (ab[30:0] > bb[30:0]);
+        if(a.nan || b.nan)
+            return 1'b0;
+        if(a.zero && b.zero)
+            return 1'b0;
+        if(a.sign != b.sign)
+            return a.sign;   // negative < positive (zeros handled above)
+        if(a.sign)
+            return (ab[30:0] > bb[30:0]);
         return (ab[30:0] < bb[30:0]);
     endfunction:fp_lt
 
     function automatic bit fp_eq(fp_t a, fp_t b, logic [31:0] ab, logic [31:0] bb);
-        if(a.nan || b.nan) return 1'b0;
-        if(a.zero && b.zero) return 1'b1;
+        if(a.nan || b.nan)
+            return 1'b0;
+        if(a.zero && b.zero)
+            return 1'b1;
         return (ab == bb);
     endfunction:fp_eq
 
     // FMIN/FMAX ordering: -0 is below +0
     function automatic bit fp_lt_signed_zero(fp_t a, fp_t b, logic [31:0] ab, logic [31:0] bb);
-        if(a.zero && b.zero) return a.sign && !b.sign;
+        if(a.zero && b.zero)
+            return a.sign && !b.sign;
         return fp_lt(a, b, ab, bb);
     endfunction:fp_lt_signed_zero
 
@@ -228,9 +241,12 @@ package flp_ref_pkg;
                           : (is_unsigned ? 32'hFFFF_FFFF : 32'h7FFF_FFFF);
         if(a.e >= 0)
         begin
-            if(a.e > 40) return a.sign ? (is_unsigned ? 32'h0 : 32'h8000_0000)
+            if(a.e > 40)
+                return a.sign ? (is_unsigned ? 32'h0 : 32'h8000_0000)
                                        : (is_unsigned ? 32'hFFFF_FFFF : 32'h7FFF_FFFF);
-            n = wide_t'(a.m) << a.e; g = 1'b0; s = 1'b0;
+            n = wide_t'(a.m) << a.e;
+            g = 1'b0;
+            s = 1'b0;
         end
         else if(-a.e > 30)
         begin
@@ -254,15 +270,20 @@ package flp_ref_pkg;
         endcase
         n = n + up;
         v = a.sign ? -longint'(n[62:0]) : longint'(n[62:0]);
-        if(n[WIDE-1:40] != 0) v = a.sign ? -(longint'(1) << 40) : (longint'(1) << 40);
+        if(n[WIDE-1:40] != 0)
+            v = a.sign ? -(longint'(1) << 40) : (longint'(1) << 40);
         if(is_unsigned)
         begin
-            if(v < 0)                  return 32'h0;
-            if(v > 64'sh0_FFFF_FFFF)   return 32'hFFFF_FFFF;
+            if(v < 0)
+                return 32'h0;
+            if(v > 64'sh0_FFFF_FFFF)
+                return 32'hFFFF_FFFF;
             return v[31:0];
         end
-        if(v < -64'sd2147483648)       return 32'h8000_0000;
-        if(v >  64'sd2147483647)       return 32'h7FFF_FFFF;
+        if(v < -64'sd2147483648)
+            return 32'h8000_0000;
+        if(v >  64'sd2147483647)
+            return 32'h7FFF_FFFF;
         return v[31:0];
     endfunction:fcvt_to_int
 
@@ -273,7 +294,8 @@ package flp_ref_pkg;
         sign = !is_unsigned && iv[31];
         neg  = -iv;                                          // 32-bit two's complement
         mag  = sign ? wide_t'(neg) : wide_t'(iv);            // magnitude of the 32-bit value
-        if(mag == 0) return 32'h0;
+        if(mag == 0)
+            return 32'h0;
         return round_pack(sign, mag, 0, 1'b0, rm);
     endfunction:fcvt_from_int
 
@@ -283,15 +305,21 @@ package flp_ref_pkg;
         logic [FB-1:0] frac_bits = bits[FB-1:0];
         int c = 0;
         if(exp_bits == {EB{1'b1}}) begin
-            if(frac_bits == 0)            c = sign ? (1<<0) : (1<<7);
-            else if(frac_bits[FB-1] == 0) c = (1<<8);                // signaling NaN
-            else                          c = (1<<9);                // quiet NaN
+            if(frac_bits == 0)
+                c = sign ? (1<<0) : (1<<7);
+            else if(frac_bits[FB-1] == 0)
+                c = (1<<8);   // signaling NaN
+            else
+                c = (1<<9);   // quiet NaN
         end
         else if(exp_bits == 0) begin
-            if(frac_bits == 0) c = sign ? (1<<3) : (1<<4);
-            else               c = sign ? (1<<2) : (1<<5);
+            if(frac_bits == 0)
+                c = sign ? (1<<3) : (1<<4);
+            else
+                c = sign ? (1<<2) : (1<<5);
         end
-        else                   c = sign ? (1<<1) : (1<<6);
+        else
+            c = sign ? (1<<1) : (1<<6);
         return c;
     endfunction:fclass_s
 
@@ -327,16 +355,22 @@ package flp_ref_pkg;
         case(operation)
             FADD_S, FSUB_S: begin
                 bn = b;
-                if(operation == FSUB_S) bn.sign = !b.sign;
+                if(operation == FSUB_S)
+                    bn.sign = !b.sign;
                 if(a.nan || b.nan || (a.inf && bn.inf && (a.sign != bn.sign)))
                     r = CANONICAL_NAN;
-                else if(a.inf)           r = {a.sign, 8'hFF, 23'b0};
-                else if(bn.inf)          r = {bn.sign, 8'hFF, 23'b0};
+                else if(a.inf)
+                    r = {a.sign, 8'hFF, 23'b0};
+                else if(bn.inf)
+                    r = {bn.sign, 8'hFF, 23'b0};
                 else if(a.zero && bn.zero)
                     r = {(a.sign == bn.sign) ? a.sign : (rm == RDN), 31'b0};
-                else if(a.zero)          r = {bn.sign, InB[30:0]};
-                else if(bn.zero)         r = InA;
-                else                     r = exact_add(a, bn, rm);
+                else if(a.zero)
+                    r = {bn.sign, InB[30:0]};
+                else if(bn.zero)
+                    r = InA;
+                else
+                    r = exact_add(a, bn, rm);
                 n_Overflow  = (r[30:0] == 31'h7F80_0000) && !a.inf && !b.inf;
                 // Exact cancellation (x + -x, x - x) is an exact zero, not an underflow
                 n_Underflow = (r[30:0] == 0) && !a.zero && !b.zero &&
@@ -345,9 +379,12 @@ package flp_ref_pkg;
             FMUL_S: begin
                 if(a.nan || b.nan || (a.inf && b.zero) || (a.zero && b.inf))
                     r = CANONICAL_NAN;
-                else if(a.inf || b.inf)  r = {a.sign ^ b.sign, 8'hFF, 23'b0};
-                else if(a.zero || b.zero) r = {a.sign ^ b.sign, 31'b0};
-                else                     r = exact_mul(a, b, rm);
+                else if(a.inf || b.inf)
+                    r = {a.sign ^ b.sign, 8'hFF, 23'b0};
+                else if(a.zero || b.zero)
+                    r = {a.sign ^ b.sign, 31'b0};
+                else
+                    r = exact_mul(a, b, rm);
                 n_Overflow  = (r[30:0] == 31'h7F80_0000) && !a.inf && !b.inf;
                 n_Underflow = (r[30:0] == 0) && !a.zero && !b.zero;
             end
@@ -357,9 +394,12 @@ package flp_ref_pkg;
                     r = CANONICAL_NAN;
                     n_InvalidDiv = !(b.zero && !a.zero && !a.inf && !a.nan);
                 end
-                else if(b.zero)          r = {a.sign ^ b.sign, 8'hFF, 23'b0};
-                else if(a.inf)           r = {a.sign ^ b.sign, 8'hFF, 23'b0};
-                else if(a.zero || b.inf) r = {a.sign ^ b.sign, 31'b0};
+                else if(b.zero)
+                    r = {a.sign ^ b.sign, 8'hFF, 23'b0};
+                else if(a.inf)
+                    r = {a.sign ^ b.sign, 8'hFF, 23'b0};
+                else if(a.zero || b.inf)
+                    r = {a.sign ^ b.sign, 31'b0};
                 else
                 begin
                     // Only a finite / finite quotient can overflow or underflow
@@ -369,19 +409,27 @@ package flp_ref_pkg;
                 end
             end
             FSQRT_S: begin
-                if(a.nan)                r = CANONICAL_NAN;
-                else if(a.zero)          r = InA;                    // sqrt(-0) = -0
-                else if(a.sign)          r = CANONICAL_NAN;
-                else if(a.inf)           r = InA;
-                else                     r = exact_sqrt(a, rm);
+                if(a.nan)
+                    r = CANONICAL_NAN;
+                else if(a.zero)
+                    r = InA;   // sqrt(-0) = -0
+                else if(a.sign)
+                    r = CANONICAL_NAN;
+                else if(a.inf)
+                    r = InA;
+                else
+                    r = exact_sqrt(a, rm);
             end
             FSGNJ_S:   r = {InB[FW-1],            InA[FW-2:0]};
             FSGNJN_S:  r = {~InB[FW-1],           InA[FW-2:0]};
             FSGNJX_S:  r = {InB[FW-1]^InA[FW-1],  InA[FW-2:0]};
             FMIN_S, FMAX_S: begin
-                if(a.nan && b.nan)       r = CANONICAL_NAN;
-                else if(a.nan)           r = InB;
-                else if(b.nan)           r = InA;
+                if(a.nan && b.nan)
+                    r = CANONICAL_NAN;
+                else if(a.nan)
+                    r = InB;
+                else if(b.nan)
+                    r = InA;
                 else if(operation == FMIN_S)
                     r = fp_lt_signed_zero(a, b, InA, InB) ? InA : InB;
                 else

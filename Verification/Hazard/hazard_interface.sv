@@ -24,6 +24,8 @@ interface hazard_interface
     selector_t SelectorE;
     logic PCSrcE;
     logic TrapIsSet;
+    logic TrapTakenM;
+    logic SerializeM;
     fpr_t RdFM;
     fpr_t RdFW;
     fpr_t Rs1FE;
@@ -37,6 +39,8 @@ interface hazard_interface
     logic FenceIBusyM;
     logic FenceIFlush;
     logic WfiStallE;
+    logic PTWBusy;
+    logic ITLBWaitF;
     
     logic [2:0] ForwardAE;
     logic [2:0] ForwardBE;
@@ -48,6 +52,7 @@ interface hazard_interface
     logic StallM;
     logic StallW;
     logic FlushM;
+    logic FlushW;
     logic [1:0] ForwardFloatingAE;
     logic [1:0] ForwardFloatingBE; 
 
@@ -67,6 +72,8 @@ interface hazard_interface
         output   SelectorE;
         output   PCSrcE;
         output   TrapIsSet;
+        output   TrapTakenM;
+        output   SerializeM;
         output   RdFM;
         output   RdFW;
         output   Rs1FE;
@@ -80,6 +87,8 @@ interface hazard_interface
         output   FenceIBusyM;
         output   FenceIFlush;
         output   WfiStallE;
+        output   PTWBusy;
+        output   ITLBWaitF;
 
         input  ForwardAE;
         input  ForwardBE;
@@ -91,6 +100,7 @@ interface hazard_interface
         input  StallM;
         input  StallW;
         input  FlushM;
+        input  FlushW;
         input  ForwardFloatingAE;
         input  ForwardFloatingBE;    
     endclocking:mck
@@ -110,6 +120,8 @@ interface hazard_interface
         input   SelectorE;
         input   PCSrcE;
         input   TrapIsSet;
+        input   TrapTakenM;
+        input   SerializeM;
         input   RdFM;
         input   RdFW;
         input   Rs1FE;
@@ -123,6 +135,8 @@ interface hazard_interface
         input   FenceIBusyM;
         input   FenceIFlush;
         input   WfiStallE;
+        input   PTWBusy;
+        input   ITLBWaitF;
 
         input  ForwardAE;
         input  ForwardBE;
@@ -134,6 +148,7 @@ interface hazard_interface
         input  StallM;
         input  StallW;
         input  FlushM;
+        input  FlushW;
         input  ForwardFloatingAE;
         input  ForwardFloatingBE;    
     endclocking:pck
@@ -152,6 +167,8 @@ interface hazard_interface
         SelectorE = ALUToReg;
         PCSrcE = 0;
         TrapIsSet = 0;
+        TrapTakenM = 0;
+        SerializeM = 0;
         RdFM = f0;
         RdFW = f0;
         Rs1FE = f0;
@@ -165,6 +182,8 @@ interface hazard_interface
         FenceIBusyM = 0;
         FenceIFlush = 0;
         WfiStallE = 0;
+        PTWBusy = 0;
+        ITLBWaitF = 0;
         repeat(5)
         begin
             @(mck);
@@ -185,6 +204,8 @@ interface hazard_interface
         mck.SelectorE <= drv.SelectorE;
         mck.PCSrcE <= drv.PCSrcE;
         mck.TrapIsSet <= drv.TrapIsSet;
+        mck.TrapTakenM <= drv.TrapTakenM;
+        mck.SerializeM <= drv.SerializeM;
         mck.RdFM <= drv.RdFM;
         mck.RdFW <= drv.RdFW;
         mck.Rs1FE <= drv.Rs1FE;
@@ -198,6 +219,8 @@ interface hazard_interface
         mck.FenceIBusyM <= drv.FenceIBusyM;
         mck.FenceIFlush <= drv.FenceIFlush;
         mck.WfiStallE <= drv.WfiStallE;
+        mck.PTWBusy <= drv.PTWBusy;
+        mck.ITLBWaitF <= drv.ITLBWaitF;
     endtask:drv2intf
 
     task intf2mon (hazard_item mon);
@@ -214,6 +237,8 @@ interface hazard_interface
         mon.SelectorE = pck.SelectorE;
         mon.PCSrcE = pck.PCSrcE;
         mon.TrapIsSet = pck.TrapIsSet;
+        mon.TrapTakenM = pck.TrapTakenM;
+        mon.SerializeM = pck.SerializeM;
         mon.ForwardAE = pck.ForwardAE;
         mon.ForwardBE = pck.ForwardBE;
         mon.StallD = pck.StallD;
@@ -224,6 +249,7 @@ interface hazard_interface
         mon.StallM = pck.StallM;
         mon.StallW = pck.StallW;
         mon.FlushM = pck.FlushM;
+        mon.FlushW = pck.FlushW;
         mon.RdFM = pck.RdFM;
         mon.RdFW = pck.RdFW;
         mon.Rs1FE = pck.Rs1FE;
@@ -233,6 +259,8 @@ interface hazard_interface
         mon.FenceIBusyM = pck.FenceIBusyM;
         mon.FenceIFlush = pck.FenceIFlush;
         mon.WfiStallE = pck.WfiStallE;
+        mon.PTWBusy = pck.PTWBusy;
+        mon.ITLBWaitF = pck.ITLBWaitF;
         mon.FPURegWriteM = pck.FPURegWriteM;
         mon.FPURegWriteW = pck.FPURegWriteW;
         mon.ForwardFloatingAE = pck.ForwardFloatingAE;

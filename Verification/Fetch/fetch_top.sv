@@ -31,6 +31,22 @@ module fetch_top
         .clk(intf.clk),
         .rst(intf.rst),
         .PCF(intf.PCF),
+        .PrivMode(intf.PrivMode),
+        .PmpCfg(intf.PmpCfg),
+        .PmpAddr(intf.PmpAddr),
+        .SatpMode(intf.SatpMode),
+        .MStatusSUM(intf.MStatusSUM),
+        .MStatusMXR(intf.MStatusMXR),
+        .TLBFlush(intf.TLBFlush),
+        .RefillI(intf.RefillI),
+        .RefillVPN(intf.RefillVPN),
+        .RefillPPN(intf.RefillPPN),
+        .RefillMega(intf.RefillMega),
+        .RefillFlags(intf.RefillFlags),
+        .FaultI(intf.FaultI),
+        .FaultAccI(intf.FaultAccI),
+        .ITLBMissF(intf.ITLBMissF),
+        .FaultClearI(intf.FaultClearI),
         .StallD(intf.StallD), // Stall on cache miss
         .FlushD(intf.FlushD), // Flush on control hazard
         .FenceIM(1'b0),
@@ -39,6 +55,8 @@ module fetch_top
         .PCPlus4D(intf.PCPlus4D),
         .InstructionD(intf.InstructionD),
         .ValidD(intf.ValidD),
+        .FetchExcD(intf.FetchExcD),
+        .FetchExcCauseD(intf.FetchExcCauseD),
         .PCPlus4F(intf.PCPlus4F),
         .CacheHitF(intf.CacheHitF),
         .MAWAddr(axi_intf.MAWAddr),
@@ -141,8 +159,69 @@ module fetch_top
     always_comb
     begin
         axi_intf.rst = intf.rst;
-        intf.StallD = intf.StallBit | (!intf.CacheHitF); // Stall on cache miss or if the sequence item explicitly requests a stall
+        // Stall on cache miss, ITLB miss (walk or ITLBWaitF in the core) or if the sequence item explicitly requests a stall
+        intf.StallD = intf.StallBit | (!intf.CacheHitF) | intf.ITLBMissF;
         intf.FlushD = intf.FlushBit & (!intf.StallD); // Flush on control hazard
+        // A flush commits in M, which a cache miss freezes (MemStall): never during a miss
+        intf.TLBFlush = intf.TLBFlushBit & intf.CacheHitF;
+    end
+
+    // Walker stand-in (memory_stage PTW): answers the current ITLB miss after
+    // 1-4 cycles with a one-cycle refill for PCF's page, or with a walk fault
+    // held until FaultClearI (ptw.sv: a new fault wins over the clear)
+    int unsigned WalkWait;
+    bit WalkMega;
+    always @(posedge clk)
+        WalkMega <= ($urandom_range(0, 3) == 0);
+    always_ff @(posedge clk or negedge intf.rst)
+    begin
+        if (!intf.rst)
+        begin
+            WalkWait <= 0;
+            intf.RefillI <= 1'b0;
+            intf.RefillVPN <= '0;
+            intf.RefillPPN <= '0;
+            intf.RefillMega <= 1'b0;
+            intf.RefillFlags <= '0;
+            intf.FaultI <= 1'b0;
+            intf.FaultAccI <= 1'b0;
+        end
+        else
+        begin
+            intf.RefillI <= 1'b0;
+            if (intf.FaultClearI)
+            begin
+                intf.FaultI <= 1'b0;
+                intf.FaultAccI <= 1'b0;
+            end
+            if (intf.ITLBMissF && !intf.RefillI)
+            begin
+                if (WalkWait == 0)
+                    WalkWait <= $urandom_range(1, 4);
+                else if (WalkWait > 1)
+                    WalkWait <= WalkWait - 1;
+                else if ($urandom_range(0, 9) < 8)
+                begin
+                    WalkWait <= 0;
+                    intf.RefillI <= 1'b1;
+                    intf.RefillVPN <= intf.PCF[31:12];
+                    intf.RefillMega <= WalkMega;
+                    // PPN: RAM pages 0-31 or just beyond; megapage: PA = VA[21:0] or 4 MiB above
+                    intf.RefillPPN <= WalkMega ? 22'($urandom_range(0, 1) << 10) : 22'($urandom_range(0, 33));
+                    // Half of the leaves are executable with A set and U matching the mode
+                    if ($urandom_range(0, 1))
+                        intf.RefillFlags <= (6'($urandom) & 6'b110111) | 6'b010100 | ((intf.PrivMode == UserMode) ? 6'b001000 : 6'b0);
+                    else
+                        intf.RefillFlags <= 6'($urandom);
+                end
+                else
+                begin
+                    WalkWait <= 0;
+                    intf.FaultI <= 1'b1;
+                    intf.FaultAccI <= $urandom_range(0, 1);
+                end
+            end
+        end
     end
 
     initial

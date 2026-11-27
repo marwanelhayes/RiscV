@@ -25,7 +25,8 @@ add wave sim:/csr_top/DUT/rst
 # DUT input signals
 add wave -noupdate -divider {DUT Inputs}
 add wave sim:/csr_top/DUT/CsrOperation
-add wave sim:/csr_top/DUT/Traps
+add wave sim:/csr_top/DUT/ExcValid
+add wave sim:/csr_top/DUT/ExcCause
 add wave sim:/csr_top/DUT/mret
 add wave sim:/csr_top/DUT/PC
 add wave sim:/csr_top/DUT/Address

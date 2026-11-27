@@ -92,7 +92,8 @@ package flp_predictor_pkg;
 
         virtual function void final_phase (uvm_phase phase);
             super.final_phase(phase);
-            if(use_dpi) fpu_ref_shutdown();
+            if(use_dpi)
+                fpu_ref_shutdown();
         endfunction:final_phase
 
         virtual task reset_phase (uvm_phase phase);

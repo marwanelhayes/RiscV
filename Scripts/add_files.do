@@ -74,6 +74,13 @@ project addfile $ROOT/Design/pc_adder.sv
 # Hazard unit
 echo "Adding hazard unit..."
 project addfile $ROOT/Design/hazard_unit.sv
+echo "Adding PTW..."
+project addfile $ROOT/Design/ptw.sv
+project addfile $ROOT/Design/pmp.sv
+
+# MMU
+echo "Adding MMU..."
+project addfile $ROOT/Design/tlb.sv
 
 # Top-level processor
 echo "Adding top-level processor..."
@@ -218,6 +225,36 @@ project addfile $ROOT/Verification/Hazard/hazard_test_pkg.sv
 project addfile $ROOT/Verification/Hazard/hazard_interface.sv
 project addfile $ROOT/Verification/Hazard/hazard_top.sv
 
+# Verification packages - PTW
+echo "Adding PTW verification..."
+project addfile $ROOT/Verification/Ptw/ptw_item_pkg.sv
+project addfile $ROOT/Verification/Ptw/ptw_config_pkg.sv
+project addfile $ROOT/Verification/Ptw/ptw_driver_pkg.sv
+project addfile $ROOT/Verification/Ptw/ptw_monitor_pkg.sv
+project addfile $ROOT/Verification/Ptw/ptw_seq_pkg.sv
+project addfile $ROOT/Verification/Ptw/ptw_agent_pkg.sv
+project addfile $ROOT/Verification/Ptw/ptw_scoreboard_pkg.sv
+project addfile $ROOT/Verification/Ptw/ptw_subscriber_pkg.sv
+project addfile $ROOT/Verification/Ptw/ptw_predictor_pkg.sv
+project addfile $ROOT/Verification/Ptw/ptw_env_pkg.sv
+project addfile $ROOT/Verification/Ptw/ptw_test_pkg.sv
+project addfile $ROOT/Verification/Ptw/ptw_interface.sv
+project addfile $ROOT/Verification/Ptw/ptw_top.sv
+
+project addfile $ROOT/Verification/Pmp/pmp_item_pkg.sv
+project addfile $ROOT/Verification/Pmp/pmp_config_pkg.sv
+project addfile $ROOT/Verification/Pmp/pmp_driver_pkg.sv
+project addfile $ROOT/Verification/Pmp/pmp_monitor_pkg.sv
+project addfile $ROOT/Verification/Pmp/pmp_seq_pkg.sv
+project addfile $ROOT/Verification/Pmp/pmp_agent_pkg.sv
+project addfile $ROOT/Verification/Pmp/pmp_scoreboard_pkg.sv
+project addfile $ROOT/Verification/Pmp/pmp_subscriber_pkg.sv
+project addfile $ROOT/Verification/Pmp/pmp_predictor_pkg.sv
+project addfile $ROOT/Verification/Pmp/pmp_env_pkg.sv
+project addfile $ROOT/Verification/Pmp/pmp_test_pkg.sv
+project addfile $ROOT/Verification/Pmp/pmp_interface.sv
+project addfile $ROOT/Verification/Pmp/pmp_top.sv
+
 # Reusable protocol assertion modules
 echo "Adding reusable assertions module"
 project addfile $ROOT/Verification/Protocol/AXI_Assertions.sv
@@ -227,9 +264,29 @@ project addfile $ROOT/Verification/Execute/execute_sva.sv
 project addfile $ROOT/Verification/Memory/memory_sva.sv
 project addfile $ROOT/Verification/WriteBack/wb_sva.sv
 project addfile $ROOT/Verification/Hazard/hazard_sva.sv
+project addfile $ROOT/Verification/Tlb/tlb_sva.sv
+project addfile $ROOT/Verification/Ptw/ptw_sva.sv
+project addfile $ROOT/Verification/Pmp/pmp_sva.sv
 project addfile $ROOT/Verification/FPU/fpu_sva.sv
 project addfile $ROOT/Verification/CSR/csr_sva.sv
 project addfile $ROOT/Verification/Protocol/axi_interface.sv
+
+# Verification packages - TLB
+echo "Adding TLB verification..."
+project addfile $ROOT/Verification/Risc/sv32_ref_pkg.sv
+project addfile $ROOT/Verification/Tlb/tlb_item_pkg.sv
+project addfile $ROOT/Verification/Tlb/tlb_config_pkg.sv
+project addfile $ROOT/Verification/Tlb/tlb_driver_pkg.sv
+project addfile $ROOT/Verification/Tlb/tlb_monitor_pkg.sv
+project addfile $ROOT/Verification/Tlb/tlb_seq_pkg.sv
+project addfile $ROOT/Verification/Tlb/tlb_agent_pkg.sv
+project addfile $ROOT/Verification/Tlb/tlb_scoreboard_pkg.sv
+project addfile $ROOT/Verification/Tlb/tlb_subscriber_pkg.sv
+project addfile $ROOT/Verification/Tlb/tlb_predictor_pkg.sv
+project addfile $ROOT/Verification/Tlb/tlb_env_pkg.sv
+project addfile $ROOT/Verification/Tlb/tlb_test_pkg.sv
+project addfile $ROOT/Verification/Tlb/tlb_interface.sv
+project addfile $ROOT/Verification/Tlb/tlb_top.sv
 
 # Verification packages - Risc (full processor)
 echo "Adding Risc full processor verification..."

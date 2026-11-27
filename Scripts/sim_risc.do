@@ -116,7 +116,8 @@ add wave sim:/risc_top/DUT/Execute/FPU/InvalidDiv
 # CSR
 add wave -noupdate -divider {CSR}
 add wave sim:/risc_top/DUT/Execute/CSR/CsrOperation
-add wave sim:/risc_top/DUT/Execute/CSR/Traps
+add wave sim:/risc_top/DUT/Execute/CSR/ExcValid
+add wave sim:/risc_top/DUT/Execute/CSR/ExcCause
 add wave sim:/risc_top/DUT/Execute/CSR/mret
 add wave sim:/risc_top/DUT/Execute/CSR/PC
 add wave sim:/risc_top/DUT/Execute/CSR/Address

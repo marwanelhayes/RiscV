@@ -15,10 +15,17 @@ interface memory_wr
 (
     input clk,
     input rst,
+    input priv_mode_t DataMode,
+    input logic [7:0] PmpCfg [PMP_ENTRIES],
+    input logic [PMP_ADDR_W-1:0] PmpAddr [PMP_ENTRIES],
     input ValidM,
+    input TrapPendingM,
+    input FlushW,
     input MemReadM,
     input StallW,
     input logic CacheHitM,
+    input logic DataExcM,
+    input exc_cause_t DataExcCauseM,
     input signed [FINAL_DATA_WIDTH-1:0] ALUOutM,
     input signed [FINAL_DATA_WIDTH-1:0] WriteDataM,
     input [FINAL_DATA_WIDTH-1:0] PCPlus4M,
@@ -40,6 +47,24 @@ interface memory_wr
     input FPURegWriteM,
     input AmoM,
     input amo_op_t AmoOpM,
+    input logic SatpMode,
+    input logic [21:0] SatpPpn,
+    input logic MStatusSUM,
+    input logic MStatusMXR,
+    input logic TLBFlush,
+    input logic FenceIM,
+    input logic ITLBMissF,
+    input logic [FINAL_DATA_WIDTH-1:0] VAddrI,
+    input logic FaultClearI,
+    input logic PTWBusy,
+    input logic ITLBWaitF,
+    input logic RefillI,
+    input logic [19:0] RefillVPN,
+    input logic [21:0] RefillPPN,
+    input logic RefillMega,
+    input logic [5:0] RefillFlags,
+    input logic FaultI,
+    input logic FaultAccI,
     
     input logic ValidW,
     input logic signed [FINAL_DATA_WIDTH-1:0] ReadDataW,
@@ -67,10 +92,17 @@ interface memory_wr
     always_comb
     begin
         mem_intf.rst = rst;
+        mem_intf.DataMode = DataMode;
+        mem_intf.PmpCfg = PmpCfg;
+        mem_intf.PmpAddr = PmpAddr;
         mem_intf.ValidM = ValidM;
+        mem_intf.TrapPendingM = TrapPendingM;
+        mem_intf.FlushW = FlushW;
         mem_intf.MemReadM = MemReadM;
         mem_intf.StallW = StallW;
         mem_intf.CacheHitM = CacheHitM;
+        mem_intf.DataExcM = DataExcM;
+        mem_intf.DataExcCauseM = DataExcCauseM;
         mem_intf.ALUOutM = ALUOutM;
         mem_intf.WriteDataM = WriteDataM;
         mem_intf.PCPlus4M = PCPlus4M;
@@ -92,6 +124,24 @@ interface memory_wr
         mem_intf.FPURegWriteM = FPURegWriteM;
         mem_intf.AmoM = AmoM;
         mem_intf.AmoOpM = AmoOpM;
+        mem_intf.SatpMode = SatpMode;
+        mem_intf.SatpPpn = SatpPpn;
+        mem_intf.MStatusSUM = MStatusSUM;
+        mem_intf.MStatusMXR = MStatusMXR;
+        mem_intf.TLBFlush = TLBFlush;
+        mem_intf.FenceIM = FenceIM;
+        mem_intf.ITLBMissF = ITLBMissF;
+        mem_intf.VAddrI = VAddrI;
+        mem_intf.FaultClearI = FaultClearI;
+        mem_intf.PTWBusy = PTWBusy;
+        mem_intf.ITLBWaitF = ITLBWaitF;
+        mem_intf.RefillI = RefillI;
+        mem_intf.RefillVPN = RefillVPN;
+        mem_intf.RefillPPN = RefillPPN;
+        mem_intf.RefillMega = RefillMega;
+        mem_intf.RefillFlags = RefillFlags;
+        mem_intf.FaultI = FaultI;
+        mem_intf.FaultAccI = FaultAccI;
 
         mem_intf.ValidW = ValidW;
         mem_intf.ReadDataW = ReadDataW;

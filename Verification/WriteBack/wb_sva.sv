@@ -13,7 +13,8 @@ module wb_sva (
     input logic StallF, PCSrcE, TrapIsSet,
     input logic [FINAL_DATA_WIDTH-1:0] PCF, PCPlus4F, PCBranchE, CsrOutPC
 );
-    default clocking @(posedge clk); endclocking
+    default clocking @(posedge clk);
+    endclocking
     default disable iff ($sampled(rst) !== 1'b1);   // reset as the flops saw it at this edge
 
     a_trap: assert property (TrapIsSet |=> PCF == $past(CsrOutPC))

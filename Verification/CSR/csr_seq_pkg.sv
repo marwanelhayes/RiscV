@@ -38,26 +38,29 @@ package csr_seq_pkg;
             if(phase >= 56)
                 return item.randomize();
             if(phase == 0)
-                return item.randomize() with { rst == 1; Commit == 1; Traps == EcallMOrMachineExternalInterrupt; };
+                return item.randomize() with { rst == 1; Commit == 1; ExcValid == 1; ExcCause == EcallM; };
             if(phase < 7)
             begin
                 csr_index_t idx = (phase == 1) ? mstatus : (phase == 2) ? mie : (phase == 3) ? mideleg :
                                   (phase == 4) ? mip : (phase == 5) ? mcounteren : mstatus;
                 if(phase == 6)
-                    return item.randomize() with { rst == 1; Commit == 1; Traps == NoTraps; mret == 1; };
-                return item.randomize() with { rst == 1; Commit == 1; Traps == NoTraps; CsrAccess == 1; raw_csr == 0;
-                                               CsrOperation == csrrw; CsrIndex == idx;
+                    return item.randomize() with { rst == 1; Commit == 1; ExcValid == 0; mret == 1; };
+                return item.randomize() with { rst == 1; Commit == 1; ExcValid == 0; CsrAccess == 1; raw_csr == 0;
+                                               CsrOperation == csrrw;
+                                               CsrIndex == idx;
                                                (phase == 1) -> CsrIn[12:11] == (to_u ? 2'b00 : 2'b01); };
             end
             if($urandom_range(0, 4) == 0)       // one in five: a trap from S/U (to S or M)
-                return item.randomize() with { rst == 1; Traps != NoTraps; };
+                return item.randomize() with { rst == 1; ExcValid == 1; };
             if($urandom_range(0, 5) == 0)       // one in six: WFI (the wake source comes from the lines and mie)
-                return item.randomize() with { rst == 1; Traps == NoTraps; Wfi == 1; };
+                return item.randomize() with { rst == 1; ExcValid == 0; Wfi == 1; };
+            if($urandom_range(0, 15) == 0)      // one in sixteen: SFENCE.VMA (illegal in U, in S with TVM)
+                return item.randomize() with { rst == 1; ExcValid == 0; SfenceVma == 1; };
             return item.randomize() with {
                 rst == 1;
-                Traps == NoTraps;
-                to_u -> CsrIndex inside {fflags, frm, fcsr, cycle, instret, time_csr, cycleh, instreth, timeh_csr};
-                !to_u -> CsrIndex inside {fflags, frm, fcsr, sstatus, sie, stvec, scounteren, sscratch, sepc, scause, stval, sip,
+                ExcValid == 0;
+                to_u -> CsrIndex inside {fflags, frm, fcsr, satp, cycle, instret, time_csr, cycleh, instreth, timeh_csr};
+                !to_u -> CsrIndex inside {fflags, frm, fcsr, sstatus, sie, stvec, scounteren, sscratch, sepc, scause, stval, sip, satp,
                                           cycle, instret, time_csr, cycleh, instreth, timeh_csr};
             };
         endfunction:randomize_item

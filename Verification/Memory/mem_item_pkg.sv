@@ -9,6 +9,10 @@ package mem_item_pkg;
     `include "uvm_macros.svh"
     import shared_pkg::*;
 
+    // Sv32 page tables of mem_test (RV32): root at TABLE_PA, its one leaf table
+    // at TABLE_PA + 4 KiB, both in the top 8 KiB of RAM, which no store reaches
+    localparam logic [33:0] TABLE_PA = (34'd1 << FINAL_ADDR_WIDTH) - 34'h2000;
+
     class mem_item extends uvm_sequence_item;
         
         `uvm_object_utils(mem_item)
@@ -18,8 +22,13 @@ package mem_item_pkg;
         endfunction: new
 
         rand logic rst;
+        rand priv_mode_t DataMode;
+        rand logic [7:0] PmpCfg [PMP_ENTRIES];
+        rand logic [PMP_ADDR_W-1:0] PmpAddr [PMP_ENTRIES];
         rand logic ValidM;
+        rand logic TrapPendingM;
         rand logic MemReadM;
+        rand bit [1:0] addr_region;      // 0: low 4 KiB, 1: rest of RAM, 2: outside RAM
         rand logic signed [FINAL_DATA_WIDTH-1:0] ALUOutM;
         rand logic signed [FINAL_DATA_WIDTH-1:0] WriteDataM;
         rand logic [FINAL_DATA_WIDTH-1:0] PCPlus4M;
@@ -42,12 +51,36 @@ package mem_item_pkg;
         rand logic AmoM;                 // A extension instruction
         rand amo_op_t AmoOpM;            // its operation
         rand bit reuse_lr_addr;          // SC targets the last LR address
+        rand logic SatpMode;             // satp.MODE = Sv32
+        rand logic MStatusSUM;
+        rand logic MStatusMXR;
+        rand logic TLBFlush;             // SFENCE.VMA / satp write committed before this instruction
+        rand bit [9:0] Vpn1;             // root index of a translated access (mem_test tables)
+        logic [21:0] SatpPpn;            // root table (driven by the interface)
         static logic signed [FINAL_DATA_WIDTH-1:0] last_lr_addr = '0;
 
         // Cache hit response (DUT output). 0 = cache miss, pipeline stalls and
         // the *M inputs are held until the refill completes (CacheHitM == 1).
         logic CacheHitM;
+        logic DataExcM;                  // PMP or RAM access fault (output of the memory stage)
+        exc_cause_t DataExcCauseM;
         logic StallW;
+        logic FlushW;
+        logic FenceIM;
+
+        // ITLB side of the walker: request (driven by the mem_top ITLB stand-in) and answer
+        logic ITLBMissF;
+        logic [FINAL_DATA_WIDTH-1:0] VAddrI;
+        logic FaultClearI;
+        logic PTWBusy;
+        logic ITLBWaitF;
+        logic RefillI;
+        logic [19:0] RefillVPN;
+        logic [21:0] RefillPPN;
+        logic RefillMega;
+        logic [5:0] RefillFlags;
+        logic FaultI;
+        logic FaultAccI;
 
         logic ValidW;
         logic signed [FINAL_DATA_WIDTH-1:0] ReadDataW;
@@ -73,11 +106,57 @@ package mem_item_pkg;
         bit chk_readdata = 1;
 
 
+        constraint PmpProfile
+        {
+            foreach (PmpCfg[i])
+                if (i == 0)
+                    PmpCfg[i] inside {8'h18, 8'h19, 8'h1b, 8'h1c, 8'h1f, 8'h98, 8'h9f};
+                else
+                    PmpCfg[i] == 0;
+            foreach (PmpAddr[i])
+                PmpAddr[i] == ((i == 0) ? '1 : '0);
+        }
+
         //Insert random resets at random times
         constraint LowResetProb 
         {
             rst dist {0:=5,1:=200};
         }
+
+        // Most accesses stay in the low 4 KiB so the small cache still hits; the rest of RAM and
+        // addresses outside it (access faults) are drawn too
+        // A translated access keeps the same regions in VA[21:0] below root entry Vpn1
+        constraint AddrRegion
+        {
+            addr_region dist {0:=70, 1:=20, 2:=10};
+            (addr_region == 0) && !(SatpMode && (DataMode != MachineMode)) -> ((ALUOutM >> 12) == 0);
+            (addr_region == 1) && !(SatpMode && (DataMode != MachineMode)) -> (((ALUOutM >> 12) != 0) && ((ALUOutM >> FINAL_ADDR_WIDTH) == 0));
+            (addr_region == 0) && SatpMode && (DataMode != MachineMode) -> ((ALUOutM[21:0] >> 12) == 0) && (ALUOutM[31:22] == Vpn1);
+            (addr_region == 1) && SatpMode && (DataMode != MachineMode) -> ((ALUOutM[21:0] >> 12) != 0) &&
+                                                                         ((ALUOutM[21:0] >> FINAL_ADDR_WIDTH) == 0) && (ALUOutM[31:22] == Vpn1);
+            (addr_region == 2) -> ((ALUOutM >> FINAL_ADDR_WIDTH) != 0);
+        }
+
+        // Sv32 exists on RV32 only. Root entries 0-7 hold one case each (mem_test);
+        // flushes happen between memory instructions (they commit from a CSR / SFENCE.VMA).
+        // No store reaches the page tables, so a TLB entry never goes stale.
+        constraint Mmu
+        {
+            if (FINAL_DATA_WIDTH == 64)
+            {
+                !SatpMode;
+                !MStatusSUM;
+                !MStatusMXR;
+                !TLBFlush;
+            }
+            SatpMode dist {0:=1, 1:=3};
+            TLBFlush dist {0:=97, 1:=3};
+            TLBFlush -> (!MemReadM && !MemWriteM);
+            Vpn1 dist {0:=60, [1:7]:=35, [8:1023]:=5};
+            MemWriteM -> (ALUOutM[21:13] != TABLE_PA[21:13]);
+        }
+
+        constraint TrapPendingProb { TrapPendingM dist {0:=95, 1:=5}; }
 
         //Register destination cannot be zero in write
         constraint WriteRegNotZero
@@ -110,13 +189,12 @@ package mem_item_pkg;
         }
 
         function void post_randomize();
-            if(AmoM && (AmoOpM == AMO_LR))
+            if(AmoM && !TrapPendingM && (AmoOpM == AMO_LR))
                 last_lr_addr = ALUOutM;
         endfunction:post_randomize
 
         // Legal access sizes for the XLEN (LWU/LD/SD are RV64 only), and
-        // naturally aligned addresses: EX traps a misaligned access, so the
-        // MEM stage never sees one.
+        // natural alignment for accesses that can reach the cache.
         constraint LegalAccess
         {
             if(FINAL_DATA_WIDTH == 64)
@@ -129,18 +207,18 @@ package mem_item_pkg;
                 MemReadM  -> load_store_t'(funct3M) inside {B, HW, W, BU, HWU};
                 MemWriteM -> load_store_t'(funct3M) inside {B, HW, W};
             }
-            (MemReadM || MemWriteM) && (funct3M[1:0] == 2'd1) -> ALUOutM[0]   == 1'b0;
-            (MemReadM || MemWriteM) && (funct3M[1:0] == 2'd2) -> ALUOutM[1:0] == 2'b00;
-            (MemReadM || MemWriteM) && (funct3M[1:0] == 2'd3) -> ALUOutM[2:0] == 3'b000;
+            !TrapPendingM && (MemReadM || MemWriteM) && (funct3M[1:0] == 2'd1) -> ALUOutM[0]   == 1'b0;
+            !TrapPendingM && (MemReadM || MemWriteM) && (funct3M[1:0] == 2'd2) -> ALUOutM[1:0] == 2'b00;
+            !TrapPendingM && (MemReadM || MemWriteM) && (funct3M[1:0] == 2'd3) -> ALUOutM[2:0] == 3'b000;
             MemReadM dist {0:=1, 1:=1};
         }
 
         
 
         virtual function string convert2str();
-            return $sformatf({"Inputs: rst=%0d valid=%0d hit=%0d addr=%0h read=%0d write=%0d f3=%0d data=%0h ",
+            return $sformatf({"Inputs: rst=%0d valid=%0d hit=%0d trap=%0d flush=%0d addr=%0h read=%0d write=%0d f3=%0d data=%0h ",
                               "Outputs: valid=%0d read=%0h rd=%s reg_write=%0d"},
-                rst, ValidM, CacheHitM, ALUOutM, MemReadM, MemWriteM, funct3M, WriteDataM,
+                rst, ValidM, CacheHitM, TrapPendingM, FlushW, ALUOutM, MemReadM, MemWriteM, funct3M, WriteDataM,
                 ValidW, ReadDataW, RdW.name(), RegWriteW);
         endfunction: convert2str
 
@@ -158,6 +236,14 @@ package mem_item_pkg;
             super_ok  = super.do_compare(rhs, comparer);
             ok = super_ok
                 && (this.ValidW       === other.ValidW)
+                && (this.DataExcM     === other.DataExcM)
+                && (!other.DataExcM   || (this.DataExcCauseM === other.DataExcCauseM))
+                && (this.ITLBWaitF    === other.ITLBWaitF)
+                && (this.RefillI      === other.RefillI)
+                && (!other.RefillI    || ({this.RefillVPN, this.RefillPPN, this.RefillMega, this.RefillFlags} ===
+                                          {other.RefillVPN, other.RefillPPN, other.RefillMega, other.RefillFlags}))
+                && (this.FaultI       === other.FaultI)
+                && (!other.FaultI     || (this.FaultAccI === other.FaultAccI))
                 && (!other.chk_readdata || (this.ReadDataW === other.ReadDataW))
                 && (this.RdW          === other.RdW)
                 && (this.RegWriteW    === other.RegWriteW)
@@ -175,6 +261,19 @@ package mem_item_pkg;
                 && (this.FPUOutW      === other.FPUOutW)
                 && (this.MoveOperationW === other.MoveOperationW)
                 && (this.FPURegWriteW === other.FPURegWriteW);
+            if(this.DataExcM !== other.DataExcM)
+                `uvm_info(get_type_name(), {"DataExcM mismatch: ", $sformatf("Expected: %0d Actual: %0d", other.DataExcM, this.DataExcM)}, UVM_LOW)
+            if(other.DataExcM && (this.DataExcCauseM !== other.DataExcCauseM))
+                `uvm_info(get_type_name(), {"DataExcCauseM mismatch: ", $sformatf("Expected: %s Actual: %s", other.DataExcCauseM.name(), this.DataExcCauseM.name())}, UVM_LOW)
+            if(this.ITLBWaitF !== other.ITLBWaitF)
+                `uvm_info(get_type_name(), {"ITLBWaitF mismatch: ", $sformatf("Expected: %0d Actual: %0d", other.ITLBWaitF, this.ITLBWaitF)}, UVM_LOW)
+            if((this.RefillI !== other.RefillI) || (other.RefillI && ({this.RefillVPN, this.RefillPPN, this.RefillMega, this.RefillFlags} !==
+                                                                      {other.RefillVPN, other.RefillPPN, other.RefillMega, other.RefillFlags})))
+                `uvm_info(get_type_name(), {"ITLB refill mismatch: ", $sformatf("Expected: %0d %0h %0h %0d %0h Actual: %0d %0h %0h %0d %0h",
+                          other.RefillI, other.RefillVPN, other.RefillPPN, other.RefillMega, other.RefillFlags,
+                          this.RefillI, this.RefillVPN, this.RefillPPN, this.RefillMega, this.RefillFlags)}, UVM_LOW)
+            if((this.FaultI !== other.FaultI) || (other.FaultI && (this.FaultAccI !== other.FaultAccI)))
+                `uvm_info(get_type_name(), {"FaultI mismatch: ", $sformatf("Expected: %0d/%0d Actual: %0d/%0d", other.FaultI, other.FaultAccI, this.FaultI, this.FaultAccI)}, UVM_LOW)
             if(this.ValidW !== other.ValidW)
                 `uvm_info(get_type_name(), {"ValidW mismatch: ", $sformatf("Expected: %0d Actual: %0d", other.ValidW, this.ValidW)}, UVM_LOW)
             if(other.chk_readdata && (this.ReadDataW !== other.ReadDataW))
@@ -226,11 +325,18 @@ package mem_item_pkg;
             end
             super.do_copy(rhs);
             // Inputs (*M) + cache response
+            this.DataMode = other.DataMode;
+            this.PmpCfg = other.PmpCfg;
+            this.PmpAddr = other.PmpAddr;
             this.rst            = other.rst;
             this.ValidM         = other.ValidM;
+            this.TrapPendingM   = other.TrapPendingM;
+            this.FlushW         = other.FlushW;
             this.MemReadM       = other.MemReadM;
             this.StallW         = other.StallW;
             this.CacheHitM      = other.CacheHitM;
+            this.DataExcM       = other.DataExcM;
+            this.DataExcCauseM  = other.DataExcCauseM;
             this.ALUOutM        = other.ALUOutM;
             this.WriteDataM     = other.WriteDataM;
             this.PCPlus4M       = other.PCPlus4M;
@@ -252,6 +358,16 @@ package mem_item_pkg;
             this.FPURegWriteM   = other.FPURegWriteM;
             this.AmoM           = other.AmoM;
             this.AmoOpM         = other.AmoOpM;
+            this.SatpMode       = other.SatpMode;
+            this.SatpPpn        = other.SatpPpn;
+            this.MStatusSUM     = other.MStatusSUM;
+            this.MStatusMXR     = other.MStatusMXR;
+            this.TLBFlush       = other.TLBFlush;
+            this.FenceIM        = other.FenceIM;
+            this.ITLBMissF      = other.ITLBMissF;
+            this.VAddrI         = other.VAddrI;
+            this.FaultClearI    = other.FaultClearI;
+            this.PTWBusy        = other.PTWBusy;
             // Outputs (*W)
             this.ValidW         = other.ValidW;
             this.chk_readdata   = other.chk_readdata;
@@ -272,6 +388,14 @@ package mem_item_pkg;
             this.FPUOutW        = other.FPUOutW;
             this.MoveOperationW = other.MoveOperationW;
             this.FPURegWriteW   = other.FPURegWriteW;
+            this.ITLBWaitF      = other.ITLBWaitF;
+            this.RefillI        = other.RefillI;
+            this.RefillVPN      = other.RefillVPN;
+            this.RefillPPN      = other.RefillPPN;
+            this.RefillMega     = other.RefillMega;
+            this.RefillFlags    = other.RefillFlags;
+            this.FaultI         = other.FaultI;
+            this.FaultAccI      = other.FaultAccI;
         endfunction:do_copy
 
         // Copy only the *M inputs (+ rst / CacheHitM). The predictor stamps the
@@ -283,8 +407,13 @@ package mem_item_pkg;
                 `uvm_fatal(get_type_name(), "rhs is not a mem_item")
                 return;
             end
+            this.DataMode = other.DataMode;
+            this.PmpCfg = other.PmpCfg;
+            this.PmpAddr = other.PmpAddr;
             this.rst            = other.rst;
             this.ValidM         = other.ValidM;
+            this.TrapPendingM   = other.TrapPendingM;
+            this.FlushW         = other.FlushW;
             this.MemReadM       = other.MemReadM;
             this.StallW         = other.StallW;
             this.CacheHitM      = other.CacheHitM;
@@ -309,6 +438,16 @@ package mem_item_pkg;
             this.FPURegWriteM   = other.FPURegWriteM;
             this.AmoM           = other.AmoM;
             this.AmoOpM         = other.AmoOpM;
+            this.SatpMode       = other.SatpMode;
+            this.SatpPpn        = other.SatpPpn;
+            this.MStatusSUM     = other.MStatusSUM;
+            this.MStatusMXR     = other.MStatusMXR;
+            this.TLBFlush       = other.TLBFlush;
+            this.FenceIM        = other.FenceIM;
+            this.ITLBMissF      = other.ITLBMissF;
+            this.VAddrI         = other.VAddrI;
+            this.FaultClearI    = other.FaultClearI;
+            this.PTWBusy        = other.PTWBusy;
         endfunction:copy_inputs
 
 

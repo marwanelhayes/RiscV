@@ -15,7 +15,8 @@ interface csr_interface
     logic                         rst;
     csr_t                         CsrOperation;
     gpr_t                         Rs;
-    traps_t                       Traps;
+    logic                         ExcValid;
+    exc_cause_t                   ExcCause;
     logic                         mret;
     logic                         sret;
     logic [FINAL_DATA_WIDTH-1:0]  PC;
@@ -24,6 +25,7 @@ interface csr_interface
     logic [FINAL_DATA_WIDTH-1:0]  CsrIn;
     logic                         Commit;
     logic                         Wfi;
+    logic                         SfenceVma;
     logic                         FpOp;
     logic                         FpRegWrite;
     logic [63:0]                  MTime;
@@ -36,26 +38,30 @@ interface csr_interface
     logic [FINAL_DATA_WIDTH-1:0]  CsrOut;
     logic                         TrapIsSet;
     logic                         TrapTaken;
+    logic                         InterruptPending;
     round_mode_t                  RoundingMode;
-    priv_mode_t                   PrivMode;
+    priv_mode_t                   PrivMode, DataMode;
     logic                         WfiStall;
+    logic                         SatpMode, MStatusSUM, MStatusMXR, TLBFlush;
+    logic [21:0]                  SatpPpn;
 
     clocking mck @(posedge clk);
         default input #1step output #CLK;
-        output rst, CsrOperation, Rs, Traps, mret, sret, PC, Address, CsrAccess, CsrIn, Commit, Wfi, FpOp, FpRegWrite, MTime, TimerInterrupt, ExternalInterrupt, SoftwareInterrupt, SExternalInterrupt, CsrIndex;
-        input  CsrOutPC, CsrOut, TrapIsSet, TrapTaken, RoundingMode, PrivMode, WfiStall;
+        output rst, CsrOperation, Rs, ExcValid, ExcCause, mret, sret, PC, Address, CsrAccess, CsrIn, Commit, Wfi, SfenceVma, FpOp, FpRegWrite, MTime, TimerInterrupt, ExternalInterrupt, SoftwareInterrupt, SExternalInterrupt, CsrIndex;
+        input  CsrOutPC, CsrOut, TrapIsSet, TrapTaken, InterruptPending, RoundingMode, PrivMode, DataMode, WfiStall, SatpMode, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush;
     endclocking:mck
 
     clocking pck @(posedge clk);
         default input #1step;
-        input rst, CsrOperation, Rs, Traps, mret, sret, PC, Address, CsrAccess, CsrIn, Commit, Wfi, FpOp, FpRegWrite, MTime, TimerInterrupt, ExternalInterrupt, SoftwareInterrupt, SExternalInterrupt, CsrIndex, CsrOutPC, CsrOut, TrapIsSet, TrapTaken, RoundingMode, PrivMode, WfiStall;
+        input rst, CsrOperation, Rs, ExcValid, ExcCause, mret, sret, PC, Address, CsrAccess, CsrIn, Commit, Wfi, SfenceVma, FpOp, FpRegWrite, MTime, TimerInterrupt, ExternalInterrupt, SoftwareInterrupt, SExternalInterrupt, CsrIndex, CsrOutPC, CsrOut, TrapIsSet, TrapTaken, InterruptPending, RoundingMode, PrivMode, DataMode, WfiStall, SatpMode, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush;
     endclocking:pck
 
     task initialize ();
         rst <= 1'b0;
         CsrOperation <= csrrw;
         Rs <= zero;
-        Traps <= NoTraps;
+        ExcValid <= 1'b0;
+        ExcCause <= InstrAddrMisaligned;
         mret <= 1'b0;
         sret <= 1'b0;
         PC <= '0;
@@ -64,6 +70,7 @@ interface csr_interface
         CsrIn <= '0;
         Commit <= 1'b0;
         Wfi <= 1'b0;
+        SfenceVma <= 1'b0;
         FpOp <= 1'b0;
         FpRegWrite <= 1'b0;
         MTime <= '0;
@@ -81,7 +88,8 @@ interface csr_interface
         mck.rst <= drv.rst;
         mck.CsrOperation <= drv.CsrOperation;
         mck.Rs <= drv.Rs;
-        mck.Traps <= drv.Traps;
+        mck.ExcValid <= drv.ExcValid;
+        mck.ExcCause <= exc_cause_t'(drv.ExcCause);
         mck.mret <= drv.mret;
         mck.sret <= drv.sret;
         mck.PC <= drv.PC;
@@ -90,6 +98,7 @@ interface csr_interface
         mck.CsrIn <= drv.CsrIn;
         mck.Commit <= drv.Commit;
         mck.Wfi <= drv.Wfi;
+        mck.SfenceVma <= drv.SfenceVma;
         mck.FpOp <= drv.FpOp;
         mck.FpRegWrite <= drv.FpRegWrite;
         mck.MTime <= drv.MTime;
@@ -105,7 +114,8 @@ interface csr_interface
         mon.rst = pck.rst;
         mon.CsrOperation = pck.CsrOperation;
         mon.Rs = pck.Rs;
-        mon.Traps = pck.Traps;
+        mon.ExcValid = pck.ExcValid;
+        mon.ExcCause = pck.ExcCause;
         mon.mret = pck.mret;
         mon.sret = pck.sret;
         mon.PC = pck.PC;
@@ -114,6 +124,7 @@ interface csr_interface
         mon.CsrIn = pck.CsrIn;
         mon.Commit = pck.Commit;
         mon.Wfi = pck.Wfi;
+        mon.SfenceVma = pck.SfenceVma;
         mon.FpOp = pck.FpOp;
         mon.FpRegWrite = pck.FpRegWrite;
         mon.MTime = pck.MTime;
@@ -126,9 +137,16 @@ interface csr_interface
         mon.CsrOut = pck.CsrOut;
         mon.TrapIsSet = pck.TrapIsSet;
         mon.TrapTaken = pck.TrapTaken;
+        mon.InterruptPending = pck.InterruptPending;
         mon.RoundingMode = pck.RoundingMode;
         mon.PrivMode = pck.PrivMode;
+        mon.DataMode = pck.DataMode;
         mon.WfiStall = pck.WfiStall;
+        mon.SatpMode = pck.SatpMode;
+        mon.SatpPpn = pck.SatpPpn;
+        mon.MStatusSUM = pck.MStatusSUM;
+        mon.MStatusMXR = pck.MStatusMXR;
+        mon.TLBFlush = pck.TLBFlush;
     endtask:intf2mon
 
     modport TEST (clocking mck, clocking pck, output rst);

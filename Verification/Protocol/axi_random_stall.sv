@@ -90,7 +90,8 @@ module axi_random_stall
     initial
     begin
         void'($value$plusargs("AXI_STALL_PCT=%d", stall_pct));
-        if(stall_pct > 95) stall_pct = 95;
+        if(stall_pct > 95)
+            stall_pct = 95;
         void'($value$plusargs("AXI_BRESP_ERR_PCT=%d", bresp_err_pct));
     end
 

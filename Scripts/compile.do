@@ -31,6 +31,9 @@ vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Execute/
 vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Memory/memory_sva.sv
 vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/WriteBack/wb_sva.sv
 vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Hazard/hazard_sva.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Tlb/tlb_sva.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Ptw/ptw_sva.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Pmp/pmp_sva.sv
 vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/FPU/fpu_sva.sv
 vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/CSR/csr_sva.sv
 vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Protocol/axi_interface.sv
@@ -38,6 +41,7 @@ vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Protocol
 
 # Shared reference models (exact FP reference, ISA golden model)
 vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/FPU/flp_ref_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Risc/sv32_ref_pkg.sv
 vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Risc/riscv_iss_pkg.sv
 
 # Design modules - core pipeline stages
@@ -98,6 +102,13 @@ vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Design/pc_adder.sv
 # Hazard unit
 echo "Compiling hazard unit..."
 vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Design/hazard_unit.sv
+
+# MMU
+echo "Compiling MMU..."
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Design/tlb.sv
+echo "Compiling PTW..."
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Design/ptw.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Design/pmp.sv
 
 # Top-level processor
 echo "Compiling top-level processor..."
@@ -243,6 +254,53 @@ vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Hazard/h
 vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Hazard/hazard_test_pkg.sv
 vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Hazard/hazard_interface.sv
 vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Hazard/hazard_top.sv
+
+# Verification packages - TLB
+echo "Compiling TLB verification..."
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Tlb/tlb_item_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Tlb/tlb_config_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Tlb/tlb_driver_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Tlb/tlb_monitor_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Tlb/tlb_seq_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Tlb/tlb_agent_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Tlb/tlb_scoreboard_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Tlb/tlb_subscriber_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Tlb/tlb_predictor_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Tlb/tlb_env_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Tlb/tlb_test_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Tlb/tlb_interface.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Tlb/tlb_top.sv
+# Verification packages - PTW
+echo "Compiling PTW verification..."
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Ptw/ptw_item_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Ptw/ptw_config_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Ptw/ptw_driver_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Ptw/ptw_monitor_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Ptw/ptw_seq_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Ptw/ptw_agent_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Ptw/ptw_scoreboard_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Ptw/ptw_subscriber_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Ptw/ptw_predictor_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Ptw/ptw_env_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Ptw/ptw_test_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Ptw/ptw_interface.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Ptw/ptw_top.sv
+
+# Verification packages - PMP
+echo "Compiling PMP verification..."
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Pmp/pmp_item_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Pmp/pmp_config_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Pmp/pmp_driver_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Pmp/pmp_monitor_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Pmp/pmp_seq_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Pmp/pmp_agent_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Pmp/pmp_scoreboard_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Pmp/pmp_subscriber_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Pmp/pmp_predictor_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Pmp/pmp_env_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Pmp/pmp_test_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Pmp/pmp_interface.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Pmp/pmp_top.sv
 
 # Verification packages - Risc (full processor)
 echo "Compiling Risc full processor verification..."

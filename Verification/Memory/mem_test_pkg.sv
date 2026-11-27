@@ -7,7 +7,8 @@
 // tb_base_pkg::block_test.
 //
 // Before the main sequence the data memory is checked against its initial
-// image; afterwards a long sequence without resets exercises the caches.
+// image and, on RV32, the Sv32 page tables are written; afterwards a long
+// sequence without resets exercises the caches.
 // =============================================================================
 package mem_test_pkg;
 
@@ -17,6 +18,8 @@ package mem_test_pkg;
     import mem_env_pkg::*;
     import mem_seq_pkg::*;
     import mem_config_pkg::*;
+    import shared_pkg::*;
+    import mem_item_pkg::*;
 
     // =========================================================================
     // mem_test: stand-alone Memory stage test
@@ -38,7 +41,42 @@ package mem_test_pkg;
 
         virtual task pre_main ();
             env.memory_checker.check_initial_image();
+            if (FINAL_DATA_WIDTH == 32)
+                write_page_tables();
         endtask:pre_main
+
+        // Sv32 tables for the translated accesses (mem_item Vpn1, mem_top ITLB stand-in):
+        // root[0-7] one case each, root[0] -> leaf table, whose entries 0-31 cover the
+        // pages of VA 0-0x1FFFF. Stores never reach the tables (mem_item Mmu), and no
+        // root entry points at a data page, so the tables never change.
+        // PTE = {PPN, RSW, D, A, G, U, X, W, R, V}
+        task write_page_tables ();
+            localparam logic [21:0] L0_PPN = 22'((TABLE_PA >> 12) + 1);
+            localparam logic [21:0] RAM_PPN = 22'((TABLE_PA >> 12) - 1);   // last data page
+            logic [31:0] root [8];
+            logic [31:0] leaf [32];
+            uvm_status_e status;
+            root[0] = {L0_PPN, 10'h001};                                    // pointer
+            root[1] = {22'h0, 2'b0, 2'($urandom), 1'b0, 3'($urandom), 2'b11}; // megapage at PA 0, R = V = 1
+            root[2] = {22'h1, 10'h0C3};                                     // misaligned megapage
+            root[3] = {L0_PPN, 10'h041};                                    // pointer with A (reserved)
+            root[4] = {22'h3FFFFF, 10'h001};                                // pointer beyond RAM: PTE access fault
+            root[5] = 32'h0;                                                // V = 0
+            root[6] = 32'h5;                                                // R = 0, W = 1
+            root[7] = {22'h400, 2'b0, 2'($urandom), 1'b0, 3'($urandom), 2'b11};  // megapage beyond RAM
+            foreach (leaf[i])
+                leaf[i] = {22'($urandom_range(0, RAM_PPN)), 2'b0, 2'($urandom), 1'b0, 4'($urandom), 1'b1};
+            leaf[0]  = {22'($urandom_range(0, RAM_PPN)), 2'b0, 2'b11, 1'b0, 1'($urandom), 1'($urandom), 3'b111};
+            leaf[24] = 32'h0;                                               // V = 0
+            leaf[25] = {22'h3, 10'h0C5};                                    // R = 0, W = 1
+            leaf[26] = {22'h3, 10'h001};                                    // pointer at level 0
+            leaf[27] = {22'(RAM_PPN + 3), 10'h0CF};                         // leaf beyond RAM (PPN 0x20)
+            foreach (root[i])
+                env.reg_block.data_memory.poke(status, int'(TABLE_PA >> 2) + i, root[i]);
+            foreach (leaf[i])
+                env.reg_block.data_memory.poke(status, int'(TABLE_PA >> 2) + 1024 + i, leaf[i]);
+            env.predictor.resync_from_memory();
+        endtask:write_page_tables
 
         virtual task post_main ();
             main_sequence_no_rst.start(env.agent.seq);

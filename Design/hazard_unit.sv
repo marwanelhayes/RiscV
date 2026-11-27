@@ -9,7 +9,9 @@
 //     top) in EX until its unit is done (stall F/D/EX, bubble into MEM)
 //   - Hold the instruction after a WFI in EX until an interrupt is pending
 //     (stall F/D/EX, bubble into MEM)
-//   - Freeze every stage during cache misses or FENCE.I maintenance
+//   - Freeze every stage during cache misses, FENCE.I maintenance or a page
+//     walk; hold F/D (bubble into EX) while an ITLB miss waits for MEM to
+//     drain its memory instruction
 //   - Generate forwarding selects for GPR operands (MEM before WB)
 //   - Generate forwarding selects for FPR operands (f0 included)
 //   - Generate pipeline flush signals for redirects and traps
@@ -42,6 +44,8 @@ module hazard_unit
     input   selector_t SelectorE,     // Write-back select (execute)
     input   logic PCSrcE,            // Taken branch/jump redirect
     input   logic TrapIsSet,         // Trap/MRET redirect
+    input   logic TrapTakenM,        // M instruction takes an exception or interrupt
+    input   logic SerializeM,        // Refetch after a committed CSR instruction or WFI
     input   logic FenceIFlush,       // Bubble younger instructions on fence issue and restart
 
     // ─── FPR indices ───────────────────────────────────────────────────────────
@@ -63,6 +67,8 @@ module hazard_unit
     input   logic ICacheHit,         // Instruction cache hit
     input   logic DCacheHit,         // Data cache hit
     input   logic FenceIBusyM,       // FENCE.I maintenance in progress
+    input   logic PTWBusy,           // Page walk in progress or starting
+    input   logic ITLBWaitF,         // ITLB miss waits until MEM holds no memory instruction
 
     // ─── Forwarding outputs ───────────────────────────────────────────────────
     output  logic [2:0] ForwardAE,    // GPR operand A forward select
@@ -78,7 +84,8 @@ module hazard_unit
     output  logic StallW,            // Hold MEM/WB
     output  logic FlushD,            // Bubble into IF/ID
     output  logic FlushE,            // Bubble into ID/EX
-    output  logic FlushM             // Bubble into EX/MEM
+    output  logic FlushM,            // Bubble into EX/MEM
+    output  logic FlushW             // Bubble into MEM/WB
 );
 
     // ─── Internal registers – hazard detection flags ─────────────────────────
@@ -98,7 +105,7 @@ module hazard_unit
     always_comb
     begin
         FPUStall = FPUValidE && !FPUDoneE;    // FP op or divide waits in EX for its result
-        MemStall = !ICacheHit || !DCacheHit || FenceIBusyM;
+        MemStall = !ICacheHit || !DCacheHit || FenceIBusyM || PTWBusy;
     end
 
     // ─── GPR operand A forwarding (youngest producer first) ─────────────────
@@ -160,14 +167,15 @@ module hazard_unit
     // ─── Pipeline stall and flush generation ────────────────────────────────
     always_comb
     begin
-        StallF = MemStall || FPUStall || WfiStallE || LWStall;
-        StallD = MemStall || FPUStall || WfiStallE || LWStall;
+        StallF = MemStall || FPUStall || WfiStallE || LWStall || ITLBWaitF;
+        StallD = MemStall || FPUStall || WfiStallE || LWStall || ITLBWaitF;
         StallE = MemStall || FPUStall || WfiStallE;
         StallM = MemStall;
         StallW = MemStall;
-        FlushM = TrapIsSet || ((FPUStall || WfiStallE) && !MemStall);
+        FlushM = TrapIsSet || SerializeM || ((FPUStall || WfiStallE) && !MemStall);
     end
 
-    assign FlushD = PCSrcE || TrapIsSet || FenceIFlush;
-    assign FlushE = FlushD || (LWStall && !StallE);
+    assign FlushW = TrapTakenM;
+    assign FlushD = PCSrcE || TrapIsSet || SerializeM || FenceIFlush;
+    assign FlushE = FlushD || ((LWStall || ITLBWaitF) && !StallE);
 endmodule

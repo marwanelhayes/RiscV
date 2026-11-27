@@ -3,7 +3,7 @@
 // -----------------------------------------------------------------------------
 // EX/MEM timing and redirect-gating assertions, bound by module type
 // (execute_top, risc_top):
-//   bind execute_stage execute_sva ExecuteSva (.*);
+//   bind execute_stage execute_sva ExecuteSva (.FpuIssue(FPU.valid), .DivIssue(DIVIDER.start), .*);
 // FPU and CSR timing live in fpu_sva.sv / csr_sva.sv.
 // A extension: AmoM / AmoOpM travel through EX/MEM like the other controls;
 // a misaligned LR faults as a load, a misaligned SC / AMO* as a store/AMO.
@@ -24,11 +24,14 @@ module execute_sva (
     input amo_op_t AmoOpE, AmoOpM,
     input logic [2:0] funct3E,
     input logic [FINAL_DATA_WIDTH-1:0] AddressE,
-    input traps_t TrapsE
+    input logic ExcValidE, ExcValidM, CsrAccessM, MRetM, SRetM, WfiM,
+    input exc_cause_t ExcCauseE,
+    input logic FpuIssue, DivIssue
 );
     logic AmoMisalignedE;   // .W needs 4-byte, .D 8-byte alignment
     assign AmoMisalignedE = (load_store_t'(funct3E) == D) ? (|AddressE[2:0]) : (|AddressE[1:0]);
-    default clocking @(posedge clk); endclocking
+    default clocking @(posedge clk);
+    endclocking
     default disable iff ($sampled(rst) !== 1'b1);   // reset as the flops saw it at this edge
 
     a_flush: assert property (FlushM |=> !ValidM && !RegWriteM && !MemWriteM && !MemReadM && !FPURegWriteM && !AmoM)
@@ -44,27 +47,29 @@ module execute_sva (
     a_advance_cover: cover property (!StallM && !FlushM |=> ValidM == $past(ValidE) && RdM == $past(RdE) &&
                                 RegWriteM == $past(RegWriteE) && MemWriteM == $past(MemWriteE) && ALUOutM == $past(ResultE) &&
                                 AmoM == $past(AmoE) && AmoOpM == $past(AmoOpE));
-    // A redirect is only raised by a valid EX instruction that advances
-    a_redirect_commit: assert property (PCSrcE || TrapIsSet |-> ValidE && !StallE)
-        else uvm_report_error("SVA_EXECUTE", "redirect raised while EX is stalled or empty");
-    a_redirect_commit_cover: cover property (PCSrcE || TrapIsSet |-> ValidE && !StallE);
-    a_one_redirect: assert property (!(PCSrcE && TrapIsSet))
-        else uvm_report_error("SVA_EXECUTE", "PCSrcE and TrapIsSet in the same cycle");
-    a_one_redirect_cover: cover property (!(PCSrcE && TrapIsSet));
+    a_redirect_commit: assert property (PCSrcE |-> ValidE && !StallE)
+        else uvm_report_error("SVA_EXECUTE", "branch redirect raised while EX is stalled or empty");
+    a_redirect_commit_cover: cover property (PCSrcE |-> ValidE && !StallE);
+    a_trap_at_m: assert property (TrapIsSet |-> ValidM && !StallM)
+        else uvm_report_error("SVA_EXECUTE", "trap or return raised while M is stalled or empty");
+    a_trap_at_m_cover: cover property (TrapIsSet |-> ValidM && !StallM);
+    a_exc_flush: assert property (FlushM |=> !ExcValidM && !CsrAccessM && !MRetM && !SRetM && !WfiM)
+        else uvm_report_error("SVA_EXECUTE", "FlushM retained exception or CSR controls");
+    a_exc_flush_cover: cover property (FlushM |=> !ExcValidM && !CsrAccessM && !MRetM && !SRetM && !WfiM);
+    a_issue: assert property (ValidM |-> !FpuIssue && !DivIssue)
+        else uvm_report_error("SVA_EXECUTE", "younger multi-cycle instruction issued before M cleared");
     a_known: assert property (!$isunknown({ValidM, RegWriteM, MemWriteM, MemReadM, AmoM, PCSrcE, TrapIsSet}))
         else uvm_report_error("SVA_EXECUTE", "X on EX/MEM control or redirect");
     a_known_cover: cover property (!$isunknown({ValidM, RegWriteM, MemWriteM, MemReadM, AmoM, PCSrcE, TrapIsSet}));
 
     // ── A extension ─────────────────────────────────────────────────────────────
     a_amo_trap: assert property (AmoE && !IllegaleInstructionE |->
-                                 TrapsE == (!AmoMisalignedE ? NoTraps :
-                                            MemWriteE       ? StoreAddressMisalignedOrHyperVisorTimerInterrupt
-                                                            : LoadAddressMisalignedOrUserSoftwareInterrupt))
+                                 (ExcValidE == AmoMisalignedE &&
+                                  (!AmoMisalignedE || ExcCauseE == (MemWriteE ? StoreAddrMisaligned : LoadAddrMisaligned))))
         else uvm_report_error("SVA_EXECUTE", "LR/SC/AMO* misalignment trap wrong");
     a_amo_trap_cover: cover property (AmoE && !IllegaleInstructionE |->
-                                 TrapsE == (!AmoMisalignedE ? NoTraps :
-                                            MemWriteE       ? StoreAddressMisalignedOrHyperVisorTimerInterrupt
-                                                            : LoadAddressMisalignedOrUserSoftwareInterrupt));
+                                 (ExcValidE == AmoMisalignedE &&
+                                  (!AmoMisalignedE || ExcCauseE == (MemWriteE ? StoreAddrMisaligned : LoadAddrMisaligned))));
     c_amo_misaligned_load: cover property (ValidE && AmoE && !IllegaleInstructionE && AmoMisalignedE && !MemWriteE);
     c_amo_misaligned_store: cover property (ValidE && AmoE && !IllegaleInstructionE && AmoMisalignedE && MemWriteE);
 endmodule

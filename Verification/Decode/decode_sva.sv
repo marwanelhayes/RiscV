@@ -25,7 +25,8 @@ module decode_sva (
     input logic IllegaleInstructionD, MemReadD, MemWriteD, AmoD, AmoE,
     input amo_op_t AmoOpD, AmoOpE
 );
-    default clocking @(posedge clk); endclocking
+    default clocking @(posedge clk);
+    endclocking
     default disable iff ($sampled(rst) !== 1'b1);   // reset as the flops saw it at this edge
 
     a_flush: assert property (FlushE |=> !ValidE && !RegWriteE && !MemWriteE && !FPURegWriteE && !FPUValidE && !AmoE && !FenceIE && !WfiE && RdE == zero)

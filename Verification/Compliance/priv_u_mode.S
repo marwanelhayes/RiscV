@@ -64,7 +64,7 @@ _start:
     and t0, t0, t4
     EQ(9, t0, zero)
 
-    # mcounteren keeps bits 2:0, menvcfg(h) read zero
+    # mcounteren keeps bits 2:0, menvcfg(h) read zero (menvcfg.FIOM is writable on RV32, B5.3)
     li t0, -1
     csrw mcounteren, t0
     csrr t0, mcounteren
@@ -73,7 +73,13 @@ _start:
     li t0, -1
     csrw menvcfg, t0
     csrr t0, menvcfg
-    EQ(11, t0, zero)
+#if __riscv_xlen == 32
+    li t1, 1
+    csrw menvcfg, zero
+#else
+    li t1, 0
+#endif
+    EQ(11, t0, t1)
 #if __riscv_xlen == 32
     li t0, -1
     csrw menvcfgh, t0

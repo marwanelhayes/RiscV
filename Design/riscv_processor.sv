@@ -128,6 +128,10 @@ module riscv_processor
     wire [DATA_WIDTH-1:0] PCPlus4D;        // PC+4 to decode
     wire [INSTR_WIDTH-1:0] InstructionD;   // Fetched instruction
     wire ValidD;                            // IF/ID holds a real instruction
+    wire FetchExcD, FetchExcE;              // Fetch access fault in IF/ID, ID/EX
+    exc_cause_t FetchExcCauseD, FetchExcCauseE;
+    wire DataExcM;                          // Data access fault of the M instruction
+    exc_cause_t DataExcCauseM;
     wire StallD;                            // Stall decode stage
     wire FlushD;                            // Flush decode stage
     gpr_t Rs1D;                             // Source register 1 (decode)
@@ -172,6 +176,7 @@ module riscv_processor
     wire FenceIE;                          // Instruction-fetch fence
     wire FenceIStartE;                     // Accepted fence flushes younger instructions
     wire WfiE;                             // WFI instruction flag
+    wire SFenceVmaE;                       // SFENCE.VMA instruction flag
     wire WfiStallE;                        // Hold EX after WFI until an interrupt is pending
     wire EcallE;                            // ECALL instruction flag
     wire EbreakE;                           // EBREAK instruction flag
@@ -226,6 +231,7 @@ module riscv_processor
 
     // ─── WB stage interconnects ───────────────────────────────────────────────
     wire ValidW;                              // MEM/WB holds a real instruction
+    wire FlushW;                              // Bubble into MEM/WB
     wire StallW;                              // Hold MEM/WB
     wire signed [DATA_WIDTH-1:0] ReadDataW;    // Loaded data from memory
     wire signed [DATA_WIDTH-1:0] ALUOutW;     // ALU result to WB
@@ -247,6 +253,21 @@ module riscv_processor
     wire InvalidDivW;                         // Invalid division flag
 
     // ─── Trap and control interconnects ──────────────────────────────────────
+    wire TrapTakenM;
+    wire TrapPendingM;
+    priv_mode_t PrivMode, DataMode;
+    wire [7:0] PmpCfg [PMP_ENTRIES];
+    wire [PMP_ADDR_W-1:0] PmpAddr [PMP_ENTRIES];
+    wire SerializeM;
+    wire SatpMode, MStatusSUM, MStatusMXR, TLBFlush;   // Translation controls (csr_file)
+    wire [21:0] SatpPpn;
+    wire ITLBMissF, ITLBWaitF, FaultClearI;           // Fetch-side walk handshake
+    wire PTWBusy;                                     // Walk freezes the pipeline
+    wire RefillI, RefillMega, FaultI, FaultAccI;      // Walker → ITLB
+    wire [19:0] RefillVPN;
+    wire [21:0] RefillPPN;
+    wire [5:0] RefillFlags;
+    wire RestartM;
     wire TrapIsSet;                           // Trap/MRET redirect this cycle
     wire [DATA_WIDTH-1:0] CsrOutPC;           // Trap vector or mepc
 
@@ -262,6 +283,22 @@ module riscv_processor
     ) 
     Fetch
     (
+        .PrivMode(PrivMode),
+        .PmpCfg(PmpCfg),
+        .PmpAddr(PmpAddr),
+        .SatpMode(SatpMode),
+        .MStatusSUM(MStatusSUM),
+        .MStatusMXR(MStatusMXR),
+        .TLBFlush(TLBFlush),
+        .RefillI(RefillI),
+        .RefillVPN(RefillVPN),
+        .RefillPPN(RefillPPN),
+        .RefillMega(RefillMega),
+        .RefillFlags(RefillFlags),
+        .FaultI(FaultI),
+        .FaultAccI(FaultAccI),
+        .ITLBMissF(ITLBMissF),
+        .FaultClearI(FaultClearI),
         .clk(clk),
         .rst(rst),
         .PCF(PCF),
@@ -273,6 +310,8 @@ module riscv_processor
         .PCPlus4D(PCPlus4D),
         .InstructionD(InstructionD),
         .ValidD(ValidD),
+        .FetchExcD(FetchExcD),
+        .FetchExcCauseD(FetchExcCauseD),
         .PCPlus4F(PCPlus4F),
         .CacheHitF(CacheHitF),
         .MAWAddr(IMAWAddr),
@@ -311,6 +350,10 @@ module riscv_processor
         .PCPlus4D(PCPlus4D),
         .InstructionD(InstructionD),
         .ValidD(ValidD),
+        .FetchExcD(FetchExcD),
+        .FetchExcCauseD(FetchExcCauseD),
+        .FetchExcE(FetchExcE),
+        .FetchExcCauseE(FetchExcCauseE),
         .FlushE(FlushE),
         .StallE(StallE),
         .RegWriteW(RegWriteW),
@@ -348,6 +391,7 @@ module riscv_processor
         .SRetE(SRetE),
         .FenceIE(FenceIE),
         .WfiE(WfiE),
+        .SFenceVmaE(SFenceVmaE),
         .EcallE(EcallE),
         .EbreakE(EbreakE),
         .IllegaleInstructionE(IllegaleInstructionE),
@@ -370,9 +414,23 @@ module riscv_processor
     execute_stage #(.DATA_WIDTH(DATA_WIDTH),.ADDR_WIDTH(ADDR_WIDTH),.ALU_SUB_CONTROL_WIDTH(ALU_SUB_CONTROL_WIDTH),.STAGES(STAGES)) 
     Execute
     (
+        .PrivMode(PrivMode),
+        .DataMode(DataMode),
+        .PmpCfg(PmpCfg),
+        .PmpAddr(PmpAddr),
+        .SatpMode(SatpMode),
+        .SatpPpn(SatpPpn),
+        .MStatusSUM(MStatusSUM),
+        .MStatusMXR(MStatusMXR),
+        .TLBFlush(TLBFlush),
+        .SFenceVmaE(SFenceVmaE),
         .clk(clk),
         .rst(rst),
         .ValidE(ValidE),
+        .FetchExcE(FetchExcE),
+        .FetchExcCauseE(FetchExcCauseE),
+        .DataExcM(DataExcM),
+        .DataExcCauseM(DataExcCauseM),
         .RD1E(RD1E),
         .RD2E(RD2E),
         .SignImmE(SignImmE),
@@ -412,6 +470,9 @@ module riscv_processor
         .WfiStallE(WfiStallE),
         .CsrOutPC(CsrOutPC),
         .TrapIsSet(TrapIsSet),
+        .TrapTakenM(TrapTakenM),
+        .TrapPendingM(TrapPendingM),
+        .SerializeM(SerializeM),
         .IllegaleInstructionE(IllegaleInstructionE),
         .CsrOperationE(CsrOperationE),
         .StallE(StallE),
@@ -475,6 +536,26 @@ module riscv_processor
     ) 
     Memory
     (
+        .DataMode(DataMode),
+        .PmpCfg(PmpCfg),
+        .PmpAddr(PmpAddr),
+        .SatpMode(SatpMode),
+        .SatpPpn(SatpPpn),
+        .MStatusSUM(MStatusSUM),
+        .MStatusMXR(MStatusMXR),
+        .TLBFlush(TLBFlush),
+        .ITLBMissF(ITLBMissF),
+        .VAddrI(PCF),
+        .FaultClearI(FaultClearI),
+        .PTWBusy(PTWBusy),
+        .ITLBWaitF(ITLBWaitF),
+        .RefillI(RefillI),
+        .RefillVPN(RefillVPN),
+        .RefillPPN(RefillPPN),
+        .RefillMega(RefillMega),
+        .RefillFlags(RefillFlags),
+        .FaultI(FaultI),
+        .FaultAccI(FaultAccI),
         .clk(clk),
         .rst(rst),
         .ValidM(ValidM),
@@ -497,6 +578,10 @@ module riscv_processor
         .AmoM(AmoM),
         .AmoOpM(AmoOpM),
         .StallW(StallW),
+        .FlushW(FlushW),
+        .TrapPendingM(TrapPendingM),
+        .DataExcM(DataExcM),
+        .DataExcCauseM(DataExcCauseM),
         .CacheHitM(CacheHitM),
         .ValidW(ValidW),
         .ReadDataW(ReadDataW),
@@ -552,17 +637,19 @@ module riscv_processor
         .MRRValid(DMRRValid)
     );
 
+    assign RestartM = FenceIRestartM || SerializeM;
+
     wb_stage #(.DATA_WIDTH(DATA_WIDTH),.ADDR_WIDTH(ADDR_WIDTH)) 
     WriteBack
     (
         .clk(clk),
         .rst(rst),
-        .PCSrcE(PCSrcE || FenceIRestartM),
+        .PCSrcE(PCSrcE || RestartM),
         .StallF(StallF),
         .PCPlus4W(PCPlus4W),
         .PCPlus4F(PCPlus4F),
         .CsrOutW(CsrOutW),
-        .PCBranchE(FenceIRestartM ? PCPlus4M : PCTargetE),
+        .PCBranchE(RestartM ? PCPlus4M : PCTargetE),
         .ALUOutW(ALUOutW),
         .ReadDataW(ReadDataW),
         .CsrOutPC(CsrOutPC),
@@ -584,11 +671,15 @@ module riscv_processor
         .ICacheHit(CacheHitF),
         .DCacheHit(CacheHitM),
         .FenceIBusyM(FenceIBusyM),
+        .PTWBusy(PTWBusy),
+        .ITLBWaitF(ITLBWaitF),
         .FenceIFlush(FenceIStartE || FenceIRestartM),
         .RegWriteM(RegWriteM),
         .RegWriteW(RegWriteW),
         .PCSrcE(PCSrcE),
         .TrapIsSet(TrapIsSet),
+        .TrapTakenM(TrapTakenM),
+        .SerializeM(SerializeM),
         .ForwardAE(ForwardAE),
         .ForwardBE(ForwardBE),
         .StallF(StallF),
@@ -599,6 +690,7 @@ module riscv_processor
         .FlushD(FlushD),
         .FlushE(FlushE),
         .FlushM(FlushM),
+        .FlushW(FlushW),
         .SelectorE(SelectorE),
         .ForwardFloatingAE(ForwardFloatingAE),
         .ForwardFloatingBE(ForwardFloatingBE),

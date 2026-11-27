@@ -5,7 +5,7 @@
 #
 # The test sources, environment (env/p) and per-suite test lists (Makefrag)
 # are used unmodified; only the link script differs (link.ld: code and data
-# in the core's 4 KiB address space). Each test becomes one program directory:
+# in the core's 128 KiB address space). Each test becomes one program directory:
 #   binary1.txt       whole image, one 32-bit word per line ($readmemb)
 #   dmem.hex          whole image, one XLEN-bit word per line ($readmemh)
 #   program_info.txt  number of 32-bit words in the image
@@ -19,8 +19,11 @@
 # (OUT_OF_SCOPE: needs an extension the core does not implement).
 # =============================================================================
 import argparse
+import glob
+import hashlib
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -28,13 +31,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, ".."))
 COMPLIANCE = os.path.join(REPO, "Verification", "Compliance")   # link.ld and the directed .S tests
 PREFIX = "riscv64-unknown-elf-"
-MEM_BYTES = 4096                    # 2**FINAL_ADDR_WIDTH
+MEM_BYTES = 131072                  # 2**FINAL_ADDR_WIDTH
 
 # rv32mi/rv64mi/rv32si/rv64si tests the core does not claim (Documentation/Notes/blocks/B3.md, B4.md, Compliance)
 OUT_OF_SCOPE = {
     "breakpoint": "out of scope: needs Sdtrig trigger CSRs (tselect traps)",
-    "pmpaddr": "out of scope: needs PMP CSRs (B6.1)",
-    "dirty": "out of scope: needs Sv32/Sv39 and MPRV translation (B5.3)",
+    "rv64si-p-dirty": "out of scope: needs Sv39",
     "icache-alias": "out of scope: needs Sv39 (B5.2)",
 }
 
@@ -46,17 +48,25 @@ def suite_tests(isa_dir, suite):
     return m.group(1).split() if m else []
 
 
-def build(isa_dir, env_dir, name, source, xlen, out_dir):
-    """Compile one test; return (dir, None) or (None, reason)."""
+def build(isa_dir, env_dir, name, source, xlen, out_dir, virt=False):
+    """Compile one test; return (dir, None) or (None, reason).
+    virt: a -v test (virtual-memory env, linked with link_v.ld); env_dir is then the env tree copy."""
     arch = ["-march=rv32g", "-mabi=ilp32"] if xlen == 32 else ["-march=rv64g", "-mabi=lp64d"]
     tdir = os.path.join(out_dir, name)
     os.makedirs(tdir, exist_ok=True)
     elf = os.path.join(tdir, name)
-    cc = subprocess.run([PREFIX + "gcc", *arch, "-static", "-mcmodel=medany", "-fvisibility=hidden",
-                         "-nostdlib", "-nostartfiles", "-I" + env_dir,
+    flags = ["-static", "-mcmodel=medany", "-fvisibility=hidden", "-nostdlib", "-nostartfiles"]
+    extra = []
+    if virt:    # isa/Makefile:102 plus picolibc specs (no newlib headers) and a small page pool (LFSR_BITS)
+        vdir = os.path.join(env_dir, "v")
+        flags += ["--specs=picolibc.specs", "-DLFSR_BITS=4", "-std=gnu99", "-O2",
+                  "-DENTROPY=0x" + hashlib.md5((name + "\n").encode()).hexdigest()[:7]]
+        extra = [os.path.join(vdir, "entry.S"), *sorted(glob.glob(os.path.join(vdir, "*.c")))]
+        env_dir = vdir
+    cc = subprocess.run([PREFIX + "gcc", *arch, *flags, "-I" + env_dir,
                          "-I" + os.path.join(isa_dir, "macros", "scalar"),
-                         "-T" + os.path.join(COMPLIANCE, "link.ld"),
-                         source, "-o", elf],
+                         "-T" + os.path.join(COMPLIANCE, "link_v.ld" if virt else "link.ld"),
+                         *extra, source, "-o", elf],
                         capture_output=True, text=True)
     if cc.returncode != 0:
         why = re.search(r"(code|data) does not fit[^\n\"]*", cc.stderr)
@@ -80,7 +90,8 @@ def build(isa_dir, env_dir, name, source, xlen, out_dir):
     nm = subprocess.run([PREFIX + "nm", elf], capture_output=True, text=True, check=True).stdout
     tohost = re.search(r"^([0-9a-f]+) \w tohost$", nm, re.M)
     with open(os.path.join(tdir, "tohost.txt"), "w") as f:
-        f.write(tohost.group(1) + "\n")
+        # -v: S-mode code stores through the kernel mapping (vm.c pa2kva: VA = PA - 4 MiB)
+        f.write(f"{int(tohost.group(1), 16) + (0xFFC00000 if virt else 0):x}\n")
     return tdir, None
 
 
@@ -99,23 +110,41 @@ def main():
     if not os.path.isdir(env_dir):
         sys.exit(f"riscv-tests not found at {args.riscv_tests} "
                  "(git clone --recursive https://github.com/riscv-software-src/riscv-tests)")
+    envs = args.riscv_tests + "/env"
+    virt = args.xlen == 32 and not args.fence_i
+    if virt:    # RV32: build from an env copy with RAM at 0 (rv32si-p-dirty and env/v/vm.c use DRAM_BASE)
+        envs = os.path.join(args.out, "env")
+        shutil.rmtree(envs, ignore_errors=True)
+        shutil.copytree(os.path.join(args.riscv_tests, "env"), envs)
+        enc = os.path.join(envs, "encoding.h")
+        text = open(enc).read()
+        assert "#define DRAM_BASE          0x80000000" in text
+        open(enc, "w").write(text.replace("#define DRAM_BASE          0x80000000", "#define DRAM_BASE          0x0"))
+        env_dir = os.path.join(envs, "p")
     tests = []
     for s in ["ui"] if args.fence_i else args.suites:
         suite = f"rv{args.xlen}{s}"
         names = ["fence_i"] if args.fence_i else suite_tests(isa_dir, suite)
         tests.extend((f"{suite}-p-{name}", os.path.join(isa_dir, suite, name + ".S")) for name in names)
+        if virt and s in ("ui", "um", "ua"):
+            tests.extend((f"{suite}-v-{name}", os.path.join(isa_dir, suite, name + ".S")) for name in names)
         if s == "ui":
             tests.append((f"{suite}-p-fence_i_smc", os.path.join(COMPLIANCE, "fence_i_smc.S")))
         if s == "mi":
             tests.append((f"{suite}-p-priv_u_mode", os.path.join(COMPLIANCE, "priv_u_mode.S")))
             tests.append((f"{suite}-p-priv_s_mode", os.path.join(COMPLIANCE, "priv_s_mode.S")))
+            tests.append((f"{suite}-p-pa_fault", os.path.join(COMPLIANCE, "pa_fault.S")))
+            tests.append((f"{suite}-p-priv_pmp", os.path.join(COMPLIANCE, "priv_pmp.S")))
+            tests.append((f"{suite}-p-priv_vm", os.path.join(COMPLIANCE, "priv_vm.S")))
 
     for name, source in tests:
-        test = name.split("-p-")[1]
-        if test in OUT_OF_SCOPE:
-            print(f"SKIP {name} {OUT_OF_SCOPE[test]}")
+        test = re.split(r"-[pv]-", name)[1]
+        key = name if name in OUT_OF_SCOPE else test
+        if key in OUT_OF_SCOPE:
+            print(f"SKIP {name} {OUT_OF_SCOPE[key]}")
             continue
-        tdir, why = build(isa_dir, env_dir, name, source, args.xlen, args.out)
+        is_v = "-v-" in name
+        tdir, why = build(isa_dir, envs if is_v else env_dir, name, source, args.xlen, args.out, is_v)
         if not tdir and name.endswith(("-p-fence_i", "-p-fence_i_smc")):
             sys.exit(f"{name}: {why}")
         print(f"{name} {tdir}" if tdir else f"SKIP {name} {why}")

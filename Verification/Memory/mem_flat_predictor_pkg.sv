@@ -25,6 +25,16 @@
 //     its address (else 1, no store), and always clears it; AMO* return the
 //     old value and store f(old, rs2). Each commits once, when MEM advances,
 //     however long the DUT holds it in MEM.
+//   - Sv32 (card B5.3), from Priv §12.3.2 over mem_ref: the walk (PTE reads
+//     are S-mode 4-byte loads, PMP- and RAM-checked), sv32_ref_pkg::pte_check
+//     on the leaf, then PMP/RAM of the PA; loads, stores and the reservation
+//     use the PA. Page tables only change with an SFENCE.VMA in between
+//     (mem_test: never), so a TLB hit equals this walk and the DTLB needs no
+//     model. While PTWBusy no fault is visible yet (the walk decides it).
+//   - Walker I side: a refill or a new held fault must answer the ITLB miss
+//     (ITLBMissF, VAddrI) with this walk's raw leaf or fault kind; a held fault
+//     stays until FaultClearI; ITLBWaitF = ITLBMissF && MEM holds a memory
+//     instruction or FENCE.I.
 //
 // Reset (the one place a flat model needs help):
 //   A write-back cache can hold a dirty line whose store has NOT yet reached
@@ -43,11 +53,17 @@ package mem_flat_predictor_pkg;
     import tb_base_pkg::*;
     `include "uvm_macros.svh"
     import shared_pkg::*;
+    import riscv_iss_pkg::riscv_iss;
+    import sv32_ref_pkg::*;
     import mem_item_pkg::*;
+
+    typedef enum {WALK_LEAF, WALK_PAGE, WALK_ACCESS} walk_t;
 
     class mem_flat_predictor extends base_predictor #(mem_item);
 
         `uvm_component_utils(mem_flat_predictor)
+
+        riscv_iss pmp_ref = new();
 
         function new (string name = "mem_flat_predictor", uvm_component parent = null);
             super.new(name,parent);
@@ -72,9 +88,12 @@ package mem_flat_predictor_pkg;
         // every reset cycle - data_memory is stable for the whole reset.
         logic prev_rst = 1'b1;
 
-        // LR/SC reservation (cleared by reset, like the DUT)
+        // LR/SC reservation on the PA (cleared by reset, like the DUT)
         bit                          res_valid;
-        logic [FINAL_DATA_WIDTH-1:0] res_addr;
+        logic [63:0]                 res_addr;
+
+        // Walker I side: fault held last cycle, and whether last cycle's ITLB miss walks to a fault
+        bit                          q_FaultI, q_FaultAccI, q_ifault, q_iacc;
 
         // ── MEM/WB pipeline-register shadows (emit-before-update) ────────────
         logic                               q_ValidW;
@@ -106,6 +125,7 @@ package mem_flat_predictor_pkg;
 
         virtual task reset_phase (uvm_phase phase);
             super.reset_phase(phase);
+            res_valid = 1'b0;
             reset_shadow();
             foreach(mem_ref[i])
                 mem_ref[i] = '0;
@@ -113,7 +133,6 @@ package mem_flat_predictor_pkg;
 
         // Mirror the memory_stage MEM/WB reset block (output defaults only).
         function void reset_shadow ();
-            res_valid        = 1'b0;
             q_ValidW         = 1'b0;
             q_LoadW          = 1'b0;
             q_RdW            = zero;
@@ -147,20 +166,78 @@ package mem_flat_predictor_pkg;
             end
         endfunction:resync_from_memory
 
+        // Sv32 walk of va over mem_ref (§12.3.2 steps 2-5): the raw leaf and its level, or the fault
+        function automatic walk_t walk (mem_item t, logic [31:0] va, output logic [31:0] pte, output bit mega);
+            logic [33:0] a;
+            logic [21:0] base;
+            base = t.SatpPpn;
+            pte  = '0;
+            mega = 0;
+            pmp_ref.pmpcfg  = t.PmpCfg;
+            pmp_ref.pmpaddr = t.PmpAddr;
+            for(int level = 1; level >= 0; level--)
+            begin
+                a = {base, (level ? va[31:22] : va[21:12]), 2'b00};
+                if(((a >> FINAL_ADDR_WIDTH) != 0) || !pmp_ref.pmp_ok(PMP_PA_W'(a), 4, 0, SupervisorMode))
+                    return WALK_ACCESS;
+                pte  = 32'(x_t'(mem_ref[a >> BYTE_OFF_W]) >> (8 * (a % DATA_BYTES)));
+                mega = (level == 1);
+                case(pte_eval(pte, level))
+                    PTE_POINTER: base = pte[31:10];
+                    PTE_LEAF:    return WALK_LEAF;
+                    default:     return WALK_PAGE;
+                endcase
+            end
+            return WALK_PAGE;
+        endfunction:walk
+
+        // Fault and PA of the M access (Spike order: walk, leaf check, then PMP/RAM of the PA).
+        // A faulting access touches nothing.
+        function automatic bit data_exc (mem_item t, output bit page, output logic [63:0] pa);
+            logic [31:0] pte;
+            bit          mega;
+            walk_t       k;
+            page = 0;
+            pa   = $unsigned(t.ALUOutM);
+            if(!(t.ValidM && (t.MemReadM || t.MemWriteM) && !t.TrapPendingM) || t.PTWBusy)
+                return 0;
+            if(t.SatpMode && (t.DataMode != MachineMode))
+            begin
+                k = walk(t, t.ALUOutM[31:0], pte, mega);
+                if(k == WALK_ACCESS)
+                    return 1;
+                page = (k == WALK_PAGE) ||
+                       pte_check({pte[7], pte[6], pte[4], pte[3], pte[2], pte[1]}, 0, t.MemWriteM,
+                                 t.DataMode, t.MStatusSUM, t.MStatusMXR);
+                if(page)
+                    return 1;
+                pa = mega ? {pte[31:20], t.ALUOutM[21:0]} : {pte[31:10], t.ALUOutM[11:0]};
+            end
+            pmp_ref.pmpcfg  = t.PmpCfg;
+            pmp_ref.pmpaddr = t.PmpAddr;
+            return ((pa >> FINAL_ADDR_WIDTH) != 0) ||
+                   !pmp_ref.pmp_ok(PMP_PA_W'(pa), 1 << t.funct3M[1:0], int'(t.MemWriteM), t.DataMode);
+        endfunction:data_exc
+
         // Architectural load/store (ISA semantics). Called when MEM advances.
         function void flat_predict (mem_item t);
             logic [FINAL_ADDR_WIDTH-1:0] byte_addr;
             int unsigned word_addr, off, size;
             x_t v;
-            byte_addr = t.ALUOutM[FINAL_ADDR_WIDTH-1:0];
+            bit exc, page;
+            logic [63:0] pa;
+            exc       = data_exc(t, page, pa);
+            byte_addr = pa[FINAL_ADDR_WIDTH-1:0];
             word_addr = byte_addr >> BYTE_OFF_W;
             off       = byte_addr % DATA_BYTES;
             size      = 1 << t.funct3M[1:0];
-            q_LoadW   = t.MemReadM;
+            q_LoadW   = t.MemReadM && !t.TrapPendingM && !exc;
             q_ReadDataW = '0;
+            if(t.TrapPendingM || exc)
+                return;
             if(t.AmoM)
             begin
-                atomic_predict(t, word_addr, off, size);
+                atomic_predict(t, pa, word_addr, off, size);
                 return;
             end
             if(t.MemWriteM)
@@ -182,7 +259,7 @@ package mem_flat_predictor_pkg;
         endfunction:flat_predict
 
         // LR / SC / AMO* (.W sign-extends the old value into rd)
-        function void atomic_predict (mem_item t, int unsigned word_addr, int unsigned off, int unsigned size);
+        function void atomic_predict (mem_item t, logic [63:0] pa, int unsigned word_addr, int unsigned off, int unsigned size);
             x_t old, src, nv;
             bit ok;
             old = x_t'(mem_ref[word_addr]) >> (8*off);
@@ -197,14 +274,15 @@ package mem_flat_predictor_pkg;
                 AMO_LR: begin
                     q_ReadDataW = old;
                     res_valid = 1'b1;
-                    res_addr = t.ALUOutM;
+                    res_addr = pa;
                     return;
                 end
                 AMO_SC: begin
-                    ok = res_valid && (res_addr == t.ALUOutM);
+                    ok = res_valid && (res_addr == pa);
                     q_ReadDataW = ok ? '0 : x_t'(1);
                     res_valid = 1'b0;
-                    if(!ok) return;
+                    if(!ok)
+                        return;
                     nv = src;
                 end
                 AMO_SWAP: nv = src;
@@ -247,11 +325,17 @@ package mem_flat_predictor_pkg;
 
         // ── Emit-before-update reference model ───────────────────────────────
         virtual function void write (mem_item t);
+            bit          exc, page;
+            logic [63:0] pa;
+            logic [31:0] ipte;
+            bit          imega;
+            walk_t       ik;
             // Async active-low rst clears the registered *W immediately and the
             // DUT cache loses any dirty lines; realign the flat image to the
             // data_memory ground truth in the SAME cycle.
             if(!t.rst)
             begin
+                res_valid = 1'b0;
                 reset_shadow();
                 if(prev_rst)            // falling edge of rst only
                     resync_from_memory();
@@ -261,6 +345,25 @@ package mem_flat_predictor_pkg;
             // Emit the *W shadow built last cycle (= what the DUT registered at
             // the most recent posedge and the monitor sampled this cycle).
             exp.ValidW         = q_ValidW;
+            exc = data_exc(t, page, pa);
+            exp.DataExcM       = exc;                    // combinational in the inputs, rst included
+            exp.DataExcCauseM  = t.MemWriteM ? (page ? StorePageFault : StoreAccessFault)
+                                             : (page ? LoadPageFault : LoadAccessFault);
+
+            // Walker I side (refill and fault are combinational / held in the DUT)
+            ik = walk(t, t.VAddrI[31:0], ipte, imega);
+            exp.ITLBWaitF      = t.ITLBMissF && t.ValidM && (t.MemReadM || t.MemWriteM || t.FenceIM);
+            exp.RefillI        = t.RefillI && t.ITLBMissF && (ik == WALK_LEAF);
+            exp.RefillVPN      = t.VAddrI[31:12];
+            exp.RefillPPN      = ipte[31:10];
+            exp.RefillMega     = imega;
+            exp.RefillFlags    = {ipte[7], ipte[6], ipte[4], ipte[3], ipte[2], ipte[1]};
+            exp.FaultI         = t.rst && (q_FaultI || (t.FaultI && q_ifault));
+            exp.FaultAccI      = q_FaultI ? q_FaultAccI : q_iacc;
+            q_FaultI           = t.rst && t.FaultI && !t.FaultClearI;
+            q_FaultAccI        = t.FaultAccI;
+            q_ifault           = t.rst && t.ITLBMissF && (ik != WALK_LEAF);
+            q_iacc             = (ik == WALK_ACCESS);
             exp.chk_readdata   = q_LoadW;
             exp.ReadDataW      = q_ReadDataW;
             exp.RdW            = q_RdW;
@@ -293,8 +396,14 @@ package mem_flat_predictor_pkg;
             // Advance the model from this cycle's *M inputs when MEM advances.
             if(t.rst && !t.StallW)
             begin
-                update_shadow(t);
                 flat_predict(t);
+                if(t.FlushW)
+                begin
+                    reset_shadow();
+                    q_LoadW = 1'b1;       // Flushed ReadDataW must be zero.
+                end
+                else
+                    update_shadow(t);
             end
 
             if(!$cast(shadow_inputs, t.clone()))

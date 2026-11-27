@@ -34,6 +34,8 @@ the others were corrected from `iff(!rst)`, which had been sampling only reset).
 |-------------|--------------------:|-----------:|-------|
 | CSR         | **100.00%** | 0 fail | |
 | Hazard      | **100.00%** | 0 fail | predictor from the PLAN_B §3.4 contract |
+| TLB         | **100.00%** | 0 fail | refill list + own round-robin pointer, Sv32 rules from `sv32_ref_pkg` |
+| PTW         | **100.00%** | 0 fail | B5.2 walker; software-walk predictor |
 | Memory      | **100.00%** | 0 fail | sub-word loads/stores from the ISA |
 | WriteBack   | **100.00%** | 0 fail | |
 | Execute     | 99.37% | 0 fail | D32 fixed 2026-10-23 |
@@ -109,6 +111,25 @@ mismatches. Fixed by widening the parameter to `csr_index_t`.
 - Crosses: `RegWriteM × RegWriteW`; `FPUValidE × FPUDoneE × DCacheHit`; `ForwardAE × ForwardBE`; `StallD × StallE` (`ignore_bins` StallE without StallD); `FlushM × StallM` (`ignore_bins` flush while frozen)
 - Stimulus raises a redirect only when EX advances (contract); x0 stays in the register pools so the x0 guards are exercised.
 - Directed sequence `hazard_directed_seq` biases registers into a shared set to exercise all forward sources.
+
+### TLB (`tlb_subscriber_pkg.sv`) — 100%
+- Outcome and maintenance: `Hit_cg` {miss,hit}; `PageFault_cg` {ok,fault} on hits; `Reset_cg`, `Flush_cg`, `Refill_cg` {0}/{1}; `RefillMega_cg` {page,mega} on refills; cross `Flush × Refill` (flush wins over a coincident refill)
+- Access context on hits: `Mode_cg` {user,supervisor}, `Sum_cg`, `Mxr_cg` {0}/{1}, `Type_cg` {load,store,fetch}
+- Hit entry: `HitIdx_cg` (every entry 0..7), `HitMega_cg`, `R/W/X/U/A/D_cg` {0}/{1}
+- Crosses (one per fault rule): `HitIdx × Mega`; `Mega × Type`; `Mode × Sum × U × Type`; `Type × Mxr × R × W × X`; `Type × A × D`; `PageFault × Type`. No ignore bins.
+- Predictor (`tlb_predictor_pkg.sv`): 8-entry array and round-robin pointer written from the card; exact hit/miss/PA/fault, except where two valid entries match one address (any matching result accepted).
+- Sequences: `tlb_seq` (pool-based random, overlapping pages on purpose) and `tlb_fill_seq` (flush, 2..12 non-overlapping refills, lookups of the refilled pages).
+### PMP (`pmp_subscriber_pkg.sv`)
+
+- Full matches cross privilege (U/S/M), access type, TOR/NA4/NAPOT, lock bit and all 16 winning indices. No-match cases cross privilege with access type.
+- RV64 also crosses partial matches with load/store, TOR/NA4, privilege, lock and winning index. Only naturally aligned 8-byte data accesses span two PMP granules, and every NAPOT region is aligned to at least 8 bytes.
+- Range bins sample equal and reversed TOR bounds and an all-memory NAPOT entry. The scoreboard compares every access against the ISS byte-range model.
+
+### PTW (`ptw_subscriber_pkg.sv`) — 100%
+- `Side_cg` {instr, data}; `Kind_cg` {refill, page fault, access fault}; `Leaf_cg` {4 KiB, 4 MiB} on refills
+- `Reason_cg` (12): 4K leaf, mega leaf, V=0 and R0W1 at level 1/0, pointer at level 0, non-leaf D/A/U at level 1/0, misaligned megapage, PTE-read access fault at level 1/0; `Side × Reason` cross
+- `Prio_cg`: single I, single D, D wins with both requesting, I served second; `Lat_cg` 0-3; `Hold_cg` 0-3 (faults)
+- No Svade/permission/PPN-range bins: those are TLB/PMP rules (B5.1, B5.3, B6.1)
 
 ### Memory (`mem_subscriber_pkg.sv`) — 100%
 - `LoadSize_cg`: lb, lh, lw, lbu, lhu (+ lwu, ld at XLEN 64); `StoreSize_cg`: sb, sh, sw (+ sd)

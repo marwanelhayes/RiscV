@@ -9,14 +9,22 @@
 // write sequencing, "an SC / AMO* touches the cache exactly once", the SC
 // status result and the amo_unit write value (checked against a spec-level
 // reference: .W ops on the low 32 bits, .D ops on the full XLEN).
+//
+// Sv32: a DTLB miss makes no cache access; while the walker is busy the
+// D-cache CPU port (DCache, the memory_stage instance, reached by upward name
+// resolution) carries only its PTE reads; a walk ends. The reservation holds
+// the physical address (PAddrM).
 // =============================================================================
 import uvm_pkg::*;
 import shared_pkg::*;
 
-module memory_sva (
+module memory_sva
+#(
+    parameter int PA_W = (FINAL_DATA_WIDTH == 64) ? 64 : 34     // memory_stage PA_W
+) (
     input logic clk, rst,
-    input logic StallW,
-    input logic ValidM, ValidW, RegWriteM, RegWriteW,
+    input logic StallW, FlushW, TrapPendingM, DataExcM, CPUFlushAll, FenceIM, FenceIBusyM,
+    input logic ValidM, MemReadM, MemWriteM, ValidW, RegWriteM, RegWriteW, FPURegWriteW,
     input gpr_t RdM, RdW,
     input logic [FINAL_DATA_WIDTH-1:0] ResultDataM, ReadDataW, ALUOutM, ALUOutW,
 
@@ -25,7 +33,11 @@ module memory_sva (
     input logic CacheReadEnM, CacheWriteEnM, CacheHitC,
     input logic RmwReadDoneM, AtomicDoneNowM, AmoWritePhase, AtomicDone,
     input logic ResValid,
-    input logic [FINAL_DATA_WIDTH-1:0] ResAddr,
+    input logic [PA_W-1:0] ResAddr, PAddrM,
+
+    // ── Sv32 ────────────────────────────────────────────────────────────────────
+    input logic DTLBMissM, DataPageM, PTWBusy, PtwReadEn, PtwAddrFault, ITLBMissF, ITLBWaitF, RefillI, FaultI, FaultAccI,
+    input logic [33:0] PtwAddr,
 
     // ── amo_unit ────────────────────────────────────────────────────────────────
     input amo_op_t AmoOpM,
@@ -64,18 +76,30 @@ module memory_sva (
 
     logic IsWordM, ScOkM;
     assign IsWordM = (load_store_t'(funct3M) == W);
-    assign ScOkM   = ResValid && (ResAddr == ALUOutM);
-    default clocking @(posedge clk); endclocking
+    assign ScOkM   = ResValid && (ResAddr == PAddrM);
+    default clocking @(posedge clk);
+    endclocking
     default disable iff ($sampled(rst) !== 1'b1);   // reset as the flops saw it at this edge
 
-    a_stall: assert property (StallW |=> $stable({ValidW, RdW, RegWriteW, ReadDataW, ALUOutW}))
+    a_stall: assert property (StallW && !FlushW |=> $stable({ValidW, RdW, RegWriteW, ReadDataW, ALUOutW}))
         else uvm_report_error("SVA_MEMORY", "MEM/WB changed while StallW");
-    a_stall_cover: cover property (StallW |=> $stable({ValidW, RdW, RegWriteW, ReadDataW, ALUOutW}));
-    a_advance: assert property (!StallW |=> ValidW == $past(ValidM) && RdW == $past(RdM) && RegWriteW == $past(RegWriteM) &&
+    a_stall_cover: cover property (StallW && !FlushW |=> $stable({ValidW, RdW, RegWriteW, ReadDataW, ALUOutW}));
+    a_advance: assert property (!StallW && !FlushW |=> ValidW == $past(ValidM) && RdW == $past(RdM) && RegWriteW == $past(RegWriteM) &&
                                 ALUOutW == $past(ALUOutM) && ReadDataW == $past(ResultDataM))
         else uvm_report_error("SVA_MEMORY", "MEM/WB did not capture the MEM result");
-    a_advance_cover: cover property (!StallW |=> ValidW == $past(ValidM) && RdW == $past(RdM) && RegWriteW == $past(RegWriteM) &&
+    a_advance_cover: cover property (!StallW && !FlushW |=> ValidW == $past(ValidM) && RdW == $past(RdM) && RegWriteW == $past(RegWriteM) &&
                                 ALUOutW == $past(ALUOutM) && ReadDataW == $past(ResultDataM));
+    a_trap_no_access: assert property ((TrapPendingM || DataExcM) |-> !CacheReadEnM && !CacheWriteEnM && !CPUFlushAll && !FenceIBusyM)
+        else uvm_report_error("SVA_MEMORY", "trapping instruction started a cache access or FENCE.I");
+    a_trap_no_access_cover: cover property ((TrapPendingM || DataExcM) && !CacheReadEnM && !CacheWriteEnM && !CPUFlushAll && !FenceIBusyM);
+    c_data_exc_load: cover property (DataExcM && MemReadM);
+    c_data_exc_store: cover property (DataExcM && MemWriteM);
+    c_trap_fence: cover property (ValidM && FenceIM && TrapPendingM && !CPUFlushAll && !FenceIBusyM);
+    a_trap_reservation: assert property ((TrapPendingM || DataExcM) |=> $stable({ResValid, ResAddr}))
+        else uvm_report_error("SVA_MEMORY", "trapping instruction changed the reservation");
+    a_flushw: assert property (FlushW |=> !ValidW && !RegWriteW && !FPURegWriteW)
+        else uvm_report_error("SVA_MEMORY", "trapping instruction reached WB");
+    a_flushw_cover: cover property (FlushW ##1 !ValidW && !RegWriteW && !FPURegWriteW);
     a_known: assert property (!$isunknown({ValidW, RegWriteW, ResValid, AmoWritePhase, AtomicDone}))
         else uvm_report_error("SVA_MEMORY", "X on MEM/WB or atomic control");
     a_known_cover: cover property (!$isunknown({ValidW, RegWriteW, ResValid, AmoWritePhase, AtomicDone}));
@@ -99,18 +123,38 @@ module memory_sva (
     a_done_only_frozen: assert property (AtomicDoneNowM && !StallW |=> !AtomicDone)
         else uvm_report_error("SVA_MEMORY", "AtomicDone set although MEM/WB advanced");
     a_done_only_frozen_cover: cover property (AtomicDoneNowM && !StallW |=> !AtomicDone);
-    a_sc_needs_reservation: assert property ((IsScM && CacheWriteEnM) |-> (ResValid && (ResAddr == ALUOutM)))
+    a_sc_needs_reservation: assert property ((IsScM && CacheWriteEnM) |-> (ResValid && (ResAddr == PAddrM)))
         else uvm_report_error("SVA_MEMORY", "SC writes without a matching reservation");
-    a_sc_needs_reservation_cover: cover property ((IsScM && CacheWriteEnM) |-> (ResValid && (ResAddr == ALUOutM)));
+    a_sc_needs_reservation_cover: cover property ((IsScM && CacheWriteEnM) |-> (ResValid && (ResAddr == PAddrM)));
     a_sc_clears_reservation: assert property ((IsScM && AtomicDoneNowM) |=> !ResValid)
         else uvm_report_error("SVA_MEMORY", "SC did not clear the reservation");
     a_sc_clears_reservation_cover: cover property ((IsScM && AtomicDoneNowM) |=> !ResValid);
-    a_lr_sets_reservation: assert property ((IsLrM && CacheHitC) |=> (ResValid && (ResAddr == $past(ALUOutM))))
+    a_lr_sets_reservation: assert property ((IsLrM && CacheHitC) |=> (ResValid && (ResAddr == $past(PAddrM))))
         else uvm_report_error("SVA_MEMORY", "LR did not register its reservation");
-    a_lr_sets_reservation_cover: cover property ((IsLrM && CacheHitC) |=> (ResValid && (ResAddr == $past(ALUOutM))));
+    a_lr_sets_reservation_cover: cover property ((IsLrM && CacheHitC) |=> (ResValid && (ResAddr == $past(PAddrM))));
     a_res_only_lr: assert property ($rose(ResValid) |-> $past(IsLrM && CacheHitC))
         else uvm_report_error("SVA_MEMORY", "reservation set by something other than LR");
     a_res_only_lr_cover: cover property ($rose(ResValid) |-> $past(IsLrM && CacheHitC));
+
+    // ── Sv32: DTLB miss, walker port ownership ───────────────────────────────────
+    a_no_access_on_miss: assert property (DTLBMissM |-> !CacheReadEnM && !CacheWriteEnM)
+        else uvm_report_error("SVA_MEMORY", "cache access during a DTLB miss");
+    a_no_access_on_miss_cover: cover property (DTLBMissM && !CacheReadEnM && !CacheWriteEnM);
+    a_ptw_owns_port: assert property (PTWBusy |-> !DCache.CPUWriteEn && (DCache.CPUReadEn == PtwReadEn) &&
+                                                (DCache.CPUAddr == PtwAddr[FINAL_ADDR_WIDTH-1:0]))
+        else uvm_report_error("SVA_MEMORY", "D-cache port carries more than the walker while PTWBusy");
+    a_ptw_owns_port_cover: cover property (PTWBusy && PtwReadEn && DCache.CacheHit);
+    a_walk_ends: assert property ($rose(PTWBusy) |-> ##[1:1000] !PTWBusy)
+        else uvm_report_error("SVA_MEMORY", "walk did not end within 1000 cycles");
+    c_d_walk: cover property ($rose(PTWBusy) && DTLBMissM);
+    c_i_walk: cover property ($rose(PTWBusy) && ITLBMissF && !DTLBMissM);
+    c_itlb_wait: cover property (ITLBWaitF);
+    c_pte_access_fault: cover property (PTWBusy && PtwAddrFault);
+    c_i_refill: cover property (RefillI);
+    c_i_fault_page: cover property ($rose(FaultI) && !FaultAccI);
+    c_i_fault_access: cover property ($rose(FaultI) && FaultAccI);
+    c_data_page_load: cover property (DataPageM && !MemWriteM);
+    c_data_page_store: cover property (DataPageM && MemWriteM);
 
     // ── amo_unit / atomic results ───────────────────────────────────────────────
     a_amo_value: assert property ((IsRmwM && AmoWritePhase) |->

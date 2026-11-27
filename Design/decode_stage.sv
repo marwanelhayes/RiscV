@@ -34,6 +34,8 @@ module decode_stage
     input [DATA_WIDTH-1:0] PCPlus4D,        // PC+4 from fetch stage
     input [INSTR_WIDTH-1:0] InstructionD,   // Fetched instruction
     input ValidD,                           // IF/ID holds a real instruction
+    input FetchExcD,                        // IF/ID holds a fetch access fault
+    input exc_cause_t FetchExcCauseD,       // Cause of that fault
 
     // ── Write-back data from WB stage ────────────────────────────────────────
     input gpr_t RdW,                        // Destination register (GPR)
@@ -58,6 +60,8 @@ module decode_stage
 
     // ── Control signals to execute stage ────────────────────────────────────
     output logic ValidE,                    // ID/EX holds a real instruction
+    output logic FetchExcE,                 // ID/EX holds a fetch access fault
+    output exc_cause_t FetchExcCauseE,      // Cause of that fault
     output logic JumpE,                     // Jump instruction flag
     output logic JalrE,                     // Jump target from rs1 (JALR)
     output alu_operation_t ALUControlE,     // ALU operation select
@@ -86,6 +90,7 @@ module decode_stage
     output logic SRetE,                     // SRET instruction flag
     output logic FenceIE,                   // Instruction-fetch fence
     output logic WfiE,                      // WFI instruction flag
+    output logic SFenceVmaE,                // SFENCE.VMA instruction flag
     output logic IllegaleInstructionE,      // Illegal instruction flag
 
     // ── Function field passthrough ───────────────────────────────────────────
@@ -153,6 +158,7 @@ module decode_stage
     logic MRetD;
     logic SRetD;
     logic WfiD;
+    logic SFenceVmaD;
     logic FenceID;
     logic SystemIllegalD;                  // Unknown SYSTEM (funct3 = 000) encoding
     logic IllegaleInstructionD;
@@ -222,6 +228,8 @@ module decode_stage
         if(!rst)
         begin
             ValidE <= 1'b0;
+            FetchExcE <= 1'b0;
+            FetchExcCauseE <= InstrAccessFault;
             Rs1E <= zero;
             Rs2E <= zero;
             RdE <= zero;
@@ -251,6 +259,7 @@ module decode_stage
             SRetE <= 0;
             FenceIE <= 0;
             WfiE <= 0;
+            SFenceVmaE <= 0;
             EcallE <= 0;
             EbreakE <= 0;
             IllegaleInstructionE <= 0;
@@ -268,6 +277,7 @@ module decode_stage
         else if(FlushE)
         begin
             ValidE <= 1'b0;
+            FetchExcE <= 1'b0;
             Rs1E <= zero;
             Rs2E <= zero;
             RdE <= zero;
@@ -297,6 +307,7 @@ module decode_stage
             SRetE <= 0;
             FenceIE <= 0;
             WfiE <= 0;
+            SFenceVmaE <= 0;
             EcallE <= 0;
             EbreakE <= 0;
             IllegaleInstructionE <= 0;
@@ -314,6 +325,8 @@ module decode_stage
         else if(!StallE)
         begin
             ValidE <= ValidD;
+            FetchExcE <= FetchExcD;
+            FetchExcCauseE <= FetchExcCauseD;
             Rs1E <= Rs1D;
             Rs2E <= Rs2D;
             RdE <= RdD;
@@ -343,6 +356,7 @@ module decode_stage
             SRetE <= SRetD;
             FenceIE <= FenceID;
             WfiE <= WfiD;
+            SFenceVmaE <= SFenceVmaD;
             EcallE <= EcallD;
             EbreakE <= EbreakD;
             IllegaleInstructionE <= IllegaleInstructionD || SystemIllegalD || CsrReadOnlyWriteD;
@@ -436,18 +450,23 @@ module decode_stage
     end
 
     // SYSTEM with funct3 = 000: ECALL, EBREAK, MRET, SRET and WFI;
-    // rs1 and rd must be zero, any other encoding is illegal.
+    // rs1 and rd must be zero, any other encoding is illegal. SFENCE.VMA
+    // (rs1, rs2 ignored: always a full flush) only needs rd = 0; its
+    // privilege rules are checked in csr_file.
     always_comb
     begin
         MRetD = 0;
         SRetD = 0;
         WfiD = 0;
+        SFenceVmaD = 0;
         EcallD = 0;
         EbreakD = 0;
         SystemIllegalD = 0;
         if(MModeD)
         begin
-            if(InstructionD[19:7] != '0)
+            if(InstructionD[31:25] == 7'b0001001 && InstructionD[11:7] == '0)
+                SFenceVmaD = 1;
+            else if(InstructionD[19:7] != '0)
                 SystemIllegalD = 1;
             else if(InstructionD[31:20] == 12'b0011_0000_0010)
                 MRetD = 1;

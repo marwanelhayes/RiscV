@@ -139,7 +139,7 @@ package shared_pkg;
         scause      = 12'h142 ,
         stval       = 12'h143 ,
         sip         = 12'h144 ,
-        satp        = 12'h180 ,  // read-zero WARL until B5
+        satp        = 12'h180 ,  // Sv32 on RV32, read-zero on RV64
         mstatus     = 12'h300 ,
         misa        = 12'h301 ,
         medeleg     = 12'h302 ,
@@ -156,6 +156,8 @@ package shared_pkg;
         mip         = 12'h344 , 
         mstatush    = 12'h310 ,  // RV32 only, reads zero
         medelegh    = 12'h312 ,  // RV32 only, reads zero
+        pmpcfg0     = 12'h3A0 ,
+        pmpaddr0    = 12'h3B0 ,
         mcycle      = 12'hB00 ,
         minstret    = 12'hB02 ,
         mcycleh     = 12'hB80 ,  // RV32 only
@@ -214,22 +216,23 @@ package shared_pkg;
         CSRToReg    = 2'b11
     } selector_t;
 
-    typedef enum logic [11:0] 
+    typedef enum logic [4:0]
     {
-        NoTraps                                             = 12'b0000_0000_0000 ,
-        InstructionAddressMisalignedOrUserSoftwareInterrupt = 12'b0000_0000_0001 , 
-        InstructionAccessFaultOrSupervisorSoftwareInterrupt = 12'b0000_0000_0010 , 
-        IllegalInstructionOrHypervisorSoftwareInterrupt     = 12'b0000_0000_0100 , 
-        BreakpointOrMachineSoftwareInterrupt                = 12'b0000_0000_1000 , 
-        LoadAddressMisalignedOrUserSoftwareInterrupt        = 12'b0000_0001_0000 , 
-        LoadAddressFaultOrSupervisorTimerInterrupt          = 12'b0000_0010_0000 , 
-        StoreAddressMisalignedOrHyperVisorTimerInterrupt    = 12'b0000_0100_0000 , 
-        StoreAddressFaultOrMachineTimerInterrupt            = 12'b0000_1000_0000 , 
-        EcallUOrUserExternalInterrupt                       = 12'b0001_0000_0000 , 
-        EcallSOrSupervisorExternalInterrupt                 = 12'b0010_0000_0000 , 
-        EcallHOrHypervisorExternalInterrupt                 = 12'b0100_0000_0000 , 
-        EcallMOrMachineExternalInterrupt                    = 12'b1000_0000_0000
-    } traps_t;
+        InstrAddrMisaligned = 5'd0,
+        InstrAccessFault    = 5'd1,
+        IllegalInstr        = 5'd2,
+        Breakpoint          = 5'd3,
+        LoadAddrMisaligned  = 5'd4,
+        LoadAccessFault     = 5'd5,
+        StoreAddrMisaligned = 5'd6,
+        StoreAccessFault    = 5'd7,
+        EcallU              = 5'd8,
+        EcallS              = 5'd9,
+        EcallM              = 5'd11,
+        InstrPageFault      = 5'd12,
+        LoadPageFault       = 5'd13,
+        StorePageFault      = 5'd15
+    } exc_cause_t;
 
     typedef enum bit 
     {
@@ -411,7 +414,10 @@ package shared_pkg;
     parameter int   ALU_OP                  = 4;
     parameter int   INSTR_WIDTH             = 32;       // Instructions are 32-bit at any XLEN
     parameter int   FINAL_DATA_WIDTH        = `XLEN;    // XLEN: 32 or 64
-    parameter int   FINAL_ADDR_WIDTH        = 12;       // Physical address width (4 KiB per memory)
+    parameter int   PMP_ENTRIES             = 16;
+    parameter int   PMP_ADDR_W              = FINAL_DATA_WIDTH == 64 ? 54 : 32;
+    parameter int   PMP_PA_W                = PMP_ADDR_W + 2;
+    parameter int   FINAL_ADDR_WIDTH        = 17;       // Physical address width (128 KiB per memory)
     parameter flp_t FINAL_PRECISION         = SINGLE;
     parameter int   FINAL_FLP_WIDTH         = (FINAL_PRECISION == SINGLE) ? 32 : 64;
     parameter int   FINAL_FLP_EXP_BITS      = (FINAL_PRECISION == SINGLE) ? 8  : 11;

@@ -18,6 +18,8 @@ interface decode_wr
     input [FINAL_DATA_WIDTH-1:0] PCPlus4D,
     input [INSTR_WIDTH-1:0] InstructionD,
     input ValidD,
+    input FetchExcD,
+    input exc_cause_t FetchExcCauseD,
     input gpr_t RdW,
     input RegWriteW,
     input signed [FINAL_DATA_WIDTH-1:0] ResultW,
@@ -34,6 +36,8 @@ interface decode_wr
     input logic signed [FINAL_DATA_WIDTH-1:0] RD1E,
     input logic signed [FINAL_DATA_WIDTH-1:0] RD2E,
     input logic ValidE,
+    input logic FetchExcE,
+    input exc_cause_t FetchExcCauseE,
     input logic JumpE,
     input logic JalrE,
     input alu_operation_t ALUControlE,
@@ -57,6 +61,7 @@ interface decode_wr
     input logic MRetE,
     input logic SRetE,
     input logic WfiE,
+    input logic SFenceVmaE,
     input logic IllegaleInstructionE,
     input logic [2:0] funct3E,
     input logic [FINAL_DATA_WIDTH-1:0] PCPlus4E,
@@ -83,6 +88,8 @@ interface decode_wr
         decode_intf.PCPlus4D = PCPlus4D;
         decode_intf.InstructionD = InstructionD;
         decode_intf.ValidD = ValidD;
+        decode_intf.FetchExcD = FetchExcD;
+        decode_intf.FetchExcCauseD = FetchExcCauseD;
         decode_intf.RdW = RdW;
         decode_intf.RegWriteW = RegWriteW;
         decode_intf.ResultW = ResultW;
@@ -99,6 +106,8 @@ interface decode_wr
         decode_intf.RD1E = RD1E;
         decode_intf.RD2E = RD2E;
         decode_intf.ValidE = ValidE;
+        decode_intf.FetchExcE = FetchExcE;
+        decode_intf.FetchExcCauseE = FetchExcCauseE;
         decode_intf.JumpE = JumpE;
         decode_intf.JalrE = JalrE;
         decode_intf.ALUControlE = ALUControlE;
@@ -122,6 +131,7 @@ interface decode_wr
         decode_intf.MRetE = MRetE;
         decode_intf.SRetE = SRetE;
         decode_intf.WfiE = WfiE;
+        decode_intf.SFenceVmaE = SFenceVmaE;
         decode_intf.IllegaleInstructionE = IllegaleInstructionE;
         decode_intf.funct3E = funct3E;
         decode_intf.PCPlus4E = PCPlus4E;

@@ -45,6 +45,39 @@ package fetch_subscriber_pkg;
                 bins aligned = {2'b00};
             }
 
+            // ── Sv32 (RV32 only: the RV64 bins are removed) ─────────────────
+            // Translation mode of an advancing fetch: {satp.MODE, PrivMode}
+            Xlate_cg: coverpoint {sub_item.SatpMode, sub_item.PrivMode} iff(sub_item.rst && !sub_item.StallD)
+            {
+                bins bare[] = {3'b000, 3'b001, 3'b011};
+                bins sv32[] = {3'b100, 3'b101, 3'b111} with (FINAL_DATA_WIDTH == 32);
+            }
+            ITLBMissF_cg: coverpoint sub_item.ITLBMissF iff(sub_item.rst)
+            {
+                bins lo = {0};
+                bins hi = {1} with (FINAL_DATA_WIDTH == 32);
+            }
+            TLBFlush_cg: coverpoint sub_item.TLBFlush iff(sub_item.rst)
+            {
+                bins lo = {0};
+                bins hi = {1} with (FINAL_DATA_WIDTH == 32);
+            }
+            // Walker answer: none, 4 KiB / 4 MiB refill, page / access walk fault
+            Walk_cg: coverpoint {sub_item.RefillI, sub_item.RefillMega, sub_item.FaultI, sub_item.FaultAccI} iff(sub_item.rst)
+            {
+                bins none   = {4'b0000, 4'b0100};
+                bins page   = {4'b1000} with (FINAL_DATA_WIDTH == 32);
+                bins mega   = {4'b1100} with (FINAL_DATA_WIDTH == 32);
+                bins pfault = {4'b0010, 4'b0110} with (FINAL_DATA_WIDTH == 32);
+                bins afault = {4'b0011, 4'b0111} with (FINAL_DATA_WIDTH == 32);
+            }
+            // Cause of a fetch fault held in IF/ID
+            FetchExc_cg: coverpoint sub_item.FetchExcCauseD iff(sub_item.rst && sub_item.ValidD && sub_item.FetchExcD)
+            {
+                bins access = {InstrAccessFault};
+                bins page   = {InstrPageFault} with (FINAL_DATA_WIDTH == 32);
+            }
+
             // ── Crosses ──────────────────────────────────────────────────────
             // A redirect is only raised when EX advances, and a stall or a
             // miss stops EX, so FlushD never meets StallD or a miss (fetch_top

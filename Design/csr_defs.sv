@@ -23,11 +23,30 @@
 `define SPIE 5    // Supervisor Previous Interrupt Enable bit
 `define SPP 8     // Supervisor Previous Privilege bit
 `define MPRV 17   // Modify PRiVilege bit
+`define SUM 18    // Supervisor User Memory access bit
+`define MXR 19    // Make eXecutable Readable bit
+`define TVM 20    // Trap Virtual Memory bit (satp, SFENCE.VMA illegal in S)
 `define TW 21     // Timeout Wait bit (WFI illegal in U-mode)
 `define TSR 22    // Trap SRET bit (SRET illegal in S-mode)
 `define UXLS 32   // U-mode XLEN Start bit (RV64 only)
 `define UXLE 33   // U-mode XLEN End bit (RV64 only)
 `define SXLS 34   // S-mode XLEN Start bit (RV64 only)
+
+// menvcfg / senvcfg and satp (RV32) bit positions
+`define FIOM 0         // Fence of I/O implies Memory (writable, no effect)
+`define SATP32_MODE 31 // satp.MODE on RV32 (1 = Sv32)
+
+// PMP configuration byte
+`define PMP_R 0
+`define PMP_W 1
+`define PMP_X 2
+`define PMP_AS 3
+`define PMP_AE 4
+`define PMP_L 7
+`define PMP_OFF   2'b00
+`define PMP_TOR   2'b01
+`define PMP_NA4   2'b10
+`define PMP_NAPOT 2'b11
 
 // mcounteren bit positions
 `define CY 0      // cycle

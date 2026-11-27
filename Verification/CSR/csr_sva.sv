@@ -34,7 +34,8 @@ module csr_sva (
     input logic [4:0]  Fflags,
     input logic [2:0]  Frm
 );
-    default clocking @(posedge clk); endclocking
+    default clocking @(posedge clk);
+    endclocking
     default disable iff ($sampled(rst) !== 1'b1);   // reset as the flops saw it at this edge
 
     a_redirect_commit: assert property (TrapIsSet |-> Commit)
@@ -105,15 +106,22 @@ module csr_sva (
     // order MEI MSI MTI SEI SSI STI.
     function automatic logic [FINAL_DATA_WIDTH-1:0] deleg_bits(logic [2:0] md);   // argument: a continuous assign is only sensitive to its operands
         logic [FINAL_DATA_WIDTH-1:0] d = '0;
-        d[9] = md[2]; d[5] = md[1]; d[1] = md[0];
+        d[9] = md[2];
+        d[5] = md[1];
+        d[1] = md[0];
         return d;
     endfunction
     function automatic int irq_prio(logic [FINAL_DATA_WIDTH-1:0] v);
-        if(v[11]) return 11;
-        if(v[3])  return 3;
-        if(v[7])  return 7;
-        if(v[9])  return 9;
-        if(v[1])  return 1;
+        if(v[11])
+            return 11;
+        if(v[3])
+            return 3;
+        if(v[7])
+            return 7;
+        if(v[9])
+            return 9;
+        if(v[1])
+            return 1;
         return 5;
     endfunction
     wire [FINAL_DATA_WIDTH-1:0] pend_m = MipValue & MieValue & ~deleg_bits(Mideleg) &

@@ -73,11 +73,17 @@ package decode_reg_checker_pkg;
                     // lands in DUT x0 is reported.
                     if(vif.RegWriteW) begin
                         compare_reg(reg_block.gpr_rf.regs[int'(vif.RdW)], "GPR", ok);
-                        if(ok) cont_success++; else cont_fail++;
+                        if(ok)
+                            cont_success++;
+                        else
+                            cont_fail++;
                     end
                     if(vif.FPURegWriteW) begin
                         compare_reg(reg_block.fpr_rf.regs[int'(vif.RdFW)], "FPR", ok);
-                        if(ok) cont_success++; else cont_fail++;
+                        if(ok)
+                            cont_success++;
+                        else
+                            cont_fail++;
                     end
                 end
             end
@@ -95,11 +101,13 @@ package decode_reg_checker_pkg;
             repeat(3) @(posedge vif.clk);
             foreach(reg_block.gpr_rf.regs[i]) begin
                 compare_reg(reg_block.gpr_rf.regs[i], "GPR", ok);
-                if(!ok) fin_fail++;
+                if(!ok)
+                    fin_fail++;
             end
             foreach(reg_block.fpr_rf.regs[i]) begin
                 compare_reg(reg_block.fpr_rf.regs[i], "FPR", ok);
-                if(!ok) fin_fail++;
+                if(!ok)
+                    fin_fail++;
             end
             if(fin_fail != 0)
                 `uvm_error(get_type_name(), $sformatf("Final backdoor sweep: %0d register(s) mismatched", fin_fail))

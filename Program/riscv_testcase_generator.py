@@ -7,25 +7,32 @@
 #
 # Program layout
 #   0x000    : JAL x0, start
-#   0x004    : trap handler - skips the trapping instruction for exceptions,
-#              returns to the interrupted one for interrupts (clearing the
-#              software mip bits), then MRET; an ECALL from U or S (mcause 8/9)
+#   0x004    : trap handler - skips the trapping instruction for exceptions (a fetch
+#              access fault resumes at x25, the link of the JALR that left RAM; a fetch
+#              instruction/page fault 1/12 likewise), returns to the interrupted
+#              one for interrupts (clearing the software mip bits), then MRET; an
+#              ECALL from U or S (mcause 8/9)
 #              clears medeleg and returns to M, every other trap to the mode
 #              it came from
 #   stab     : S handler (stvec target; vectored slots all jump to it) - sepc += 4 for
-#              exceptions, SPP <- S for ECALL from U, SIE bit cleared for interrupts, SRET
+#              exceptions (sepc <- x25 for causes 1/12), SPP <- S for ECALL from U, SIE bit
+#              cleared for interrupts, SRET
 #   start    : prologue - mtvec <- 0x004, stvec <- stab, data base pointer, random GPR/FPR
-#              values, FS = Initial, frm, optional interrupt enables
+#              values, FS = Initial, frm, RV32 Sv32 page tables + satp (layout at VM_ROOT),
+#              optional interrupt enables
 #   body     : random instructions and small templates (forward branches/jumps,
 #              JALR, counted loops, loads/stores around the data base pointer,
 #              atomics (AMO*, LR/SC pairs, lone SCs) through the AMO address register,
 #              ECALL/EBREAK, illegal encodings and misaligned accesses that trap,
+#              fetches and load/store/AMO/LR/SC outside RAM (access faults 1/5/7),
 #              mstatus MPP/MPRV/TW writes, WFI after enabling a wake source (MIE 0 or 1),
 #              U-mode windows: MRET to U, user code (counter reads under a
 #              random mcounteren, M-CSR accesses, MRET/SRET/WFI), ECALL back;
 #              S-mode windows: random medeleg/mideleg/stvec mode/mie/mip, MPP = S,
 #              MRET to S, S code (S CSRs, counter reads, SRET, WFI, traps), ECALL back;
-#              FS = Off windows: FP instructions and fcsr accesses that must trap)
+#              FS = Off windows: FP instructions and fcsr accesses that must trap;
+#              RV32: S/U windows rewrite root[0].U for their mode and access the Sv32
+#              test pages through x25 (page faults 12/13/15, access faults 1/5/7))
 #   end      : JAL x0, 0 (self-loop; the testbench stops when it commits)
 #
 # Outputs (in Program/Dump/ unless --out-dir is given):
@@ -51,30 +58,41 @@ S_HANDLER_REGS = (22, 23)     # the S handler can be preempted by the M handler,
 RESERVED = {0, BASE_REG, LOOP_REG, JALR_REG, AMO_REG, *HANDLER_REGS, *S_HANDLER_REGS}
 FREE_GPRS = [r for r in range(1, 32) if r not in RESERVED]
 
-MEM_BYTES = 4096
+MEM_BYTES = 131072
 HANDLER_ADDR = 0x4
 
 # CSR groups (addresses)
 S_CSRS = [0x100, 0x104, 0x106, 0x10A, 0x140, 0x141, 0x142, 0x143, 0x144, 0x180]
+PMP_CSRS = [0x3A0, 0x3A2, *range(0x3B0, 0x3C0), 0x3C0, 0x3EF]
 RW_CSRS = [0x340, 0x343, 0x342, 0x341, 0x300, 0x304, 0x001, 0xB00, 0xB02,
            0x301, 0x344, 0x302, 0x303, 0xB03, 0xB1F, 0x323, 0x33F, 0x306, 0x30A,
-           0x105] + S_CSRS
-RW_CSRS_RV32 = [0xB80, 0xB82, 0x310, 0xB83, 0x31A, 0x312]
-READ_ONLY_FORM = (0x105, 0x302, 0x303)    # stvec/medeleg/mideleg are written only by the S window (a stray
-                                          # value would send a trap to a wild address or loop the handler)
+           0x105] + S_CSRS + PMP_CSRS
+RW_CSRS_RV32 = [0xB80, 0xB82, 0x310, 0xB83, 0x31A, 0x312, 0x3A1, 0x3A3]
+READ_ONLY_FORM = [0x105, 0x302, 0x303, 0x3A1, 0x3A3] + PMP_CSRS    # only the privilege windows write these
 READ_ONLY_CSRS = [0xC00, 0xC01, 0xC02, 0xF11, 0xF12, 0xF13, 0xF14]
 READ_ONLY_CSRS_RV32 = [0xC80, 0xC81, 0xC82]
-UNKNOWN_CSRS = [0x7C0, 0x5C0, 0x5A8, 0x3A0, 0x7B0, 0x320, 0xB20]
+UNKNOWN_CSRS = [0x7C0, 0x5C0, 0x5A8, 0x747, 0x7B0, 0x320, 0xB20]
 M_CSRS = [c for c in RW_CSRS + READ_ONLY_CSRS if (c >> 8) & 3 == 3]     # illegal in U
 M_CSRS_RV32 = [c for c in RW_CSRS_RV32 if (c >> 8) & 3 == 3]
 MSTATUS_MPP = 0x1800
 MSTATUS_FS = 0x6000
 TSR = 0x400000
 MEDELEG_MASK = 0x000803FF & ~(1 << 9)    # S ECALL is never delegated: the window always ends in M
+MSTATUS_MPRV = 1 << 17
+
+# RV32 Sv32 layout (RAM 128 KiB): root table, one L0 table, one physical test page
+VM_ROOT, VM_L0, VM_PAGE = 0xC000, 0xD000, 0xE000
+VM_LEAF = 0xCF                 # D A X W R V (identity megapage root[0]; U added for U windows)
+VM_TEST_VA = 0x00400000        # root[1] -> L0: 8 test pages at VM_TEST_VA + 4K*n, all on VM_PAGE
+VM_FAULT_VAS = [0x00800000, 0x00C00000, 0x01000000, 0x01400000]
+# root[2] misaligned megapage, root[3] pointer with A set, root[4] pointer beyond RAM, root[5] V = 0
 
 
 def bits(value, width):
     return format(value & ((1 << width) - 1), '0{}b'.format(width))
+
+
+SFENCE_VMA = bits(0x12000073, 32)   # SFENCE.VMA x0, x0
 
 
 class Program:
@@ -330,9 +348,9 @@ class Generator:
             self.p.emit(i_type(csr, rs1, f3, rd, SYSTEM), '{} x{}, 0x{:x}, {}'.format(name, rd, csr, rs1))
             return
         else:
-            csr = random.choice(UNKNOWN_CSRS + (READ_ONLY_CSRS_RV32 + RW_CSRS_RV32 if self.xlen == 64 else []))
+            csr = random.choice(UNKNOWN_CSRS + (READ_ONLY_CSRS_RV32 + RW_CSRS_RV32 if self.xlen == 64 else [0x757]))
         rs1 = random.randint(0, 31) if f3 >= 5 else random.choice([0, self.src()])
-        if csr in READ_ONLY_FORM:
+        if csr in READ_ONLY_FORM or (csr == 0x180 and self.xlen == 32):    # RV32 satp: only the prologue writes it
             name, f3, rs1 = 'CSRRS', 2, 0
         self.p.emit(i_type(csr, rs1, f3, rd, SYSTEM), '{} x{}, 0x{:x}, {}'.format(name, rd, csr, rs1))
         if random.random() < 0.5:
@@ -409,6 +427,7 @@ class Generator:
                 (amo_type(AMO_OPS['AMOADD'], self.src(), BASE_REG, 0, rd), 'ILLEGAL (AMO funct3 000)'),
                 (i_type(0x7FF, 0, 0, 0, SYSTEM), 'ILLEGAL (SYSTEM imm)'),
                 (i_type(0x300, 0, 4, rd, SYSTEM), 'ILLEGAL (SYSTEM funct3 100)'),
+                (SFENCE_VMA, 'SFENCE.VMA (illegal on RV64, in U, in S with TVM)'),
                 (r_type(0b1111111, 0, 0, 0, 0, OP_FP), 'ILLEGAL (FP funct7)'),
                 (r_type(0b0000000, 1, 2, 5, 3, OP_FP), 'ILLEGAL (FP reserved rm)'),
                 (i_type(0x020 if self.xlen == 32 else 0x800, self.src(), 1, rd, OP_IMM),
@@ -458,6 +477,39 @@ class Generator:
         self.p.label(target)
         return skip + 2
 
+    def emit_pa_fault(self, budget, vm=False):
+        """An access through x25: outside RAM, fetch (1), load/LR (5), store/SC/AMO (7); with vm (RV32)
+        into a test page or a faulting root entry instead (also page faults 12/13/15)."""
+        if budget < 4:
+            return 0
+        p = self.p
+        kind = random.choice(['fetch', 'fetch', 'load', 'store', 'amo', 'lr', 'sc'] + (['load'] if vm else []))
+        size = 8 if (self.xlen == 64 and random.random() < 0.4) else 4
+        f3, sfx = (3, '.D') if size == 8 else (2, '.W')
+        if vm:      # a fetch lands on the JALR x0, 0(x25) at offset 0 of VM_PAGE; data stays off its cache line
+            page = random.choice([VM_TEST_VA + 4096 * n for n in range(8)] + VM_FAULT_VAS)
+            self.li(JALR_REG, page + (0 if kind == 'fetch' else random.randrange(64, 4096, 8)))
+        else:
+            self.li(JALR_REG, MEM_BYTES + 8 * random.randrange(8))
+        if kind == 'fetch':
+            p.emit(i_type(0, JALR_REG, 0, JALR_REG, JALR_OP), 'JALR x{0}, 0(x{0})  (fetch through x25)'.format(JALR_REG))
+        elif kind == 'load':
+            rd = self.reg()
+            p.emit(i_type(0, JALR_REG, f3, rd, LOAD), 'L{} x{}, 0(x{})'.format('D' if size == 8 else 'W', rd, JALR_REG))
+        elif kind == 'store':
+            rs2 = self.src()
+            p.emit(s_type(0, rs2, JALR_REG, f3, STORE), 'S{} x{}, 0(x{})'.format('D' if size == 8 else 'W', rs2, JALR_REG))
+        else:
+            rd, rs2 = self.reg(), self.src()
+            if kind == 'lr':
+                p.emit(amo_type(LR_F5, 0, JALR_REG, f3, rd), 'LR{} x{}, (x{})'.format(sfx, rd, JALR_REG))
+            elif kind == 'sc':
+                p.emit(amo_type(SC_F5, rs2, JALR_REG, f3, rd), 'SC{} x{}, x{}, (x{})'.format(sfx, rd, rs2, JALR_REG))
+            else:
+                name = random.choice(list(AMO_OPS))
+                p.emit(amo_type(AMO_OPS[name], rs2, JALR_REG, f3, rd), '{}{} x{}, x{}, (x{})'.format(name, sfx, rd, rs2, JALR_REG))
+        return 3
+
     def emit_wfi(self):
         """WFI after enabling a wake source, optionally with MIE = 0 and a producer/consumer around it."""
         start = len(self.p.words)
@@ -481,20 +533,116 @@ class Generator:
         return len(self.p.words) - start
 
     def emit_mstatus(self):
-        """mstatus write with MPP 00/01/10/11 (WARL: only 11 stays M), random MPRV/TW, read back."""
+        """mstatus write with MPP 00/01/10/11 (WARL: only 11 stays M), random MPRV/TW/SUM/MXR/TVM, read back;
+        with MPRV, 1-3 data accesses (RV32: some through the test pages), then MPRV is cleared."""
+        start = len(self.p.words)
         mpp = random.randint(0, 3)
-        value = (mpp << 11) | (random.getrandbits(1) << 17) | (random.getrandbits(1) << 21) | \
+        mprv = random.getrandbits(1)
+        value = (mpp << 11) | (mprv << 17) | (random.getrandbits(1) << 21) | \
                 (random.getrandbits(1) << 7) | (8 if self.interrupts else 0)
         value |= random.choice([0, 1, 1, 2, 2, 3, 3, 3, 3, 3]) << 13     # FS: Off in 10 % of the writes
+        value |= random.getrandbits(3) << 18                             # SUM, MXR, TVM (read 0 on RV64)
         self.li(28, value)
         rd = self.reg()
         self.p.emit(i_type(0x300, 28, 1, rd, SYSTEM), 'CSRRW x{}, mstatus, x28  (MPP={:02b})'.format(rd, mpp))
         rd = self.reg()
         self.p.emit(i_type(0x300, 0, 2, rd, SYSTEM), 'CSRRS x{}, mstatus, x0'.format(rd))
-        return 4
+        if mprv:
+            for _ in range(random.randint(1, 3)):
+                if self.xlen == 32 and random.getrandbits(1):
+                    self.emit_pa_fault(4, vm=True)
+                else:
+                    self.emit_mem()
+            self.li(28, MSTATUS_MPRV)
+            self.p.emit(i_type(0x300, 28, 3, 0, SYSTEM), 'CSRRC x0, mstatus, x28  (clear MPRV)')
+        return len(self.p.words) - start
+
+    def emit_root0(self, user):
+        """RV32: root[0] (identity megapage over code, data and tables) gets U = the next window's mode."""
+        if self.xlen == 64:
+            return
+        p = self.p
+        p.emit(u_type(VM_ROOT >> 12, JALR_REG, LUI_OP), 'LUI x{}, 0x{:x}'.format(JALR_REG, VM_ROOT >> 12))
+        p.emit(i_type(VM_LEAF | (0x10 if user else 0), 0, 0, 28, OP_IMM), 'ADDI x28, x0, 0x{:x}'.format(VM_LEAF | (0x10 if user else 0)))
+        p.emit(s_type(0, 28, JALR_REG, 2, STORE), 'SW x28, 0(x{})  (root[0], U = {})'.format(JALR_REG, int(user)))
+        p.emit(SFENCE_VMA, 'SFENCE.VMA x0, x0  (before any access through it)')
+
+    def emit_pmp_data(self, offset):
+        """Probe a configured region with ordinary aligned data accesses."""
+        for _ in range(random.randint(2, 4)):
+            if random.getrandbits(1):
+                rd = self.reg()
+                self.p.emit(i_type(offset, BASE_REG, 2, rd, LOAD), f'LW x{rd}, {offset}(x{BASE_REG})  (PMP probe)')
+            else:
+                rs = self.src()
+                self.p.emit(s_type(offset, rs, BASE_REG, 2, STORE), f'SW x{rs}, {offset}(x{BASE_REG})  (PMP probe)')
+
+    def emit_pmp_window(self, budget):
+        if budget < 72 or self.data_bytes < 64:
+            return 0
+        p = self.p
+        start = len(p.words)
+
+        def put(csr, value):
+            self.li(28, value)
+            p.emit(i_type(csr, 28, 1, 0, SYSTEM), f'CSRW 0x{csr:x}, x28')
+
+        def fence():
+            if self.xlen == 32:
+                p.emit(SFENCE_VMA, 'SFENCE.VMA x0, x0')
+
+        put(0x3BF, -1)
+        cfg15 = 0x3A3 if self.xlen == 32 else 0x3A2
+        self.li(28, 0x1f000000)
+        if self.xlen == 64:
+            p.emit(i_type(32, 28, 1, 28, OP_IMM), 'SLLI x28, x28, 32')
+        p.emit(i_type(cfg15, 28, 1, 0, SYSTEM), 'CSRW pmpcfg (entry 15), x28')
+
+        # TOR 0 starts at PA zero. Keep code executable while testing its data permissions.
+        base = MEM_BYTES - random.randrange(64, self.data_bytes + 1, 32)
+        cfg = 0
+        for i in range(3):
+            a = random.randrange(4) if i != 1 else random.choice([1, 2, 3])
+            perms = random.randrange(8)
+            if i == 0 and a == 1:
+                perms |= 4 if self.xlen == 64 else 5    # RV32: R too, the walker reads the tables below base as S loads
+            region = base + 16 * i
+            addr = (region >> 2) | (random.randrange(2) if a == 3 else 0)
+            put(0x3B0 + i, addr)
+            cfg |= (a << 3 | perms) << (8 * i)
+            if i == 1:
+                offset = region - MEM_BYTES - (4 if a == 1 else 0)
+        put(0x3A0, cfg)
+        p.emit(i_type(0x3A0, 0, 2, self.reg(), SYSTEM), 'CSRR pmpcfg0  (WARL readback)')
+        fence()
+
+        if random.getrandbits(1):
+            self.li(28, MSTATUS_MPP | MSTATUS_MPRV)
+            p.emit(i_type(0x300, 28, 3, 0, SYSTEM), 'CSRRC x0, mstatus, x28  (clear MPP, MPRV)')
+            mpp = random.choice([0, 0x800])
+            self.emit_root0(user=not mpp)       # RV32: the probes translate through root[0] with MPP's U bit
+            self.li(28, (1 << 17) | mpp)
+            p.emit(i_type(0x300, 28, 2, 0, SYSTEM), 'CSRRS x0, mstatus, x28  (MPRV with U/S MPP)')
+            self.emit_pmp_data(offset)
+            self.li(28, 1 << 17)
+            p.emit(i_type(0x300, 28, 3, 0, SYSTEM), 'CSRRC x0, mstatus, x28  (clear MPRV)')
+
+        remaining = budget - (len(p.words) - start) - 14
+        if remaining >= 80 and random.getrandbits(1):
+            self.emit_s_window(remaining, offset)
+        else:
+            self.emit_user_window(remaining, offset)
+        put(0x3B0, -1)
+        put(0x3A0, 0x1f)
+        p.emit(i_type(cfg15, 0, 1, 0, SYSTEM), 'CSRW pmpcfg (entry 15), x0')
+        fence()
+        return len(p.words) - start
 
     def emit_user(self):
         """One U-mode instruction: no ECALL (it would leave U early)."""
+        if self.xlen == 32 and random.random() < 0.5:
+            self.emit_pa_fault(4, vm=True)
+            return
         roll = random.random()
         if roll < 0.25:
             csr = random.choice([0xC00, 0xC01, 0xC02] + ([0xC80, 0xC81, 0xC82] if self.xlen == 32 else []))
@@ -520,7 +668,7 @@ class Generator:
         else:
             self.emit_alu()
 
-    def emit_user_window(self, budget):
+    def emit_user_window(self, budget, pmp_offset=None):
         """MRET to U-mode, user code, ECALL back to M (the handler sets MPP = M on mcause 8)."""
         if budget < 16:
             return 0
@@ -532,12 +680,17 @@ class Generator:
         cen = random.randint(0, 7)
         p.emit(i_type(0x306, cen, 5, 0, SYSTEM), 'CSRRWI x0, mcounteren, {}'.format(cen))
         mpie = random.choice([0, 0x80])    # MPIE = 0: MIE = 0 in U (M interrupts are still taken)
-        self.li(28, MSTATUS_MPP | mpie)
-        p.emit(i_type(0x300, 28, 3, 0, SYSTEM), 'CSRRC x0, mstatus, x28  (MPP = U{})'.format(', MPIE = 0' if mpie else ''))
+        self.li(28, MSTATUS_MPP | mpie | MSTATUS_MPRV)
+        p.emit(i_type(0x300, 28, 3, 0, SYSTEM), 'CSRRC x0, mstatus, x28  (MPP = U, MPRV = 0{})'.format(', MPIE = 0' if mpie else ''))
+        if self.xlen == 32:     # the S handler's code is a U page in this window: nothing may trap to S
+            p.emit(i_type(0x303, 0, 1, 0, SYSTEM), 'CSRRW x0, mideleg, x0')
+        self.emit_root0(user=True)
         p.emit(u_type(0, 28, AUIPC_OP), 'AUIPC x28, 0')
         p.emit(i_type(16, 28, 0, 28, OP_IMM), 'ADDI x28, x28, 16')
         p.emit(i_type(0x341, 28, 1, 0, SYSTEM), 'CSRRW x0, mepc, x28')
         p.emit(i_type(0x302, 0, 0, 0, SYSTEM), 'MRET  (to U)')
+        if pmp_offset is not None:
+            self.emit_pmp_data(pmp_offset)
         for _ in range(random.randint(2, min(8, (budget - 12) // 2))):
             self.emit_user()
         p.emit(i_type(0, 0, 0, 0, SYSTEM), 'ECALL  (back to M)')
@@ -546,7 +699,10 @@ class Generator:
         return len(p.words) - start
 
     def emit_super(self):
-        """One S-mode instruction (the window may SRET into U, then the same code runs there)."""
+        """One S-mode instruction (RV64: the window may SRET into U, then the same code runs there)."""
+        if self.xlen == 32 and random.random() < 0.5:
+            self.emit_pa_fault(4, vm=True)
+            return
         roll = random.random()
         rd = self.reg()
         if roll < 0.15:
@@ -557,11 +713,15 @@ class Generator:
             name = random.choice(list(CSR_OPS))
             f3 = CSR_OPS[name]
             rs1 = random.randint(0, 31) if f3 >= 5 else random.choice([0, self.src()])
-            if csr == 0x105:
+            if csr == 0x105 or (csr == 0x180 and self.xlen == 32):
                 name, f3, rs1 = 'CSRRS', 2, 0
             self.p.emit(i_type(csr, rs1, f3, rd, SYSTEM), '{} x{}, 0x{:x}, {}  (S CSR)'.format(name, rd, csr, rs1))
         elif roll < 0.45:
             p = self.p     # SRET to the next instruction, in U or S as SPP says (illegal if TSR)
+            if self.xlen == 32:
+                # ponytail: RV32 SRETs to S only (U cannot fetch this S page); a U alias of the code would lift it
+                p.emit(i_type(0x100, 0, 0, 28, OP_IMM), 'ADDI x28, x0, 0x100')
+                p.emit(i_type(0x100, 28, 2, 0, SYSTEM), 'CSRRS x0, sstatus, x28  (SPP = S)')
             p.emit(u_type(0, 28, AUIPC_OP), 'AUIPC x28, 0')
             p.emit(i_type(16, 28, 0, 28, OP_IMM), 'ADDI x28, x28, 16')
             p.emit(i_type(0x141, 28, 1, 0, SYSTEM), 'CSRRW x0, sepc, x28')
@@ -575,7 +735,7 @@ class Generator:
         else:
             self.emit_simple()
 
-    def emit_s_window(self, budget):
+    def emit_s_window(self, budget, pmp_offset=None):
         """Random delegation/enables/stvec mode, MRET to S, S code, ECALL back to M (the M handler clears medeleg)."""
         if budget < 80:
             return 0
@@ -593,7 +753,7 @@ class Generator:
         if self.interrupts:
             p.emit(i_type(0x304, 8, 6, 0, SYSTEM), 'CSRRSI x0, mie, 8  (wake source for WFI in S)')
         # Random legal delegation plus junk in the bits that must read back 0 (S ECALL stays undelegated)
-        medeleg = subset(MEDELEG_MASK, random.choice([0, 0.3, 0.7])) | (random.getrandbits(32) & 0xFFF7FC00 if random.random() < 0.3 else 0)
+        medeleg = subset(MEDELEG_MASK, random.choice([0, 0.3, 0.7])) | (subset(0xB000, 0.6) if self.xlen == 32 else 0) | (random.getrandbits(32) & 0xFFF7FC00 if random.random() < 0.3 else 0)
         put(0x302, medeleg, note='(medeleg)')
         read(0x302)
         mideleg = subset(0x222, random.choice([0, 0.5, 1])) | (random.getrandbits(32) & ~0x222 if random.random() < 0.2 else 0)
@@ -610,7 +770,8 @@ class Generator:
         mode = random.randint(0, 3)       # bit 1 is WARL: 2 -> direct, 3 -> vectored
         put(0x105, 4 * p.labels['stab'] | mode, note='(stvec, mode {})'.format(mode))
         read(0x105)
-        put(0x300, MSTATUS_MPP | TSR | 0x100 | 0x22 | 0x80, 3, '(MPP/TSR/SPP/SIE/SPIE/MPIE cleared)')
+        put(0x300, MSTATUS_MPP | TSR | 0x100 | 0x22 | 0x80 | MSTATUS_MPRV, 3, '(MPP/TSR/SPP/SIE/SPIE/MPIE/MPRV cleared)')
+        self.emit_root0(user=False)
         set_bits = 0x800 | (0x2 if random.random() < 0.8 else 0) | (0x20 if random.random() < 0.5 else 0) | \
                    (0x100 if random.random() < 0.3 else 0) | \
                    (0x80 if random.random() < 0.5 else 0)
@@ -621,6 +782,8 @@ class Generator:
         p.emit(i_type(16, 28, 0, 28, OP_IMM), 'ADDI x28, x28, 16')
         p.emit(i_type(0x341, 28, 1, 0, SYSTEM), 'CSRRW x0, mepc, x28')
         p.emit(i_type(0x302, 0, 0, 0, SYSTEM), 'MRET  (to S)')
+        if pmp_offset is not None:
+            self.emit_pmp_data(pmp_offset)
         for _ in range(random.randint(3, min(10, (budget - 62) // 6))):
             self.emit_super()
         p.emit(i_type(0, 0, 0, 0, SYSTEM), 'ECALL  (back to M; from U if SRET left S and medeleg[8] is set)')
@@ -678,6 +841,30 @@ class Generator:
         else:
             self.emit_alu()
 
+    def emit_vm_setup(self):
+        """RV32 prologue: Sv32 tables at VM_ROOT / VM_L0, the test page's return JALR, then satp <- Sv32."""
+        p = self.p
+        def pte(offset, value):
+            self.li(28, value)
+            p.emit(s_type(offset, 28, JALR_REG, 2, STORE), 'SW x28, {}(x{})  (PTE 0x{:x})'.format(offset, JALR_REG, value))
+        p.emit(u_type(VM_PAGE >> 12, JALR_REG, LUI_OP), 'LUI x{}, 0x{:x}'.format(JALR_REG, VM_PAGE >> 12))
+        pte(0, int(i_type(0, JALR_REG, 0, 0, JALR_OP), 2))     # JALR x0, 0(x25): a fetch into a test page returns
+        p.emit(i_type(0, 0, 1, 0, MISC_MEM), 'FENCE.I')
+        p.emit(u_type(VM_ROOT >> 12, JALR_REG, LUI_OP), 'LUI x{}, 0x{:x}'.format(JALR_REG, VM_ROOT >> 12))
+        roots = [VM_LEAF, VM_L0 >> 2 | 1, (1 << 10) | VM_LEAF | (random.getrandbits(1) << 4),
+                 VM_L0 >> 2 | 0x41, MEM_BYTES >> 2 | 1]      # root[5..] stay 0 (RAM is cleared)
+        for i, value in enumerate(roots):
+            pte(4 * i, value)
+        p.emit(u_type(VM_L0 >> 12, JALR_REG, LUI_OP), 'LUI x{}, 0x{:x}'.format(JALR_REG, VM_L0 >> 12))
+        far = random.randrange(8)                            # the test page whose leaf PA is beyond RAM
+        for n in range(8):
+            flags = sum(b for b, prob in ((0x01, 0.85), (0x02, 0.5), (0x04, 0.5), (0x08, 0.5), (0x10, 0.5),
+                                          (0x40, 0.85), (0x80, 0.7)) if random.random() < prob)   # V R W X U A D
+            pte(4 * n, MEM_BYTES >> 2 | VM_LEAF | (flags & 0x10) if n == far else VM_PAGE >> 2 | flags)
+        self.li(28, 0x80000000 | VM_ROOT >> 12)
+        p.emit(i_type(0x180, 28, 1, 0, SYSTEM), 'CSRRW x0, satp, x28  (Sv32, root 0x{:x})'.format(VM_ROOT))
+        p.emit(SFENCE_VMA, 'SFENCE.VMA x0, x0')
+
     # ── whole program ─────────────────────────────────────────────────────────
     def generate(self):
         p = self.p
@@ -685,6 +872,12 @@ class Generator:
         # trap handler at HANDLER_ADDR: skip a faulting instruction, return to
         # an interrupted one
         p.emit(i_type(0x342, 0, 2, 29, SYSTEM), 'CSRRS x29, mcause, x0')
+        p.emit(i_type(-1, 29, 0, 30, OP_IMM), 'ADDI x30, x29, -1')
+        p.emit(b_type(12, 0, 30, BRANCHES['BEQ']), 'BEQ x30, x0, +12  (fetch access fault)')
+        p.emit(i_type(-12, 29, 0, 30, OP_IMM), 'ADDI x30, x29, -12')
+        p.emit(b_type(12, 0, 30, BRANCHES['BNE']), 'BNE x30, x0, +12  (not a fetch access/page fault)')
+        p.emit(i_type(0x341, JALR_REG, 1, 0, SYSTEM), 'CSRRW x0, mepc, x{}  (fetch fault: resume after the JALR)'.format(JALR_REG))
+        p.emit(i_type(0x302, 0, 0, 0, SYSTEM), 'MRET')
         p.emit(i_type(0x341, 0, 2, 30, SYSTEM), 'CSRRS x30, mepc, x0')
         p.emit(b_type(44, 0, 29, BRANCHES['BLT']), 'BLT x29, x0, +44  (interrupt: clear software mip, return to it)')
         p.emit(i_type(4, 30, 0, 30, OP_IMM), 'ADDI x30, x30, 4')
@@ -710,12 +903,18 @@ class Generator:
         p.emit(i_type(4, 23, 0, 23, OP_IMM), 'ADDI x23, x23, 4')
         p.emit(i_type(0x141, 23, 1, 0, SYSTEM), 'CSRRW x0, sepc, x23')
         p.emit(i_type(-8, 22, 0, 23, OP_IMM), 'ADDI x23, x22, -8')
-        p.emit(b_type(12, 0, 23, BRANCHES['BNE']), 'BNE x23, x0, +12  (not an ECALL from U)')
+        p.emit(b_type(28, 0, 23, BRANCHES['BNE']), 'BNE x23, x0, +28  (not an ECALL from U)')
         p.emit(i_type(0x100, 0, 0, 23, OP_IMM), 'ADDI x23, x0, 0x100')
         p.emit(i_type(0x100, 23, 2, 0, SYSTEM), 'CSRRS x0, sstatus, x23  (ECALL from U: resume in S)')
         p.emit(i_type(0x102, 0, 0, 0, SYSTEM), 'SRET')
         p.emit(i_type(0x222, 0, 0, 23, OP_IMM), 'ADDI x23, x0, 0x222')
         p.emit(i_type(0x104, 23, 3, 0, SYSTEM), 'CSRRC x0, sie, x23')
+        p.emit(i_type(0x102, 0, 0, 0, SYSTEM), 'SRET')
+        p.emit(i_type(-1, 22, 0, 23, OP_IMM), 'ADDI x23, x22, -1')
+        p.emit(b_type(12, 0, 23, BRANCHES['BEQ']), 'BEQ x23, x0, +12  (fetch access fault)')
+        p.emit(i_type(-12, 22, 0, 23, OP_IMM), 'ADDI x23, x22, -12')
+        p.emit(b_type(8, 0, 23, BRANCHES['BNE']), 'BNE x23, x0, +8  (not a fetch access/page fault)')
+        p.emit(i_type(0x141, JALR_REG, 1, 0, SYSTEM), 'CSRRW x0, sepc, x{}  (fetch fault: resume after the JALR)'.format(JALR_REG))
         p.emit(i_type(0x102, 0, 0, 0, SYSTEM), 'SRET')
         # prologue
         p.label('start')
@@ -734,15 +933,17 @@ class Generator:
         p.emit(i_type(0x105, 28, 1, 0, SYSTEM), 'CSRRW x0, stvec, x28')
         frm = random.randint(0, 4)
         p.emit(i_type(0x002, frm, 5, 0, SYSTEM), 'CSRRWI x0, frm, {}'.format(frm))
+        if self.xlen == 32:
+            self.emit_vm_setup()
         if self.interrupts:
             self.li(28, (1 << 11) | (1 << 7) | (1 << 3))
             p.emit(i_type(0x304, 28, 2, 0, SYSTEM), 'CSRRS x0, mie, x28')
             p.emit(i_type(0x300, 8, 6, 0, SYSTEM), 'CSRRSI x0, mstatus, 8')
-        # Reserve as much of the top KiB as fits above this program, including
+        # Reserve as much of the top 2 KiB as fits above this program, including
         # the last control-flow template and exit. Align for doublewords.
-        self.data_bytes = min(1024, (MEM_BYTES - 4 * (len(p.words) + self.count + 8)) & ~7)
+        self.data_bytes = min(2048, (MEM_BYTES - 4 * (len(p.words) + self.count + 8)) & ~7)
         if self.data_bytes < 8:
-            raise SystemExit('program leaves no space for data in the shared 4 KiB RAM')
+            raise SystemExit('program leaves no space for data in the shared 128 KiB RAM')
         # body
         body_end = len(p.words) + self.count
         while len(p.words) < body_end:
@@ -769,6 +970,10 @@ class Generator:
                 n = self.emit_fs_off()
             elif roll < 0.50 and self.interrupts:
                 n = self.emit_wfi()
+            elif 0.50 <= roll < 0.60:
+                n = self.emit_pa_fault(budget)
+            elif 0.60 <= roll < 0.66:
+                n = self.emit_pmp_window(budget)
             if n == 0:
                 self.emit_simple()
         # end: self-loop
@@ -811,7 +1016,7 @@ def main():
     random.seed(seed)
     words = Generator(args.xlen, args.count, not args.no_interrupts, not args.no_fp).generate()
     if len(words) > 1000:
-        raise SystemExit('program too large for the shared 4 KiB RAM: {} words'.format(len(words)))
+        raise SystemExit('program too large for the shared 128 KiB RAM: {} words'.format(len(words)))
     write_outputs(words, args.out_dir, args.xlen)
     print('xlen={} seed={} words={}'.format(args.xlen, seed, len(words)))
 

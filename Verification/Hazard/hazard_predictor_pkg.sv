@@ -4,7 +4,7 @@
 // Reference model (predictor) for the Hazard Unit.
 //
 // hazard_unit.sv is 100% combinational - every output (forward selects,
-// StallF/D/E/M/W, FlushD/E/M) is
+// StallF/D/E/M/W, FlushD/E/M/W) is
 // driven by an always_comb block that is purely a function of the current
 // monitored inputs. There is no clock, no reset, and no pipeline register
 // inside the module, so there is no need for the emit-before-update shadow
@@ -51,43 +51,50 @@ package hazard_predictor_pkg;
         //   - A cache miss or FENCE.I maintenance freezes every stage (F..W).
         //   - An FP instruction holds F/D/E until the FPU is done; M gets a bubble.
         //   - A load-use hazard holds F/D; E gets a bubble (only if E advances).
-        //   - A redirect from EX flushes D and E; a trap also squashes the EX
-        //     instruction so it never reaches M.
+        //   - M redirects squash younger instructions. Trap entry also squashes M.
         //   - FENCE.I issue and restart flush D and E.
         //   - WFI wait (WfiStallE) holds F/D/E like an FP wait; M gets a bubble.
+        //   - A page-table walk (PTWBusy) freezes every stage like a cache miss.
+        //   - An I-walk waiting for the port (ITLBWaitF) holds F/D like a load-use hazard.
         virtual function void compute(hazard_item t);
             LWStall    = (t.SelectorE == MemToReg) && (t.RdE != zero) && ((t.RdE == t.Rs1D) || (t.RdE == t.Rs2D));
             ExWait     = (t.FPUValidE && !t.FPUDoneE) || t.WfiStallE;   // EX held, M bubbled
-            MemoryStall  = !t.ICacheHit || !t.DCacheHit || t.FenceIBusyM;
-            FlushYounger = t.PCSrcE || t.TrapIsSet || t.FenceIFlush;
+            MemoryStall  = !t.ICacheHit || !t.DCacheHit || t.FenceIBusyM || t.PTWBusy;
+            FlushYounger = t.PCSrcE || t.TrapIsSet || t.SerializeM || t.FenceIFlush;
 
             exp.ForwardAE = gpr_forward(t, t.Rs1E);
             exp.ForwardBE = gpr_forward(t, t.Rs2E);
             exp.ForwardFloatingAE = fpr_forward(t, t.Rs1FE);
             exp.ForwardFloatingBE = fpr_forward(t, t.Rs2FE);
 
-            exp.StallF = MemoryStall || ExWait || LWStall;
-            exp.StallD = MemoryStall || ExWait || LWStall;
+            exp.StallF = MemoryStall || ExWait || LWStall || t.ITLBWaitF;
+            exp.StallD = MemoryStall || ExWait || LWStall || t.ITLBWaitF;
             exp.StallE = MemoryStall || ExWait;
             exp.StallM = MemoryStall;
             exp.StallW = MemoryStall;
             exp.FlushD = FlushYounger;
-            exp.FlushE = FlushYounger || (LWStall && !exp.StallE);
-            exp.FlushM = t.TrapIsSet || (ExWait && !MemoryStall);
+            exp.FlushE = FlushYounger || ((LWStall || t.ITLBWaitF) && !exp.StallE);
+            exp.FlushM = t.TrapIsSet || t.SerializeM || (ExWait && !MemoryStall);
+            exp.FlushW = t.TrapTakenM;
         endfunction:compute
 
         // 000 = register file, 010 = MEM result, 001 = WB result.
         function logic [2:0] gpr_forward(hazard_item t, gpr_t rs);
-            if (rs == zero)                       return 3'b000;
-            if (t.RegWriteM && (t.RdM == rs))     return 3'b010;
-            if (t.RegWriteW && (t.RdW == rs))     return 3'b001;
+            if (rs == zero)
+                return 3'b000;
+            if (t.RegWriteM && (t.RdM == rs))
+                return 3'b010;
+            if (t.RegWriteW && (t.RdW == rs))
+                return 3'b001;
             return 3'b000;
         endfunction:gpr_forward
 
         // 00 = register file, 10 = MEM result, 01 = WB result.
         function logic [1:0] fpr_forward(hazard_item t, fpr_t rs);
-            if (t.FPURegWriteM && (t.RdFM == rs)) return 2'b10;
-            if (t.FPURegWriteW && (t.RdFW == rs)) return 2'b01;
+            if (t.FPURegWriteM && (t.RdFM == rs))
+                return 2'b10;
+            if (t.FPURegWriteW && (t.RdFW == rs))
+                return 2'b01;
             return 2'b00;
         endfunction:fpr_forward
 

@@ -8,13 +8,20 @@
 // field.
 //
 // The hart is a bare processor_t on a simif_t that provides the core's
-// shared RAM, with byte addresses truncated to ADDR_BITS like the core.
+// shared RAM of 2^ADDR_BITS bytes at PA 0; an access outside it is an access
+// fault, like the core.
 //
 // Core profile: the implementation choices the specs leave open, set the way
 // the core documents them (riscv_iss_pkg.sv header). Everything else is
 // Spike's own reading of the specs.
-//   - ISA rv<XLEN>imaf_zicsr_zicntr_zifencei, M, S and U modes (priv "MSU", no
-//     MMU: satp reads 0, SUM/MXR/TVM read 0, SFENCE.VMA is illegal), no PMP CSRs, no mcountinhibit, WFI is a NOP (wfi_as_nop)
+//   - ISA rv<XLEN>imaf_zicsr_zicntr_zifencei, M, S and U modes (priv "MSU"),
+//     no mcountinhibit, WFI is a NOP (wfi_as_nop)
+//   - Sv32 on RV32 (ASIDLEN 0, Svade: A/D are never written), Bare only on
+//     RV64 (satp reads 0, SUM/MXR/TVM read 0, SFENCE.VMA is illegal). The
+//     walker reads PTEs through mmio_load on the RAM below, PMP-checked as S;
+//     with commit logging Spike caches no TLB entry, only PTEs (pte_cache),
+//     which SFENCE.VMA, satp, privilege and MPP/MPRV/SUM/MXR changes flush
+//   - 16 PMP entries, 4-byte granularity, entry 0 resets to NAPOT RWX; no Smepmp CSRs
 //   - f0-f31 reset to +0 like x0-x31 (Spike's raw reset value is not a boxed
 //     single and would read as NaN)
 //   - scontext does not exist; medeleg bit 19 (Zicntr fault) is writable, as in Spike
@@ -27,8 +34,11 @@
 //     CSR before every step, so Spike's own read path (mcounteren gate,
 //     timeh) is used
 //   - data RAM is reservable (LR/SC work on it; Spike's default treats
-//     MMIO-only memory as non-reservable and would raise access faults)
+//     MMIO-only memory as non-reservable and would raise access faults);
+//     outside RAM nothing is reservable, so an SC there takes the store
+//     access fault (mmu.h check_load_reservation)
 // =============================================================================
+#include <riscv/mmu.h>
 #include <riscv/processor.h>
 #include <riscv/simif.h>
 #include <riscv/cfg.h>
@@ -45,7 +55,7 @@
 
 namespace {
 
-constexpr unsigned ADDR_BITS = 12;                    // 4 KiB per memory, as FINAL_ADDR_WIDTH
+constexpr unsigned ADDR_BITS = 17;                    // 128 KiB per memory, as FINAL_ADDR_WIDTH
 constexpr size_t   MEM_SIZE  = size_t(1) << ADDR_BITS;
 
 class core_sim_t : public simif_t {
@@ -55,12 +65,13 @@ public:
     cfg_t   cfg;
     std::map<size_t, processor_t*> harts;
 
-    char* addr_to_mem(reg_t) override { return nullptr; }   // use the wrapped physical address below
-    bool reservable(reg_t) override { return true; }        // LR/SC on the data RAM
+    char* addr_to_mem(reg_t) override { return nullptr; }   // all accesses go through mmio_* below
+    bool reservable(reg_t a) override { return a < MEM_SIZE; }   // LR/SC on the data RAM
     bool mmio_fetch(reg_t a, size_t len, uint8_t* b) override { return copy(dmem, a, len, b); }
     bool mmio_load(reg_t a, size_t len, uint8_t* b) override { return copy(dmem, a, len, b); }
     bool mmio_store(reg_t a, size_t len, const uint8_t* b) override {
-        for (size_t i = 0; i < len; i++) dmem[(a + i) & (MEM_SIZE - 1)] = b[i];
+        if (a >= MEM_SIZE || len > MEM_SIZE - a) return false;
+        for (size_t i = 0; i < len; i++) dmem[a + i] = b[i];
         return true;
     }
     void proc_reset(unsigned) override {}
@@ -70,7 +81,8 @@ public:
 
 private:
     static bool copy(const uint8_t* m, reg_t a, size_t len, uint8_t* b) {
-        for (size_t i = 0; i < len; i++) b[i] = m[(a + i) & (MEM_SIZE - 1)];
+        if (a >= MEM_SIZE || len > MEM_SIZE - a) return false;
+        for (size_t i = 0; i < len; i++) b[i] = m[a + i];
         return true;
     }
 };
@@ -88,8 +100,8 @@ uint64_t mask(uint64_t v) { return xlen == 64 ? v : (v & 0xFFFFFFFFull); }
 void apply_profile() {
     state_t* s = proc->get_state();
     auto& m = s->csrmap;
-    for (reg_t i = 0; i < 16; i++) m.erase(CSR_PMPCFG0 + i);
-    for (reg_t i = 0; i < 64; i++) m.erase(CSR_PMPADDR0 + i);
+    m.erase(CSR_MSECCFG);
+    if (xlen == 32) m.erase(CSR_MSECCFGH);
     m[CSR_MISA]      = std::make_shared<const_csr_t>(proc, CSR_MISA, s->misa->read());
     m[CSR_MVENDORID] = std::make_shared<const_csr_t>(proc, CSR_MVENDORID, mvendorid);
     m[CSR_MARCHID]   = std::make_shared<const_csr_t>(proc, CSR_MARCHID, 0);
@@ -97,10 +109,15 @@ void apply_profile() {
     m.erase(CSR_SCONTEXT);
 }
 
-uint32_t fetch32(uint64_t pc) {
-    uint32_t w = 0;
-    for (int i = 0; i < 4; i++) w |= uint32_t(sim->dmem[(pc + i) & (MEM_SIZE - 1)]) << (8 * i);
-    return w;
+// The instruction word at pc, 0 if the fetch faults. Spike's own translated
+// fetch path, two 16-bit parcels (mmu.h fetch_jump_table): load_insn would
+// return only 16 bits of a word whose low bits are not 11.
+uint32_t insn_at(uint64_t pc) {
+    try {
+        return proc->get_mmu()->fetch_jump_table<uint32_t>(pc);
+    } catch (trap_t&) {
+        return 0;
+    }
 }
 
 }  // namespace
@@ -134,10 +151,15 @@ int spike_init(int xlen_in, const char* image, unsigned int mvendorid_in, const 
     isa = "rv" + std::to_string(xlen) + "imaf_zicsr_zicntr_zifencei";
     sim->cfg.isa = isa.c_str();
     sim->cfg.priv = "MSU";
-    sim->cfg.pmpregions = 0;
     sim->cfg.wfi_as_nop = true;
     devnull = std::fopen("/dev/null", "w");
     proc = new processor_t(sim->cfg.isa, sim->cfg.priv, &sim->cfg, sim, 0, false, devnull, nullout);
+    if (xlen == 32) {
+        // Sv32, no ASID bits. Before the first spike_reset: csr_init (state_t::reset)
+        // builds mstatus/satp/menvcfg with has_mmu() then (csrs.cc:584, csr_init.cc:241)
+        proc->set_max_vaddr_bits(32);
+        proc->set_impl(IMPL_MMU_ASID, false);
+    }
     sim->harts[0] = proc;
     proc->enable_log_commits();   // rebuilds the opcode map; fills log_reg_write / log_mem_write
     return 0;
@@ -171,7 +193,7 @@ void spike_step(svBit ext, svBit tmr, svBit sw, svBit sext, uint64_t csr_rdata, 
     s->log_mem_write.clear();
 
     *pc = mask(s->pc);
-    *insn = fetch32(s->pc);
+    *insn = insn_at(s->pc);
     const uint32_t in = *insn;
     const reg_t fflags_before = s->fflags->read();
     const reg_t fs_before = s->mstatus->read() & MSTATUS_FS;

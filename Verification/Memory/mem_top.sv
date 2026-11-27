@@ -24,13 +24,12 @@ module mem_top;
 
     mem_interface intf (clk);
 
-    // +MEM_FENCEI: a non-memory item with ALUOutM[4:0] == 0 also acts as a
-    // FENCE.I, so the D-cache flush runs (default off). The I-cache
-    // invalidate it then requests is acknowledged one cycle later.
+    // Probe trapped FENCE.I in every run. +MEM_FENCEI also exercises actual
+    // maintenance, with I-cache invalidate acknowledged one cycle later.
     bit   fencei_en;
     logic FenceIM, FenceIBusyM, InvalidateAll, InvalidateDone;
     initial fencei_en = $test$plusargs("MEM_FENCEI");
-    assign FenceIM = fencei_en && !intf.MemReadM && !intf.MemWriteM && !intf.AmoM &&
+    assign FenceIM = (fencei_en || intf.TrapPendingM) && !intf.MemReadM && !intf.MemWriteM && !intf.AmoM &&
                      (intf.ALUOutM[4:0] == 5'd0);
     axi_interface #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) axi_intf (clk);
 
@@ -45,6 +44,28 @@ module mem_top;
         .clk(intf.clk),
         .rst(intf.rst),
         .ValidM(intf.ValidM),
+        .TrapPendingM(intf.TrapPendingM),
+        .DataMode(intf.DataMode),
+        .PmpCfg(intf.PmpCfg),
+        .PmpAddr(intf.PmpAddr),
+        .SatpMode(intf.SatpMode),
+        .SatpPpn(intf.SatpPpn),
+        .MStatusSUM(intf.MStatusSUM),
+        .MStatusMXR(intf.MStatusMXR),
+        .TLBFlush(intf.TLBFlush),
+        .ITLBMissF(intf.ITLBMissF),
+        .VAddrI(intf.VAddrI),
+        .FaultClearI(intf.FaultClearI),
+        .PTWBusy(intf.PTWBusy),
+        .ITLBWaitF(intf.ITLBWaitF),
+        .RefillI(intf.RefillI),
+        .RefillVPN(intf.RefillVPN),
+        .RefillPPN(intf.RefillPPN),
+        .RefillMega(intf.RefillMega),
+        .RefillFlags(intf.RefillFlags),
+        .FaultI(intf.FaultI),
+        .FaultAccI(intf.FaultAccI),
+        .FlushW(intf.FlushW),
         .FenceIM(FenceIM),
         .CPUInvalidateDone(InvalidateDone),
         .CPUInvalidateAll(InvalidateAll),
@@ -116,7 +137,9 @@ module mem_top;
         .MRRResp(axi_intf.MRRResp),
         .MRRLast(axi_intf.MRRLast),
         .MRRValid(axi_intf.MRRValid),
-        .CacheHitM(intf.CacheHitM)
+        .CacheHitM(intf.CacheHitM),
+        .DataExcM(intf.DataExcM),
+        .DataExcCauseM(intf.DataExcCauseM)
     );
 
     // ── Real data memory AXI slave: services cache refills / write-backs so
@@ -227,15 +250,45 @@ module mem_top;
     always @(posedge clk)
         ExtraStall <= ($urandom_range(0, 9) == 0);
 
+    // ITLB stand-in (fetch_stage): a miss on a random VA of root entries 0-7
+    // (RV32, Sv32 on) is held until its refill, after which the ITLB hits, or
+    // until a walk fault, which is held until a random FaultClearI (FlushD)
+    logic ReqIh;
+    always_ff @(posedge clk or negedge intf.rst)
+    begin
+        if (!intf.rst)
+        begin
+            ReqIh <= 1'b0;
+            intf.VAddrI <= '0;
+            intf.FaultClearI <= 1'b0;
+        end
+        else
+        begin
+            intf.FaultClearI <= ($urandom_range(0, 3) == 0);
+            if (ReqIh && (intf.RefillI || intf.FaultI))
+                ReqIh <= 1'b0;
+            else if (!ReqIh && !intf.FaultI && intf.SatpMode && ($urandom_range(0, 19) == 0))
+            begin
+                ReqIh <= 1'b1;
+                intf.VAddrI <= FINAL_DATA_WIDTH'({10'($urandom_range(0, 7)), 5'b0, 5'($urandom), 10'($urandom), 2'b00});
+            end
+        end
+    end
+
     always_comb
     begin
         axi_intf.rst = intf.rst;
-        intf.StallW  = !intf.CacheHitM || ExtraStall || FenceIBusyM;
+        intf.FenceIM = FenceIM;
+        intf.ITLBMissF = ReqIh && !intf.FaultI;
+        intf.StallW  = !intf.CacheHitM || ExtraStall || FenceIBusyM || intf.PTWBusy;   // a walk freezes the pipeline
+        intf.FlushW  = intf.ValidM && intf.TrapPendingM && !intf.StallW;
     end
 
     always_ff @(posedge clk or negedge intf.rst)
-        if(!intf.rst) InvalidateDone <= 1'b0;
-        else          InvalidateDone <= InvalidateAll;
+        if(!intf.rst)
+            InvalidateDone <= 1'b0;
+        else
+            InvalidateDone <= InvalidateAll;
 
     // Timing assertions (Verification/<unit>/<unit>_sva.sv)
     bind memory_stage memory_sva MemorySva (.*);

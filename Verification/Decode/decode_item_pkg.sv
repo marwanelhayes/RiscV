@@ -26,6 +26,8 @@ package decode_item_pkg;
         logic [FINAL_DATA_WIDTH-1:0] PCPlus4D = 0;
         rand logic [INSTR_WIDTH-1:0] InstructionD;
         rand logic ValidD;
+        rand logic FetchExcD;
+        rand exc_cause_t FetchExcCauseD;
         rand gpr_t RdW;
         rand logic FlushE;
         rand logic StallE;
@@ -43,6 +45,8 @@ package decode_item_pkg;
         gpr_t Rs2D;
         gpr_t RdE;
         logic ValidE;
+        logic FetchExcE;
+        exc_cause_t FetchExcCauseE;
         logic JumpE;
         logic JalrE;
         alu_operation_t ALUControlE;
@@ -70,6 +74,7 @@ package decode_item_pkg;
         logic MRetE;
         logic SRetE;
         logic WfiE;
+        logic SFenceVmaE;
         logic IllegaleInstructionE;
         fpr_t RdFE;
         logic [FINAL_FLP_WIDTH-1:0] RD1FE;
@@ -104,6 +109,13 @@ package decode_item_pkg;
         constraint ValidProb    { ValidD dist {0:=10,1:=90}; }
         // Fetch contract: an IF/ID bubble always carries the NOP (ADDI x0, x0, 0)
         constraint BubbleIsNop  { !ValidD -> (InstructionD == 32'h0000_0013); }
+        // Fetch contract: a fetch access fault is a valid IF/ID entry carrying the NOP
+        constraint FetchFault
+        {
+            FetchExcD dist {0:=95, 1:=5};
+            FetchExcD -> ValidD && (InstructionD == 32'h0000_0013);
+            FetchExcCauseD == InstrAccessFault;
+        }
         constraint StallProb    { StallE dist {0:=85,1:=15}; }
         constraint LegalProb    { legalish dist {0:=15,1:=85}; }
 
@@ -120,9 +132,12 @@ package decode_item_pkg;
             if(legalish && (opcode_t'(InstructionD[6:0]) inside {R_TYPE, OP_32}))
                 InstructionD[31:25] dist {7'b000_0000 := 40, 7'b010_0000 := 20, 7'b000_0001 := 30, [7'h02:7'h1F] := 10};
             if(legalish && (opcode_t'(InstructionD[6:0]) == CSR) && (InstructionD[14:12] == 3'b000))
-                InstructionD[31:20] dist {12'h000 := 25, 12'h001 := 25, 12'h302 := 25, 12'h102 := 10, 12'h105 := 10, [12'h003:12'hFFF] := 15};
-            if(legalish && (opcode_t'(InstructionD[6:0]) == CSR) && (InstructionD[14:12] == 3'b000))
-                InstructionD[19:7] dist {13'h0 := 85, [13'h1:13'h1FFF] := 15};
+                InstructionD[31:20] dist {12'h000 := 25, 12'h001 := 25, 12'h302 := 25, 12'h102 := 10, 12'h105 := 10, [12'h120:12'h13F] :/ 15, [12'h003:12'hFFF] :/ 15};
+            if(legalish && (opcode_t'(InstructionD[6:0]) == CSR) && (InstructionD[14:12] == 3'b000) && (InstructionD[31:25] != 7'b0001001))
+                InstructionD[19:7] dist {13'h0 := 85, [13'h1:13'h1FFF] :/ 15};
+            // SFENCE.VMA: rs1/rs2 free, rd = 0 legal, rd != 0 illegal
+            if(legalish && (opcode_t'(InstructionD[6:0]) == CSR) && (InstructionD[14:12] == 3'b000) && (InstructionD[31:25] == 7'b0001001))
+                InstructionD[11:7] dist {5'd0 := 70, [5'd1:5'd31] :/ 30};
             if(legalish && (opcode_t'(InstructionD[6:0]) == FLOATING_PT))
                 InstructionD[31:25] inside {7'b000_0000, 7'b000_0100, 7'b000_1000, 7'b000_1100, 7'b010_1100,
                                             7'b001_0000, 7'b001_0100, 7'b110_0000, 7'b111_0000, 7'b101_0000,
@@ -187,9 +202,11 @@ package decode_item_pkg;
             // Combinational decode outputs and the always-meaningful fields
             ok &= chk("Rs1D", Rs1D, e.Rs1D) & chk("Rs2D", Rs2D, e.Rs2D);
             ok &= chk("ValidE", ValidE, e.ValidE);
+            ok &= chk("FetchExcE", FetchExcE, e.FetchExcE) & chk("FetchExcCauseE", FetchExcCauseE, e.FetchExcCauseE);
             ok &= chk("PCPlus4E", PCPlus4E, e.PCPlus4E);
             ok &= chk("IllegaleInstructionE", IllegaleInstructionE, e.IllegaleInstructionE);
             ok &= chk("WfiE", WfiE, e.WfiE);           // 0x10500073 only, never on a bubble or illegal form
+            ok &= chk("SFenceVmaE", SFenceVmaE, e.SFenceVmaE);   // funct7 0001001, rd = 0, rs1/rs2 free
             if(e.chk_all)
             begin
                 // Side-effect controls must be exact for a legal instruction
@@ -200,16 +217,23 @@ package decode_item_pkg;
                 ok &= chk("ALUSrcE", ALUSrcE, e.ALUSrcE) & chk("AuipcE", AuipcE, e.AuipcE);
                 ok &= chk("WordOpE", WordOpE, e.WordOpE) & chk("CsrAccessE", CsrAccessE, e.CsrAccessE);
                 ok &= chk("AmoE", AmoE, e.AmoE);
-                if(e.AmoE) ok &= chk("AmoOpE", AmoOpE, e.AmoOpE);
+                if(e.AmoE)
+                    ok &= chk("AmoOpE", AmoOpE, e.AmoOpE);
                 ok &= chk("EcallE", EcallE, e.EcallE) & chk("EbreakE", EbreakE, e.EbreakE) & chk("MRetE", MRetE, e.MRetE) & chk("SRetE", SRetE, e.SRetE);
                 ok &= chk("FPURegWriteE", FPURegWriteE, e.FPURegWriteE) & chk("FPUValidE", FPUValidE, e.FPUValidE);
                 ok &= chk("funct3E", funct3E, e.funct3E);
-                if(e.chk_rs1) ok &= chk("Rs1E", Rs1E, e.Rs1E) & chk("RD1E", RD1E, e.RD1E);
-                if(e.chk_rs2) ok &= chk("Rs2E", Rs2E, e.Rs2E) & chk("RD2E", RD2E, e.RD2E);
-                if(e.chk_imm) ok &= chk("SignImmE", SignImmE, e.SignImmE);
-                if(e.chk_tgt) ok &= chk("PCBranchE", PCBranchE, e.PCBranchE);
-                if(e.chk_alu) ok &= chk("ALUControlE", ALUControlE, e.ALUControlE);
-                if(e.chk_csr) ok &= chk("CsrOperationE", CsrOperationE, e.CsrOperationE) & chk("CsrIndexE", CsrIndexE, e.CsrIndexE);
+                if(e.chk_rs1)
+                    ok &= chk("Rs1E", Rs1E, e.Rs1E) & chk("RD1E", RD1E, e.RD1E);
+                if(e.chk_rs2)
+                    ok &= chk("Rs2E", Rs2E, e.Rs2E) & chk("RD2E", RD2E, e.RD2E);
+                if(e.chk_imm)
+                    ok &= chk("SignImmE", SignImmE, e.SignImmE);
+                if(e.chk_tgt)
+                    ok &= chk("PCBranchE", PCBranchE, e.PCBranchE);
+                if(e.chk_alu)
+                    ok &= chk("ALUControlE", ALUControlE, e.ALUControlE);
+                if(e.chk_csr)
+                    ok &= chk("CsrOperationE", CsrOperationE, e.CsrOperationE) & chk("CsrIndexE", CsrIndexE, e.CsrIndexE);
                 if(e.chk_fp)
                 begin
                     ok &= chk("FPUControlE", FPUControlE, e.FPUControlE) & chk("MoveOperationE", MoveOperationE, e.MoveOperationE);
@@ -236,6 +260,8 @@ package decode_item_pkg;
             this.Rs2D                 = other.Rs2D;
             this.RdE                  = other.RdE;
             this.ValidE               = other.ValidE;
+            this.FetchExcE            = other.FetchExcE;
+            this.FetchExcCauseE       = other.FetchExcCauseE;
             this.JumpE                = other.JumpE;
             this.JalrE                = other.JalrE;
             this.ALUControlE          = other.ALUControlE;
@@ -263,6 +289,7 @@ package decode_item_pkg;
             this.MRetE                = other.MRetE;
             this.SRetE                = other.SRetE;
             this.WfiE                 = other.WfiE;
+            this.SFenceVmaE           = other.SFenceVmaE;
             this.IllegaleInstructionE = other.IllegaleInstructionE;
             this.RdFE                 = other.RdFE;
             this.RD1FE                = other.RD1FE;
@@ -295,6 +322,8 @@ package decode_item_pkg;
             this.PCPlus4D     = other.PCPlus4D;
             this.InstructionD = other.InstructionD;
             this.ValidD       = other.ValidD;
+            this.FetchExcD    = other.FetchExcD;
+            this.FetchExcCauseD = other.FetchExcCauseD;
             this.RdW          = other.RdW;
             this.FlushE       = other.FlushE;
             this.StallE       = other.StallE;

@@ -27,26 +27,32 @@ package mem_subscriber_pkg;
 
             // Access size and byte lane of the serviced (MEM advancing) access.
             // LWU/LD/SD exist only on RV64; misaligned lanes are excluded
-            // because EX traps a misaligned access before MEM.
-            LoadSize_cg: coverpoint load_store_t'(sub_item.funct3M) iff(sub_item.rst && sub_item.MemReadM && !sub_item.StallW)
+            // because trapping accesses are suppressed at M.
+            LoadSize_cg: coverpoint load_store_t'(sub_item.funct3M) iff(sub_item.rst && sub_item.MemReadM && !sub_item.StallW && !sub_item.TrapPendingM)
             {
-                bins lb = {B}; bins lh = {HW}; bins lw = {W}; bins lbu = {BU}; bins lhu = {HWU};
+                bins lb = {B};
+                bins lh = {HW};
+                bins lw = {W};
+                bins lbu = {BU};
+                bins lhu = {HWU};
                 bins lwu = {WU} with (FINAL_DATA_WIDTH == 64);
                 bins ld  = {D}  with (FINAL_DATA_WIDTH == 64);
             }
-            StoreSize_cg: coverpoint load_store_t'(sub_item.funct3M) iff(sub_item.rst && sub_item.MemWriteM && !sub_item.StallW)
+            StoreSize_cg: coverpoint load_store_t'(sub_item.funct3M) iff(sub_item.rst && sub_item.MemWriteM && !sub_item.StallW && !sub_item.TrapPendingM)
             {
-                bins sb = {B}; bins sh = {HW}; bins sw = {W};
+                bins sb = {B};
+                bins sh = {HW};
+                bins sw = {W};
                 bins sd = {D} with (FINAL_DATA_WIDTH == 64);
             }
-            Lane_cg: coverpoint sub_item.ALUOutM[$clog2(FINAL_DATA_WIDTH/8)-1:0] iff(sub_item.rst && !sub_item.StallW)
+            Lane_cg: coverpoint sub_item.ALUOutM[$clog2(FINAL_DATA_WIDTH/8)-1:0] iff(sub_item.rst && !sub_item.StallW && !sub_item.TrapPendingM)
             {
                 bins lane[] = {[0:(FINAL_DATA_WIDTH/8)-1]};
             }
 
             // A extension operation of the serviced access, .W and .D (RV64)
-            AmoOp_cg: coverpoint sub_item.AmoOpM iff(sub_item.rst && sub_item.AmoM && !sub_item.StallW);
-            AmoSize_cg: coverpoint load_store_t'(sub_item.funct3M) iff(sub_item.rst && sub_item.AmoM && !sub_item.StallW)
+            AmoOp_cg: coverpoint sub_item.AmoOpM iff(sub_item.rst && sub_item.AmoM && !sub_item.StallW && !sub_item.TrapPendingM);
+            AmoSize_cg: coverpoint load_store_t'(sub_item.funct3M) iff(sub_item.rst && sub_item.AmoM && !sub_item.StallW && !sub_item.TrapPendingM)
             {
                 bins w = {W};
                 bins d = {D} with (FINAL_DATA_WIDTH == 64);
@@ -55,6 +61,9 @@ package mem_subscriber_pkg;
             ValidM_cg: coverpoint sub_item.ValidM iff(sub_item.rst)     { bins lo = {0}; bins hi = {1}; }
             MemReadM_cg: coverpoint sub_item.MemReadM iff(sub_item.rst) { bins lo = {0}; bins hi = {1}; }
             StallW_cg: coverpoint sub_item.StallW iff(sub_item.rst)     { bins lo = {0}; bins hi = {1}; }
+
+            TrapPendingM_cg: coverpoint sub_item.TrapPendingM iff(sub_item.rst) { bins lo = {0}; bins hi = {1}; }
+            FlushW_cg: coverpoint sub_item.FlushW iff(sub_item.rst)             { bins lo = {0}; bins hi = {1}; }
 
             // Cache response.
             CacheHitM_cg: coverpoint sub_item.CacheHitM iff(sub_item.rst)
@@ -119,6 +128,47 @@ package mem_subscriber_pkg;
             {
                 bins negative = {1};   // sign bit, any XLEN
                 bins positive = {0};
+            }
+
+            // ── Sv32 (RV32 only: the RV64 bins are removed) ─────────────────
+            // Translation mode of a serviced access: {satp.MODE, DataMode}
+            Xlate_cg: coverpoint {sub_item.SatpMode, sub_item.DataMode}
+                iff(sub_item.rst && !sub_item.StallW && sub_item.ValidM && (sub_item.MemReadM || sub_item.MemWriteM) && !sub_item.TrapPendingM)
+            {
+                bins bare[] = {3'b000, 3'b001, 3'b011};
+                bins sv32[] = {3'b100, 3'b101, 3'b111} with (FINAL_DATA_WIDTH == 32);
+            }
+            // Fault of a serviced access (PMP/RAM access faults on both widths)
+            DataExc_cg: coverpoint sub_item.DataExcCauseM iff(sub_item.rst && !sub_item.StallW && sub_item.DataExcM)
+            {
+                bins load_access  = {LoadAccessFault};
+                bins store_access = {StoreAccessFault};
+                bins load_page    = {LoadPageFault} with (FINAL_DATA_WIDTH == 32);
+                bins store_page   = {StorePageFault} with (FINAL_DATA_WIDTH == 32);
+            }
+            PTWBusy_cg: coverpoint sub_item.PTWBusy iff(sub_item.rst)
+            {
+                bins lo = {0};
+                bins hi = {1} with (FINAL_DATA_WIDTH == 32);
+            }
+            ITLBWaitF_cg: coverpoint sub_item.ITLBWaitF iff(sub_item.rst)
+            {
+                bins lo = {0};
+                bins hi = {1} with (FINAL_DATA_WIDTH == 32);
+            }
+            TLBFlush_cg: coverpoint sub_item.TLBFlush iff(sub_item.rst)
+            {
+                bins lo = {0};
+                bins hi = {1} with (FINAL_DATA_WIDTH == 32);
+            }
+            // Walker answer to the ITLB: none, 4 KiB / 4 MiB refill, new page / access fault
+            IWalk_cg: coverpoint {sub_item.RefillI, sub_item.RefillMega, sub_item.FaultI, sub_item.FaultAccI} iff(sub_item.rst)
+            {
+                bins none   = {4'b0000, 4'b0100};
+                bins page   = {4'b1000} with (FINAL_DATA_WIDTH == 32);
+                bins mega   = {4'b1100} with (FINAL_DATA_WIDTH == 32);
+                bins pfault = {4'b0010, 4'b0110} with (FINAL_DATA_WIDTH == 32);
+                bins afault = {4'b0011, 4'b0111} with (FINAL_DATA_WIDTH == 32);
             }
 
             // ── Crosses ──────────────────────────────────────────────────────

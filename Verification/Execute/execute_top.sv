@@ -21,6 +21,10 @@ module execute_top;
         .clk(intf.clk),
         .rst(intf.rst),
         .ValidE(intf.ValidE),
+        .FetchExcE(intf.FetchExcE),
+        .FetchExcCauseE(intf.FetchExcCauseE),
+        .DataExcM(intf.DataExcM),
+        .DataExcCauseM(intf.DataExcCauseM),
         .RD1E(intf.RD1E),
         .RD2E(intf.RD2E),
         .SignImmE(intf.SignImmE),
@@ -33,8 +37,8 @@ module execute_top;
         .JalrE(intf.JalrE),
         .AuipcE(intf.AuipcE),
         .WordOpE(intf.WordOpE),
-        .AmoE(1'b0),                      // atomics are covered by mem_top and risc_top
-        .AmoOpE(AMO_ADD),
+        .AmoE(intf.AmoE),
+        .AmoOpE(intf.AmoOpE),
         .ForwardAE(intf.ForwardAE),
         .ForwardBE(intf.ForwardBE),
         .Rs1E(intf.Rs1E),
@@ -51,6 +55,7 @@ module execute_top;
         .SRetE(intf.SRetE),
         .FenceIE(1'b0),
         .WfiE(intf.WfiE),
+        .SFenceVmaE(intf.SFenceVmaE),
         .EcallE(intf.EcallE),
         .EbreakE(intf.EbreakE),
         .IllegaleInstructionE(intf.IllegaleInstructionE),
@@ -91,7 +96,12 @@ module execute_top;
         .CsrOutM(intf.CsrOutM),
         .MemWriteM(intf.MemWriteM),
         .MemReadM(intf.MemReadM),
+        .AmoM(intf.AmoM),
+        .AmoOpM(intf.AmoOpM),
         .TrapIsSet(intf.TrapIsSet),
+        .TrapTakenM(intf.TrapTakenM),
+        .TrapPendingM(intf.TrapPendingM),
+        .SerializeM(intf.SerializeM),
         .CsrOutPC(intf.CsrOutPC),
         .RdFM(intf.RdFM),
         .OverflowM(intf.OverflowM),
@@ -106,21 +116,30 @@ module execute_top;
         .FPUBusyE(intf.FPUBusyE),
         .FPUDoneE(intf.FPUDoneE),
         .DivWaitE(DivWaitE),
+        .PrivMode(),
+        .DataMode(),
+        .SatpMode(intf.SatpMode),
+        .SatpPpn(intf.SatpPpn),
+        .MStatusSUM(intf.MStatusSUM),
+        .MStatusMXR(intf.MStatusMXR),
+        .TLBFlush(intf.TLBFlush),
+        .PmpCfg(),
+        .PmpAddr(),
         .WfiStallE(intf.WfiStallE)
     );
 
     // ── Hazard-unit contract for a stand-alone EX stage ──────────────────────
     // A cache freeze (MemStallBit) holds EX and EX/MEM; an FP instruction or a
     // divide holds EX until its unit is done, and WfiStallE holds the
-    // instruction after a WFI; each leaves a bubble in EX/MEM. A trap squashes
-    // the EX instruction.
+    // instruction after a WFI; each leaves a bubble in EX/MEM. An M redirect
+    // squashes the younger EX instruction.
     logic ExWait;
     always_comb
     begin
         ExWait      = (intf.FPUValidE && intf.ValidE && !intf.FPUDoneE) || DivWaitE || intf.WfiStallE;
         intf.StallE = intf.MemStallBit || ExWait;
         intf.StallM = intf.MemStallBit;
-        intf.FlushM = !intf.MemStallBit && (intf.TrapIsSet || ExWait);
+        intf.FlushM = intf.TrapIsSet || intf.SerializeM || (ExWait && !intf.MemStallBit);
     end
 
     // Passive FPU and CSR sub-env taps (bound here, not inside the RTL).
@@ -135,7 +154,7 @@ module execute_top;
     );
 
     // Timing assertions (Verification/<unit>/<unit>_sva.sv)
-    bind execute_stage execute_sva ExecuteSva (.*);
+    bind execute_stage execute_sva ExecuteSva (.FpuIssue(FPU.valid), .DivIssue(DIVIDER.start), .*);
     bind risc_fpu fpu_sva #(.WIDTH(WIDTH)) FpuSva (.*);
     bind csr_file csr_sva CsrSva (.*);
 

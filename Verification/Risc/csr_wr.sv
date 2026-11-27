@@ -17,7 +17,8 @@ interface csr_wr
     input logic rst,
     input csr_t CsrOperation,
     input gpr_t Rs,
-    input traps_t Traps,
+    input logic ExcValid,
+    input exc_cause_t ExcCause,
     input logic mret,
     input logic sret,
     input logic [FINAL_DATA_WIDTH-1:0] PC,
@@ -26,6 +27,7 @@ interface csr_wr
     input logic [FINAL_DATA_WIDTH-1:0] CsrIn,
     input logic Commit,
     input logic Wfi,
+    input logic SfenceVma,
     input logic FpOp,
     input logic FpRegWrite,
     input logic [63:0] MTime,
@@ -38,8 +40,12 @@ interface csr_wr
     input logic [FINAL_DATA_WIDTH-1:0] CsrOut,
     input logic TrapIsSet,
     input logic TrapTaken,
+    input logic InterruptPending,
     input round_mode_t RoundingMode,
     input priv_mode_t PrivMode,
+    input priv_mode_t DataMode,
+    input logic SatpMode, MStatusSUM, MStatusMXR, TLBFlush,
+    input logic [21:0] SatpPpn,
     input logic WfiStall
 );
 
@@ -53,7 +59,8 @@ interface csr_wr
         csr_intf.rst = rst;
         csr_intf.CsrOperation = CsrOperation;
         csr_intf.Rs = Rs;
-        csr_intf.Traps = Traps;
+        csr_intf.ExcValid = ExcValid;
+        csr_intf.ExcCause = ExcCause;
         csr_intf.mret = mret;
         csr_intf.sret = sret;
         csr_intf.PC = PC;
@@ -62,6 +69,7 @@ interface csr_wr
         csr_intf.CsrIn = CsrIn;
         csr_intf.Commit = Commit;
         csr_intf.Wfi = Wfi;
+        csr_intf.SfenceVma = SfenceVma;
         csr_intf.FpOp = FpOp;
         csr_intf.FpRegWrite = FpRegWrite;
         csr_intf.MTime = MTime;
@@ -74,9 +82,16 @@ interface csr_wr
         csr_intf.CsrOut = CsrOut;
         csr_intf.TrapIsSet = TrapIsSet;
         csr_intf.TrapTaken = TrapTaken;
+        csr_intf.InterruptPending = InterruptPending;
         csr_intf.RoundingMode = RoundingMode;
         csr_intf.PrivMode = PrivMode;
+        csr_intf.DataMode = DataMode;
         csr_intf.WfiStall = WfiStall;
+        csr_intf.SatpMode = SatpMode;
+        csr_intf.SatpPpn = SatpPpn;
+        csr_intf.MStatusSUM = MStatusSUM;
+        csr_intf.MStatusMXR = MStatusMXR;
+        csr_intf.TLBFlush = TLBFlush;
     end
 
     initial

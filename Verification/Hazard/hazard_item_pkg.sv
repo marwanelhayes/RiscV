@@ -29,6 +29,8 @@ package hazard_item_pkg;
         rand selector_t SelectorE;
         rand logic PCSrcE; 
         rand logic TrapIsSet;
+        rand logic TrapTakenM;
+        rand logic SerializeM;
         rand fpr_t RdFM;
         rand fpr_t RdFW;
         rand fpr_t Rs1FE;
@@ -42,6 +44,8 @@ package hazard_item_pkg;
         rand logic FenceIBusyM;
         rand logic FenceIFlush;
         rand logic WfiStallE;
+        rand logic PTWBusy;
+        rand logic ITLBWaitF;
         
 
         logic [2:0] ForwardAE;
@@ -54,29 +58,36 @@ package hazard_item_pkg;
         logic StallM;
         logic StallW;
         logic FlushM;
+        logic FlushW;
         logic [1:0] ForwardFloatingAE;
         logic [1:0] ForwardFloatingBE;
 
 
-        // Redirects and FENCE.I flushes occur in a cycle where the affected
-        // stages can advance. Leave x0 in the pools to exercise its guards.
+        // EX and M redirects each require their own stage to advance.
         constraint RedirectOnlyWhenEAdvances
         {
-            (PCSrcE || TrapIsSet || FenceIFlush) ->
-                (ICacheHit && DCacheHit && !FenceIBusyM && !(FPUValidE && !FPUDoneE) && !WfiStallE);
+            (PCSrcE || FenceIFlush) ->
+                (ICacheHit && DCacheHit && !FenceIBusyM && !PTWBusy && !(FPUValidE && !FPUDoneE) && !WfiStallE);
+        }
+        constraint RedirectAtM
+        {
+            (TrapIsSet || SerializeM) -> (ICacheHit && DCacheHit && !FenceIBusyM && !PTWBusy);
+            TrapTakenM -> TrapIsSet;
+            SerializeM -> !TrapIsSet;
         }
         constraint WfiStallProb { WfiStallE dist {0:=85, 1:=15}; }
+        constraint PtwProb      { PTWBusy dist {0:=90, 1:=10}; ITLBWaitF dist {0:=85, 1:=15}; }
 
         virtual function string convert2str();
-            return $sformatf("Inputs: Rs1E = %s | Rs2E = %s | RdE = %s | Rs1D = %s | Rs2D = %s | RdM = %s | RdW = %s | RegWriteM = %0d | RegWriteW = %0d | SelectorE = %s | PCSrcE = %0d | TrapIsSet = %0d | RdFM = %s | RdFW = %s | Rs1FE = %s | Rs2FE = %s | FPURegWriteM = %0d | FPURegWriteW = %0d | FPUValidE = %0d | FPUDoneE = %0d | ICacheHit = %0b | DCacheHit = %0b | FenceIBusyM = %0b | FenceIFlush = %0b | WfiStallE = %0b
-            Outputs: ForwardAE = %0b | ForwardBE = %0b | StallD = %0d | StallF = %0d | StallE = %0d | StallM = %0d | StallW = %0d | FlushE = %0d | FlushD = %0d | FlushM = %0d | ForwardFloatingAE = %0b | ForwardFloatingBE = %0b",
-            Rs1E.name(),Rs2E.name(),RdE.name(),Rs1D.name(),Rs2D.name(),RdM.name(),RdW.name(),RegWriteM,RegWriteW,SelectorE.name(),PCSrcE,TrapIsSet,RdFM.name(),RdFW.name(),Rs1FE.name(),Rs2FE.name(),FPURegWriteM,FPURegWriteW,FPUValidE,FPUDoneE,
-            ICacheHit,DCacheHit,FenceIBusyM,FenceIFlush,WfiStallE,
-            ForwardAE,ForwardBE,StallD,StallF,StallE,StallM,StallW,FlushE,FlushD,FlushM,ForwardFloatingAE,ForwardFloatingBE);
+            return $sformatf("Inputs: Rs1E = %s | Rs2E = %s | RdE = %s | Rs1D = %s | Rs2D = %s | RdM = %s | RdW = %s | RegWriteM = %0d | RegWriteW = %0d | SelectorE = %s | PCSrcE = %0d | TrapIsSet = %0d | TrapTakenM = %0d | SerializeM = %0d | RdFM = %s | RdFW = %s | Rs1FE = %s | Rs2FE = %s | FPURegWriteM = %0d | FPURegWriteW = %0d | FPUValidE = %0d | FPUDoneE = %0d | ICacheHit = %0b | DCacheHit = %0b | FenceIBusyM = %0b | FenceIFlush = %0b | WfiStallE = %0b | PTWBusy = %0b | ITLBWaitF = %0b
+            Outputs: ForwardAE = %0b | ForwardBE = %0b | StallD = %0d | StallF = %0d | StallE = %0d | StallM = %0d | StallW = %0d | FlushE = %0d | FlushD = %0d | FlushM = %0d | FlushW = %0d | ForwardFloatingAE = %0b | ForwardFloatingBE = %0b",
+            Rs1E.name(),Rs2E.name(),RdE.name(),Rs1D.name(),Rs2D.name(),RdM.name(),RdW.name(),RegWriteM,RegWriteW,SelectorE.name(),PCSrcE,TrapIsSet,TrapTakenM,SerializeM,RdFM.name(),RdFW.name(),Rs1FE.name(),Rs2FE.name(),FPURegWriteM,FPURegWriteW,FPUValidE,FPUDoneE,
+            ICacheHit,DCacheHit,FenceIBusyM,FenceIFlush,WfiStallE,PTWBusy,ITLBWaitF,
+            ForwardAE,ForwardBE,StallD,StallF,StallE,StallM,StallW,FlushE,FlushD,FlushM,FlushW,ForwardFloatingAE,ForwardFloatingBE);
         endfunction: convert2str
 
         // ── UVM do_compare ───────────────────────────────────────────────
-        // Field-by-field equality on the twelve combinational outputs. Used
+        // Field-by-field equality on the combinational outputs. Used
         // by the scoreboard's in-order comparator via uvm_object::compare.
         virtual function bit do_compare(uvm_object rhs, uvm_comparer comparer);
             hazard_item other;
@@ -102,7 +113,8 @@ package hazard_item_pkg;
                 && (this.StallW            === other.StallW)
                 && (this.FlushE            === other.FlushE)
                 && (this.FlushD            === other.FlushD)
-                && (this.FlushM            === other.FlushM);
+                && (this.FlushM            === other.FlushM)
+                && (this.FlushW            === other.FlushW);
             if(this.ForwardAE !== other.ForwardAE)
                 `uvm_info(get_type_name(), {"ForwardAE mismatch: ", $sformatf("Expected: %0h, Actual: %0h", other.ForwardAE, this.ForwardAE)}, UVM_LOW)
             if(this.ForwardBE !== other.ForwardBE)
@@ -127,6 +139,8 @@ package hazard_item_pkg;
                 `uvm_info(get_type_name(), {"StallW mismatch: ", $sformatf("Expected: %0h, Actual: %0h", other.StallW, this.StallW)}, UVM_LOW)
             if(this.FlushM !== other.FlushM)
                 `uvm_info(get_type_name(), {"FlushM mismatch: ", $sformatf("Expected: %0h, Actual: %0h", other.FlushM, this.FlushM)}, UVM_LOW)
+            if(this.FlushW !== other.FlushW)
+                `uvm_info(get_type_name(), {"FlushW mismatch: ", $sformatf("Expected: %0h, Actual: %0h", other.FlushW, this.FlushW)}, UVM_LOW)
             return ok;
         endfunction:do_compare
 
@@ -151,6 +165,8 @@ package hazard_item_pkg;
             this.SelectorE = other.SelectorE;
             this.PCSrcE = other.PCSrcE;
             this.TrapIsSet = other.TrapIsSet;
+            this.TrapTakenM = other.TrapTakenM;
+            this.SerializeM = other.SerializeM;
             this.RdFM = other.RdFM;
             this.RdFW = other.RdFW;
             this.Rs1FE = other.Rs1FE;
@@ -164,6 +180,8 @@ package hazard_item_pkg;
             this.FenceIBusyM = other.FenceIBusyM;
             this.FenceIFlush = other.FenceIFlush;
             this.WfiStallE = other.WfiStallE;
+            this.PTWBusy = other.PTWBusy;
+            this.ITLBWaitF = other.ITLBWaitF;
 
             this.ForwardAE = other.ForwardAE;
             this.ForwardBE = other.ForwardBE;
@@ -175,6 +193,7 @@ package hazard_item_pkg;
             this.StallM = other.StallM;
             this.StallW = other.StallW;
             this.FlushM = other.FlushM;
+            this.FlushW = other.FlushW;
             this.ForwardFloatingAE = other.ForwardFloatingAE;
             this.ForwardFloatingBE = other.ForwardFloatingBE;
         endfunction:do_copy
@@ -199,6 +218,8 @@ package hazard_item_pkg;
             this.SelectorE = other.SelectorE;
             this.PCSrcE = other.PCSrcE;
             this.TrapIsSet = other.TrapIsSet;
+            this.TrapTakenM = other.TrapTakenM;
+            this.SerializeM = other.SerializeM;
             this.RdFM = other.RdFM;
             this.RdFW = other.RdFW;
             this.Rs1FE = other.Rs1FE;
@@ -212,6 +233,8 @@ package hazard_item_pkg;
             this.FenceIBusyM = other.FenceIBusyM;
             this.FenceIFlush = other.FenceIFlush;
             this.WfiStallE = other.WfiStallE;
+            this.PTWBusy = other.PTWBusy;
+            this.ITLBWaitF = other.ITLBWaitF;
         endfunction:copy_inputs
 
 

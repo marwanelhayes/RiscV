@@ -27,8 +27,9 @@
 #   -n N     number of random seeds (default 3)
 #   -s LIST  explicit seeds instead of random ones
 #   -x LIST  XLEN values (default "32 64")
-#   -t LIST  testbench tops (default: all nine; -t "" runs none)
+#   -t LIST  testbench tops (default: all twelve; -t "" runs none)
 #   -c       also run the riscv-tests compliance suite (Program/build_tests.py)
+#            (the Sv32 -v- programs run at XLEN 32 only)
 #   -f       run just the two FENCE.I tests from that suite
 #   WORK     scratch directory (default <repo>/Scratch; deleted at the start of every run)
 #   JOBS     parallel simulations (default 12; each needs ~250 MB RAM)
@@ -41,7 +42,7 @@ JOBS=${JOBS:-12}
 NSEEDS=3
 SEEDS=""
 XLENS="32 64"
-TOPS="risc_top fetch_top decode_top execute_top mem_top writeback_top hazard_top csr_top flp_top"
+TOPS="risc_top fetch_top decode_top execute_top mem_top writeback_top hazard_top csr_top flp_top tlb_top ptw_top pmp_top"
 COMPLIANCE=0
 FENCE_I=0
 
@@ -169,7 +170,7 @@ for xlen in $XLENS; do
             echo "[XLEN=$xlen] $name"
             # Spike only on the directed privilege tests: riscv-tests use F loads/stores the ISS does not model
             extra=(); NOSPIKE=""
-            if [[ $name == *priv_u_mode || $name == *priv_s_mode ]]; then
+            if [[ $name == *priv_u_mode || $name == *priv_s_mode || $name == *pa_fault || $name == *priv_pmp || $name == *priv_vm ]]; then
                 [ -f "$SPIKE_LIB.so" ] && extra=(-sv_lib "$SPIKE_LIB" +SPIKE) || NOSPIKE=" NOSPIKE"
             fi
             launch "$xlen" 1 risc_top "$name" -gPROGRAM_DIR="$rest" +UVM_TESTNAME=risc_compliance_test "${extra[@]}"

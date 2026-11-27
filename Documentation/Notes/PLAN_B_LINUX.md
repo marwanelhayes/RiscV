@@ -609,6 +609,8 @@ green at XLEN = 32 and 64, on 10 random seeds each, with random AXI latency.
 
 ### Phase 5 — Sv32 MMU
 
+Block card (implementation spec, supersedes the text below where they differ): [blocks/B5.md](blocks/B5.md). Order: B5.0 → B5.M (64 KiB RAM) → B6.1 → B5.3, with B5.1 → B5.2 alongside B6.1.
+
 #### B5.0 Move the commit point to M (was the old B1.8)
 - **Why now:** page faults (B5.3), PMP faults (B6.1) and bus errors (B7.2) are only known in F or M, so E can no longer be the commit point (§2.3).
 - **Design:**
@@ -652,6 +654,8 @@ green at XLEN = 32 and 64, on 10 random seeds each, with random AXI latency.
 - **Exit:** `rv32ui-v-*`, `rv32um-v-*`, `rv32ua-v-*` all pass (these run under the riscv-tests virtual-memory environment); cosim clean.
 
 ### Phase 6 — PMP
+
+Block card (implementation spec, supersedes the text below where they differ): [blocks/B6.md](blocks/B6.md). B6.1 is built after B5.M and before B5.3.
 
 #### B6.1 Physical Memory Protection
 - **shared_pkg:** `pmpcfg0..3 (0x3A0–0x3A3)`, `pmpaddr0..15 (0x3B0–0x3BF)`.

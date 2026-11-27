@@ -16,6 +16,10 @@ interface execute_wr
     input clk,
     input logic rst,
     input logic ValidE,
+    input logic FetchExcE,
+    input exc_cause_t FetchExcCauseE,
+    input logic DataExcM,
+    input exc_cause_t DataExcCauseM,
     input logic signed [FINAL_DATA_WIDTH-1:0] RD1E,
     input logic signed [FINAL_DATA_WIDTH-1:0] RD2E,
     input logic signed [FINAL_DATA_WIDTH-1:0] SignImmE,
@@ -43,6 +47,9 @@ interface execute_wr
     input logic MRetE,
     input logic SRetE,
     input logic WfiE,
+    input logic SFenceVmaE,
+    input logic AmoE,
+    input amo_op_t AmoOpE,
     input logic [63:0] MTime,
     input logic EcallE,
     input logic EbreakE,
@@ -81,7 +88,11 @@ interface execute_wr
     input logic [FINAL_DATA_WIDTH-1:0] CsrOutM,
     input logic MemWriteM,
     input logic MemReadM,
-    input logic TrapIsSet,
+    input logic AmoM,
+    input amo_op_t AmoOpM,
+    input logic TrapIsSet, TrapTakenM, TrapPendingM, SerializeM,
+    input logic SatpMode, MStatusSUM, MStatusMXR, TLBFlush,
+    input logic [21:0] SatpPpn,
     input logic [FINAL_DATA_WIDTH-1:0] CsrOutPC,
     input fpr_t RdFM,
     input logic OverflowM,
@@ -136,10 +147,17 @@ interface execute_wr
         execute_intf.MRetE = MRetE;
         execute_intf.SRetE = SRetE;
         execute_intf.WfiE = WfiE;
+        execute_intf.SFenceVmaE = SFenceVmaE;
+        execute_intf.AmoE = AmoE;
+        execute_intf.AmoOpE = AmoOpE;
         execute_intf.MTime = MTime;
         execute_intf.EcallE = EcallE;
         execute_intf.EbreakE = EbreakE;
         execute_intf.IllegaleInstructionE = IllegaleInstructionE;
+        execute_intf.FetchExcE = FetchExcE;
+        execute_intf.FetchExcCauseE = FetchExcCauseE;
+        execute_intf.DataExcM = DataExcM;
+        execute_intf.DataExcCauseM = DataExcCauseM;
         execute_intf.RdFE = RdFE;
         execute_intf.RD1FE = RD1FE;
         execute_intf.RD2FE = RD2FE;
@@ -174,7 +192,17 @@ interface execute_wr
         execute_intf.CsrOutM = CsrOutM;
         execute_intf.MemWriteM = MemWriteM;
         execute_intf.MemReadM = MemReadM;
+        execute_intf.AmoM = AmoM;
+        execute_intf.AmoOpM = AmoOpM;
         execute_intf.TrapIsSet = TrapIsSet;
+        execute_intf.TrapTakenM = TrapTakenM;
+        execute_intf.TrapPendingM = TrapPendingM;
+        execute_intf.SerializeM = SerializeM;
+        execute_intf.SatpMode = SatpMode;
+        execute_intf.SatpPpn = SatpPpn;
+        execute_intf.MStatusSUM = MStatusSUM;
+        execute_intf.MStatusMXR = MStatusMXR;
+        execute_intf.TLBFlush = TLBFlush;
         execute_intf.CsrOutPC = CsrOutPC;
         execute_intf.RdFM = RdFM;
         execute_intf.OverflowM = OverflowM;

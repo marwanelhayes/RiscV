@@ -24,8 +24,10 @@ module risc_top
     // time != mcycle and makes timeh roll over after 256 cycles.
     logic [63:0] MTime;
     always_ff @(posedge clk or negedge intf.rst)
-        if(!intf.rst) MTime <= 64'h0000_0000_FFFF_FF00;
-        else          MTime <= MTime + 64'd1;
+        if(!intf.rst)
+            MTime <= 64'h0000_0000_FFFF_FF00;
+        else
+            MTime <= MTime + 64'd1;
 
 
     riscv_processor #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(FINAL_ADDR_WIDTH)) 
@@ -232,15 +234,17 @@ module risc_top
     bind DUT commit_checker ISSChecker
     (
         .*,
-        .TrapTakenE(Execute.TrapTaken),
-        .CsrReadE(Execute.CsrReadE),
-        .MepcE(Execute.CSR.Mepc),
-        .McauseE(Execute.CSR.Mcause),
-        .MtvalE(Execute.CSR.Mtval),
-        .SepcE(Execute.CSR.Sepc),
-        .ScauseE(Execute.CSR.Scause),
-        .StvalE(Execute.CSR.Stval),
-        .PrivModeE(Execute.CSR.PrivMode),
+        .ExternalInterruptM(Execute.ExternalInterruptM),
+        .TimerInterruptM(Execute.TimerInterruptM),
+        .SoftwareInterruptM(Execute.SoftwareInterruptM),
+        .SExternalInterruptM(Execute.SExternalInterruptM),
+        .MepcM(Execute.CSR.Mepc),
+        .McauseM(Execute.CSR.Mcause),
+        .MtvalM(Execute.CSR.Mtval),
+        .SepcM(Execute.CSR.Sepc),
+        .ScauseM(Execute.CSR.Scause),
+        .StvalM(Execute.CSR.Stval),
+        .PrivModeM(Execute.CSR.PrivMode),
         .AtomicStoreM(Memory.AmoM && Memory.CacheWriteEnM && Memory.CacheHitC),
         .AtomicStoreDataM(Memory.StoreSrcM)
     );
@@ -254,13 +258,20 @@ module risc_top
     // Timing assertions (Verification/<unit>/<unit>_sva.sv)
     bind fetch_stage   fetch_sva   FetchSva   (.*);
     bind decode_stage  decode_sva  DecodeSva  (.*);
-    bind execute_stage execute_sva ExecuteSva (.*);
+    bind execute_stage execute_sva ExecuteSva (.FpuIssue(FPU.valid), .DivIssue(DIVIDER.start), .*);
     bind memory_stage  memory_sva  MemorySva  (.*);
     bind wb_stage      wb_sva      WbSva      (.*);
     bind hazard_unit   hazard_sva  HazardSva  (.*);
     bind risc_fpu fpu_sva #(.WIDTH(WIDTH)) FpuSva (.*);
     bind csr_file csr_sva CsrSva (.*);
+    bind tlb tlb_sva #(.ENTRIES(ENTRIES)) TlbSva (.*);           // ITLB and DTLB
+    bind ptw ptw_sva PtwSva (.*);
+    bind pmp pmp_sva #(.ENTRIES(ENTRIES)) PmpSva (.*);           // fetch and data/PTE PMP
     bind cache cache_sva #(.DATA_WIDTH(DATA_WIDTH), .ADDR_WIDTH(ADDR_WIDTH), .TOTAL_LINES(TOTAL_LINES), .WAY(WAY), .LINE_WORDS(LINE_WORDS)) CacheSva (.*);
+
+    a_csr_commit: assert property (@(posedge clk) disable iff ($sampled(intf.rst) !== 1'b1)
+        DUT.Execute.CSR.Commit == (DUT.ValidM && !DUT.StallM))
+        else uvm_report_error("SVA_COMMIT", "CSR commit differs from the advancing M instruction");
 
     // FENCE.I drains MEM before an instruction can reach EX again.
     a_fence_issue: assert property (@(posedge clk) disable iff ($sampled(intf.rst) !== 1'b1)

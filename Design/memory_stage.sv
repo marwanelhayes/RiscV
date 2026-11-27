@@ -9,6 +9,12 @@
 //   - Handle byte/halfword/word(/doubleword) loads and stores via funct3:
 //     store lanes and byte enables, load alignment and sign/zero extension
 //   - Access the D-cache only for real loads and stores
+//   - Translate the data address through the DTLB in S/U effective mode
+//     (MPRV) when satp.MODE = Sv32, and check the physical address against
+//     PMP and RAM (page fault beats access fault)
+//   - Own the Sv32 walker shared with the ITLB: while it is busy it owns the
+//     D-cache CPU port and the data PMP (PTE reads are S-mode loads); an I
+//     walk starts only when MEM holds no memory instruction or FENCE.I
 //   - Execute the A extension: LR/SC with a one-entry reservation, and AMO*
 //     as a read-modify-write of the D-cache (read, then write, 2+ cycles)
 //
@@ -26,6 +32,9 @@
 //
 // Instantiates:
 //   - cache: L1 data cache (AXI4 master to the data memory)
+//   - tlb: data TLB
+//   - ptw: Sv32 page-table walker
+//   - pmp: data / PTE PMP check
 //   - amo_unit: AMO* read-modify-write ALU
 // =============================================================================
 import shared_pkg::*;
@@ -48,6 +57,31 @@ module memory_stage
 
     // ── MEM/WB register inputs ────────────────────────────────────────────────
     input ValidM,                                   // EX/MEM holds a real instruction
+    input TrapPendingM,                             // Suppress side effects of a trapping instruction
+    input priv_mode_t DataMode,
+    input logic [7:0] PmpCfg [PMP_ENTRIES],
+    input logic [PMP_ADDR_W-1:0] PmpAddr [PMP_ENTRIES],
+    output logic DataExcM,                          // Data page or access fault at commit
+    output exc_cause_t DataExcCauseM,               // Load/store page or access fault
+
+    // ── Translation (Sv32) ────────────────────────────────────────────────────
+    input logic SatpMode,                           // satp.MODE = Sv32
+    input logic [21:0] SatpPpn,                     // Root page table
+    input logic MStatusSUM,                         // mstatus.SUM
+    input logic MStatusMXR,                         // mstatus.MXR
+    input logic TLBFlush,                           // SFENCE.VMA or satp write
+    input logic ITLBMissF,                          // Fetch needs a walk
+    input logic [DATA_WIDTH-1:0] VAddrI,            // Its address (PCF)
+    input logic FaultClearI,                        // Fetch side consumed FaultI
+    output logic PTWBusy,                           // Walk in progress or starting: freeze
+    output logic ITLBWaitF,                         // ITLB miss waits for MEM to drain
+    output logic RefillI,                           // Refill the ITLB
+    output logic [19:0] RefillVPN,
+    output logic [21:0] RefillPPN,
+    output logic RefillMega,
+    output logic [5:0] RefillFlags,                 // {D, A, U, X, W, R}
+    output logic FaultI,                            // Held fetch-side walk fault
+    output logic FaultAccI,                         // ... is an access fault
     input FenceIM,                                  // Instruction-fetch fence in MEM
     input signed [DATA_WIDTH-1:0] ALUOutM,          // Address computed by ALU
     input signed [DATA_WIDTH-1:0] WriteDataM,       // Data to store
@@ -63,6 +97,7 @@ module memory_stage
     input amo_op_t AmoOpM,                         // A extension operation
 
     // ── Pipeline control from hazard unit ────────────────────────────────────
+    input FlushW,                                  // Bubble into MEM/WB
     input StallW,                                  // Hold MEM/WB
 
     // ── Instruction-cache maintenance ────────────────────────────────────────
@@ -146,6 +181,7 @@ module memory_stage
 
     localparam int DATA_BYTES = DATA_WIDTH / 8;
     localparam int BYTE_OFF_W = $clog2(DATA_BYTES);
+    localparam int PA_W = (DATA_WIDTH == 64) ? 64 : 34;     // Physical address (Sv32: 34 bits)
 
     // ─── Internal wires – data memory interface ──────────────────────────────
     logic [DATA_WIDTH-1:0] ReadDataM;           // Word returned by the cache
@@ -156,6 +192,21 @@ module memory_stage
     logic [DATA_WIDTH-1:0] ShiftedM;            // Loaded word shifted down to byte 0
 
     // ─── Internal wires – A extension ────────────────────────────────────────
+    logic AccessM;                              // M instruction may access memory
+    logic AccessOkM;                            // ... translated, and PMP/RAM checks passed
+    logic DataPmpAllow;
+
+    // ─── Internal wires – translation ────────────────────────────────────────
+    logic MemAccM;                              // Real load/store/AMO that may access memory
+    logic TranslateM;                           // ALUOutM is a virtual address
+    logic DTLBHit, DTLBPageFault, DTLBMissM;
+    logic [33:0] DTLBPAddr;
+    logic [PA_W-1:0] PAddrM;                    // Physical data address
+    logic DataPageM;                            // Data page fault
+    logic PtwFreeM;                             // No memory instruction or FENCE.I in MEM
+    logic PtwReadEn, PtwAddrFault;
+    logic [33:0] PtwAddr;
+    logic RefillD, FaultD, FaultAccD;
     logic IsLrM, IsScM, IsRmwM;                 // Which atomic is in MEM
     logic ScOkM;                                // SC holds a matching reservation
     logic CacheReadEnM, CacheWriteEnM;          // D-cache access of this cycle
@@ -166,7 +217,7 @@ module memory_stage
     logic [DATA_WIDTH-1:0] StoreSrcM;           // Store data before lane replication
     logic [DATA_WIDTH-1:0] ResultDataM;         // Value loaded into ReadDataW
     logic ResValid;                             // Reservation valid
-    logic [DATA_WIDTH-1:0] ResAddr;             // Reserved address
+    logic [PA_W-1:0] ResAddr;                   // Reserved physical address
     logic AmoWritePhase;                        // AMO* read half done, write next
     logic AtomicDone;                           // SC / AMO* done, waiting for MEM/WB
     logic [DATA_WIDTH-1:0] AtomicResult;        // AMO* old value / SC status
@@ -174,11 +225,94 @@ module memory_stage
     fence_state_t FenceState;
     logic CPUFlushAll, CPUFlushDone;
 
+    // ─── Data translation (DTLB) ──────────────────────────────────────────────
+    tlb #(.DATA_WIDTH(DATA_WIDTH)) DTLB
+    (
+        .clk(clk),
+        .rst(rst),
+        .VAddr(ALUOutM),
+        .IsFetch(1'b0),
+        .IsStore(MemWriteM),
+        .Mode(DataMode),
+        .Sum(MStatusSUM),
+        .Mxr(MStatusMXR),
+        .TLBHit(DTLBHit),
+        .PAddr(DTLBPAddr),
+        .PageFault(DTLBPageFault),
+        .RefillEn(RefillD),
+        .RefillVPN(RefillVPN),
+        .RefillPPN(RefillPPN),
+        .RefillMega(RefillMega),
+        .RefillFlags(RefillFlags),
+        .FlushAll(TLBFlush)
+    );
+
+    assign AccessM    = !TrapPendingM;
+    assign MemAccM    = ValidM && (MemReadM || MemWriteM) && AccessM;
+    assign TranslateM = SatpMode && (DataMode != MachineMode);
+    assign PAddrM     = TranslateM ? PA_W'(DTLBPAddr) : PA_W'($unsigned(ALUOutM));
+    assign DTLBMissM  = MemAccM && TranslateM && !DTLBHit && !FaultD;
+    assign PtwFreeM   = !(ValidM && (MemReadM || MemWriteM || FenceIM));
+    assign ITLBWaitF  = ITLBMissF && !PtwFreeM;
+
+    // ─── Page-table walker (owns the D-cache port and the PMP while busy) ────
+    ptw #(.DATA_WIDTH(DATA_WIDTH)) PTW
+    (
+        .clk(clk),
+        .rst(rst),
+        .ReqI(ITLBMissF && PtwFreeM),
+        .ReqD(DTLBMissM),
+        .VAddrI(VAddrI),
+        .VAddrD(ALUOutM),
+        .SatpPpn(SatpPpn),
+        .PtwReadEn(PtwReadEn),
+        .PtwAddr(PtwAddr),
+        .PtwAddrFault(PtwAddrFault),
+        .PtwReadDone(CacheHitC),
+        .PtwReadData(ReadDataM[31:0]),             // Sv32 PTE (RV64 never walks)
+        .RefillI(RefillI),
+        .RefillD(RefillD),
+        .RefillVPN(RefillVPN),
+        .RefillPPN(RefillPPN),
+        .RefillMega(RefillMega),
+        .RefillFlags(RefillFlags),
+        .FaultI(FaultI),
+        .FaultAccI(FaultAccI),
+        .FaultD(FaultD),
+        .FaultAccD(FaultAccD),
+        .FaultClearI(FaultClearI),
+        .FaultClearD(!StallW),                     // StallW = StallM: the M instruction commits
+        .PTWBusy(PTWBusy)
+    );
+
+    // ─── Data PMP: the M access, or a PTE read (S-mode 4-byte load) ──────────
+    pmp #(.DATA_WIDTH(DATA_WIDTH)) DataPmp
+    (
+        .PAddr(PTWBusy ? PMP_PA_W'(PtwAddr) : PMP_PA_W'(PAddrM)),
+        .Double(!PTWBusy && (load_store_t'(funct3M) == D)),
+        .IsFetch(1'b0),
+        .IsStore(!PTWBusy && MemWriteM),
+        .Mode(PTWBusy ? SupervisorMode : DataMode),
+        .PmpCfg(PmpCfg),
+        .PmpAddr(PmpAddr),
+        .Allow(DataPmpAllow)
+    );
+    assign PtwAddrFault = !DataPmpAllow || (PtwAddr >> ADDR_WIDTH) != 0;
+
+    // A walk fault or a page fault beats the PMP/RAM check of the final address (Spike order)
+    assign DataPageM     = MemAccM && ((TranslateM && DTLBHit && DTLBPageFault) || (FaultD && !FaultAccD));
+    assign DataExcM      = DataPageM ||
+                           (MemAccM && ((FaultD && FaultAccD) ||
+                                        ((!TranslateM || DTLBHit) && (!DataPmpAllow || (PAddrM >> ADDR_WIDTH) != 0))));
+    assign DataExcCauseM = MemWriteM ? (DataPageM ? StorePageFault : StoreAccessFault)
+                                     : (DataPageM ? LoadPageFault : LoadAccessFault);
+    assign AccessOkM     = AccessM && !DataExcM && !DTLBMissM;
+
     // ─── FENCE.I: write back data before invalidating instructions ────────────
-    assign CPUFlushAll = ValidM && FenceIM && (FenceState == FENCE_IDLE);
+    assign CPUFlushAll = AccessM && ValidM && FenceIM && (FenceState == FENCE_IDLE);
     assign CPUInvalidateAll = (FenceState == FENCE_FLUSH) && CPUFlushDone;
     assign FenceIRestartM = (FenceState == FENCE_INVALIDATE) && CPUInvalidateDone;
-    assign FenceIBusyM = ValidM && FenceIM && !FenceIRestartM;
+    assign FenceIBusyM = AccessM && ValidM && FenceIM && !FenceIRestartM;
 
     always_ff @(posedge clk or negedge rst)
     begin
@@ -239,15 +373,15 @@ module memory_stage
     // ─── A extension: access control ─────────────────────────────────────────
     always_comb
     begin
-        IsLrM = AmoM && (AmoOpM == AMO_LR); // Load-Reserved instruction
-        IsScM = AmoM && (AmoOpM == AMO_SC); // Store-Conditional instruction
-        IsRmwM = AmoM && !IsLrM && !IsScM; // Read-Modify-Write AMO* instruction
-        ScOkM = ResValid && (ResAddr == ALUOutM);
+        IsLrM = AccessOkM && AmoM && (AmoOpM == AMO_LR); // Load-Reserved instruction
+        IsScM = AccessOkM && AmoM && (AmoOpM == AMO_SC); // Store-Conditional instruction
+        IsRmwM = AccessOkM && AmoM && !IsLrM && !IsScM; // Read-Modify-Write AMO* instruction
+        ScOkM = ResValid && (ResAddr == PAddrM);                  // Spike reserves the PA
 
         // AMO* reads first, then writes; a failed SC does not write; nothing
         // touches the cache again once an SC / AMO* is done.
-        CacheReadEnM = MemReadM && !AtomicDone && !(IsRmwM && AmoWritePhase);
-        CacheWriteEnM = MemWriteM && !AtomicDone &&
+        CacheReadEnM = AccessOkM && MemReadM && !AtomicDone && !(IsRmwM && AmoWritePhase);
+        CacheWriteEnM = AccessOkM && MemWriteM && !AtomicDone &&
                         (IsRmwM ? AmoWritePhase : (!IsScM || ScOkM));
 
         RmwReadDoneM = IsRmwM && !AtomicDone && !AmoWritePhase && CacheHitC;
@@ -300,7 +434,7 @@ module memory_stage
             if (IsLrM && CacheHitC)
             begin
                 ResValid <= 1'b1;
-                ResAddr <= ALUOutM;
+                ResAddr <= PAddrM;
             end
             else if (IsScM && AtomicDoneNowM)
             begin
@@ -331,11 +465,11 @@ module memory_stage
                     
         .clk(clk),
         .rst(rst),
-        .CPUAddr(ALUOutM[ADDR_WIDTH-1:0]), 
+        .CPUAddr(PTWBusy ? PtwAddr[ADDR_WIDTH-1:0] : PAddrM[ADDR_WIDTH-1:0]),
         .CPUWriteData(StoreDataM),
         .CPUByteEn(ByteEnM),
         .CPUWriteEn(CacheWriteEnM),
-        .CPUReadEn(CacheReadEnM),
+        .CPUReadEn(PTWBusy ? PtwReadEn : CacheReadEnM),
         .CPUFlushAll(CPUFlushAll),
         .CPUFlushDone(CPUFlushDone),
         .CPUInvalidateAll(1'b0),
@@ -374,6 +508,27 @@ module memory_stage
     always_ff @(posedge clk or negedge rst)
     begin
         if (!rst)
+        begin
+            ValidW <= 1'b0;
+            ReadDataW <= '0;
+            RegWriteW <= 1'b0;
+            SelectorW <= ALUToReg;
+            RdW <= zero;
+            ALUOutW <= '0;
+            PCPlus4W <= '0;
+            CsrOutW <= '0;
+            RdFW <= f0;
+            OverflowW <= 1'b0;
+            UnderflowW <= 1'b0;
+            NaNW <= 1'b0;
+            InfW <= 1'b0;
+            ZeroW <= 1'b0;
+            InvalidDivW <= 1'b0;
+            FPUOutW <= '0;
+            MoveOperationW <= FPUToFPU;
+            FPURegWriteW <= 1'b0;
+        end
+        else if (FlushW)
         begin
             ValidW <= 1'b0;
             ReadDataW <= '0;

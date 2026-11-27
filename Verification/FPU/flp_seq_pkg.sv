@@ -58,9 +58,12 @@ package flp_seq_pkg;
                 return 0;
             // Uniform random bits rarely hit the IEEE corner cases, so a
             // share of the operands is drawn from them on purpose.
-            if($urandom_range(0, 99) < 30) item.InA = corner_value();
-            if($urandom_range(0, 99) < 30) item.InB = corner_value();
-            if($urandom_range(0, 99) < 10) item.InB = item.InA ^ $urandom_range(0, 3);   // near-equal
+            if($urandom_range(0, 99) < 30)
+                item.InA = corner_value();
+            if($urandom_range(0, 99) < 30)
+                item.InB = corner_value();
+            if($urandom_range(0, 99) < 10)
+                item.InB = item.InA ^ $urandom_range(0, 3);   // near-equal
             // Binade edge (D33): a power of two minus/plus a much smaller
             // operand (exponent gap 20..30). An effective subtraction then
             // renormalises one bit left, so the aligned guard/round bits decide
@@ -70,7 +73,8 @@ package flp_seq_pkg;
                 int unsigned e = $urandom_range(40, 220);
                 item.InA = {1'($urandom), 8'(e), 23'h0};
                 item.InB = {1'($urandom), 8'(e - $urandom_range(20, 30)), 23'($urandom)};
-                if($urandom_range(0, 1)) {item.InA, item.InB} = {item.InB, item.InA};
+                if($urandom_range(0, 1))
+                    {item.InA, item.InB} = {item.InB, item.InA};
             end
             return 1;
         endfunction:randomize_item

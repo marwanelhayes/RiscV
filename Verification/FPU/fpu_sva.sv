@@ -16,7 +16,8 @@ module fpu_sva #(parameter int WIDTH = 32) (
     input logic hold, busy, done, req_accept, req_complete,
     input logic [WIDTH-1:0] Result
 );
-    default clocking @(posedge clk); endclocking
+    default clocking @(posedge clk);
+    endclocking
     default disable iff ($sampled(rst) !== 1'b1);   // reset as the flops saw it at this edge
 
     a_accept: assert property (req_accept |=> busy && !done)

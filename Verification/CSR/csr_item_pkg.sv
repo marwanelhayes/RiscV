@@ -5,7 +5,7 @@
 //
 // Stimulus covers every implemented CSR, a few unknown addresses (illegal),
 // all six CSR operations, synchronous exceptions, MRET, WFI and the interrupt
-// lines, with Commit (the EX instruction advances) mostly high. MTime is a
+// lines, with Commit (the M instruction advances) mostly high. MTime is a
 // new random 64-bit value every cycle. MRET with the reset MPP (U) enters
 // U-mode; any trap returns to M, so both modes are exercised.
 // =============================================================================
@@ -26,7 +26,8 @@ package csr_item_pkg;
         rand logic                        rst;
         rand csr_t                         CsrOperation;
         rand gpr_t                         Rs;
-        rand traps_t                       Traps;
+        rand logic                         ExcValid;
+        rand logic [4:0]                   ExcCause;   // Raw stimulus includes the legacy cause-10 test
         rand logic                         mret;
         rand logic                         sret;
         rand logic [FINAL_DATA_WIDTH-1:0]  PC;
@@ -35,6 +36,7 @@ package csr_item_pkg;
         rand logic [FINAL_DATA_WIDTH-1:0]  CsrIn;
         rand logic                         Commit;
         rand logic                         Wfi;
+        rand logic                         SfenceVma;
         rand logic                         FpOp;
         rand logic                         FpRegWrite;
         rand logic [63:0]                  MTime;
@@ -47,9 +49,13 @@ package csr_item_pkg;
         logic [FINAL_DATA_WIDTH-1:0]       CsrOut;
         logic                              TrapIsSet;
         logic                              TrapTaken;
+        logic                              InterruptPending;
         round_mode_t                       RoundingMode;
         priv_mode_t                        PrivMode;
+        priv_mode_t                        DataMode;
         logic                              WfiStall;
+        logic                              SatpMode, MStatusSUM, MStatusMXR, TLBFlush;
+        logic [21:0]                       SatpPpn;
 
         bit chk_csrout = 1;     // CsrOut is predictable (not a cycle-counter read)
 
@@ -64,14 +70,15 @@ package csr_item_pkg;
         // instruction or a trapping one
         constraint DirectedTraffic
         {
-            Traps dist {NoTraps := 80, [InstructionAddressMisalignedOrUserSoftwareInterrupt:EcallMOrMachineExternalInterrupt] :/ 20};
-            $countones(Traps) <= 1;
-            $countones({CsrAccess, mret, sret, Wfi, FpOp}) <= 1;
-            (Traps != NoTraps) -> !(CsrAccess || mret || sret || Wfi || FpOp);
+            ExcValid dist {0 := 80, 1 := 20};
+            ExcCause inside {[0:11], InstrPageFault, LoadPageFault, StorePageFault};
+            $countones({CsrAccess, mret, sret, Wfi, FpOp, SfenceVma}) <= 1;
+            ExcValid -> !(CsrAccess || mret || sret || Wfi || FpOp || SfenceVma);
             FpRegWrite -> FpOp;
             mret dist {0:=92, 1:=8};
             sret dist {0:=94, 1:=6};
             Wfi dist {0:=95, 1:=5};
+            SfenceVma dist {0:=94, 1:=6};
             FpOp dist {0:=92, 1:=8};
             FpRegWrite dist {0:=30, 1:=70};
             CsrAccess dist {0:=40, 1:=60};
@@ -82,10 +89,10 @@ package csr_item_pkg;
                 [fflags:fcsr] :/ 6, mstatus := 8, misa := 2, medeleg := 3, mideleg := 3, mie := 6, mtvec := 6,
                 mscratch := 6, mepc := 6, mcause := 6, mtval := 6, mip := 3, mstatush := 1, mcycle := 2,
                 minstret := 4, mcycleh := 1, minstreth := 3, cycle := 2, instret := 3, cycleh := 1, instreth := 1,
-                mcounteren := 6, menvcfg := 1, menvcfgh := 1, time_csr := 3, timeh_csr := 2,
+                mcounteren := 6, menvcfg := 2, menvcfgh := 1, time_csr := 3, timeh_csr := 2,
                 mvendorid := 1, marchid := 1, mimpid := 1, mhartid := 1,
-                sstatus := 6, sie := 4, stvec := 4, scounteren := 4, senvcfg := 1, sscratch := 4,
-                sepc := 4, scause := 4, stval := 4, sip := 4, satp := 1, medelegh := 1
+                sstatus := 6, sie := 4, stvec := 4, scounteren := 4, senvcfg := 2, sscratch := 4,
+                sepc := 4, scause := 4, stval := 4, sip := 4, satp := 3, medelegh := 1, pmpcfg0 := 3, pmpaddr0 := 3
             };
         }
         // A rand enum only takes its named values, so CSR numbers csr_index_t
@@ -96,10 +103,16 @@ package csr_item_pkg;
         constraint RawCsr
         {
             raw_csr dist {0:=88, 1:=12};
-            raw_index inside {12'hB03, 12'hB1F, 12'h323, 12'h320, 12'h7C0, 12'h5A8, 12'h10B, 12'h200};
+            raw_index dist {
+                12'hB03 := 2, 12'hB1F := 2, 12'h323 := 2, 12'h320 := 2,
+                12'h7C0 := 2, 12'h5A8 := 2, 12'h10B := 2, 12'h200 := 2,
+                [12'h3A0:12'h3A3] :/ 4, [12'h3B0:12'h3BF] :/ 8,
+                12'h3A4 := 1, 12'h3AE := 1, 12'h3C0 := 1, 12'h3EF := 1, 12'h747 := 1, 12'h757 := 1
+            };
         }
         function void post_randomize();
-            if(raw_csr) CsrIndex = csr_index_t'(raw_index);
+            if(raw_csr)
+                CsrIndex = csr_index_t'(raw_index);
         endfunction
         constraint InterruptDistribution
         {
@@ -111,10 +124,10 @@ package csr_item_pkg;
         constraint Alignment { PC[1:0] == 2'b00; }
 
         virtual function string convert2str();
-            return $sformatf("\tInputs: rst = %0d | Commit = %0d | CsrOp = %s | Rs = %s | Traps = %s | mret = %0d | PC = %0h | Addr = %0h | CsrAccess = %0d | CsrIn = %0h | Wfi = %0d | MTime = %0h | TI = %0d | EI = %0d | SI = %0d | CsrIdx = %s
-            Outputs: CsrOutPC = %0h | CsrOut = %0h | TrapIsSet = %0d | TrapTaken = %0d | RoundingMode = %s | PrivMode = %s | WfiStall = %0d",
-            rst,Commit,CsrOperation.name(),Rs.name(),Traps.name(),mret,PC,Address,CsrAccess,CsrIn,Wfi,MTime,TimerInterrupt,ExternalInterrupt,SoftwareInterrupt,CsrIndex.name(),
-            CsrOutPC,CsrOut,TrapIsSet,TrapTaken,RoundingMode.name(),PrivMode.name(),WfiStall);
+            return $sformatf("\tInputs: rst = %0d | Commit = %0d | CsrOp = %s | Rs = %s | ExcValid = %0d | ExcCause = %0d | mret = %0d | PC = %0h | Addr = %0h | CsrAccess = %0d | CsrIn = %0h | Wfi = %0d | MTime = %0h | TI = %0d | EI = %0d | SI = %0d | CsrIdx = %s
+            Outputs: CsrOutPC = %0h | CsrOut = %0h | TrapIsSet = %0d | TrapTaken = %0d | InterruptPending = %0d | RoundingMode = %s | PrivMode = %s | WfiStall = %0d",
+            rst,Commit,CsrOperation.name(),Rs.name(),ExcValid,ExcCause,mret,PC,Address,CsrAccess,CsrIn,Wfi,MTime,TimerInterrupt,ExternalInterrupt,SoftwareInterrupt,CsrIndex.name(),
+            CsrOutPC,CsrOut,TrapIsSet,TrapTaken,InterruptPending,RoundingMode.name(),PrivMode.name(),WfiStall);
         endfunction: convert2str
 
         function bit chk(string name, logic [63:0] act, logic [63:0] exp);
@@ -137,10 +150,17 @@ package csr_item_pkg;
             end
             ok = super.do_compare(rhs, comparer);
             ok &= chk("TrapIsSet", TrapIsSet, e.TrapIsSet) & chk("TrapTaken", TrapTaken, e.TrapTaken);
+            ok &= chk("InterruptPending", InterruptPending, e.InterruptPending);
             ok &= chk("RoundingMode", RoundingMode, e.RoundingMode);
             ok &= chk("PrivMode", PrivMode, e.PrivMode) & chk("WfiStall", WfiStall, e.WfiStall);
-            if(e.TrapIsSet) ok &= chk("CsrOutPC", CsrOutPC, e.CsrOutPC);
-            if(e.chk_csrout) ok &= chk("CsrOut", CsrOut, e.CsrOut);
+            ok &= chk("DataMode", DataMode, e.DataMode);
+            ok &= chk("TLBFlush", TLBFlush, e.TLBFlush);
+            ok &= chk("SatpMode", SatpMode, e.SatpMode) & chk("SatpPpn", SatpPpn, e.SatpPpn);
+            ok &= chk("MStatusSUM", MStatusSUM, e.MStatusSUM) & chk("MStatusMXR", MStatusMXR, e.MStatusMXR);
+            if(e.TrapIsSet)
+                ok &= chk("CsrOutPC", CsrOutPC, e.CsrOutPC);
+            if(e.chk_csrout)
+                ok &= chk("CsrOut", CsrOut, e.CsrOut);
             return ok;
         endfunction:do_compare
 
@@ -157,9 +177,16 @@ package csr_item_pkg;
             this.CsrOut = o.CsrOut;
             this.TrapIsSet = o.TrapIsSet;
             this.TrapTaken = o.TrapTaken;
+            this.InterruptPending = o.InterruptPending;
             this.RoundingMode = o.RoundingMode;
             this.PrivMode = o.PrivMode;
+            this.DataMode = o.DataMode;
             this.WfiStall = o.WfiStall;
+            this.TLBFlush = o.TLBFlush;
+            this.SatpMode = o.SatpMode;
+            this.SatpPpn = o.SatpPpn;
+            this.MStatusSUM = o.MStatusSUM;
+            this.MStatusMXR = o.MStatusMXR;
             this.chk_csrout = o.chk_csrout;
         endfunction:do_copy
 
@@ -173,7 +200,8 @@ package csr_item_pkg;
             this.rst = o.rst;
             this.CsrOperation = o.CsrOperation;
             this.Rs = o.Rs;
-            this.Traps = o.Traps;
+            this.ExcValid = o.ExcValid;
+            this.ExcCause = o.ExcCause;
             this.mret = o.mret;
             this.sret = o.sret;
             this.PC = o.PC;
@@ -182,6 +210,7 @@ package csr_item_pkg;
             this.CsrIn = o.CsrIn;
             this.Commit = o.Commit;
             this.Wfi = o.Wfi;
+            this.SfenceVma = o.SfenceVma;
             this.FpOp = o.FpOp;
             this.FpRegWrite = o.FpRegWrite;
             this.MTime = o.MTime;

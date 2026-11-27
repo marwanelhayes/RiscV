@@ -69,22 +69,25 @@ package csr_subscriber_pkg;
             TrapTaken_cg: coverpoint sub_item.TrapTaken iff(sub_item.rst) { bins no = {0}; bins yes = {1}; }
             Commit_cg: coverpoint sub_item.Commit iff(sub_item.rst)       { bins no = {0}; bins yes = {1}; }
 
-            // Trap cause stimulus (all thirteen encodings).
-            Traps_cg: coverpoint sub_item.Traps iff(sub_item.rst)
+            // Code 10 remains in the unit stimulus. An invalid exception samples as -1.
+            Traps_cg: coverpoint (sub_item.ExcValid ? int'(sub_item.ExcCause) : -1) iff(sub_item.rst)
             {
-                bins no_trap                  = {NoTraps};
-                bins instr_addr_misaligned    = {InstructionAddressMisalignedOrUserSoftwareInterrupt};
-                bins instr_access_fault       = {InstructionAccessFaultOrSupervisorSoftwareInterrupt};
-                bins illegal_instruction      = {IllegalInstructionOrHypervisorSoftwareInterrupt};
-                bins breakpoint               = {BreakpointOrMachineSoftwareInterrupt};
-                bins load_addr_misaligned     = {LoadAddressMisalignedOrUserSoftwareInterrupt};
-                bins load_access_fault        = {LoadAddressFaultOrSupervisorTimerInterrupt};
-                bins store_addr_misaligned    = {StoreAddressMisalignedOrHyperVisorTimerInterrupt};
-                bins store_access_fault       = {StoreAddressFaultOrMachineTimerInterrupt};
-                bins ecall_u                  = {EcallUOrUserExternalInterrupt};
-                bins ecall_s                  = {EcallSOrSupervisorExternalInterrupt};
-                bins ecall_h                  = {EcallHOrHypervisorExternalInterrupt};
-                bins ecall_m                  = {EcallMOrMachineExternalInterrupt};
+                bins no_trap                  = {-1};
+                bins instr_addr_misaligned    = {InstrAddrMisaligned};
+                bins instr_access_fault       = {InstrAccessFault};
+                bins illegal_instruction      = {IllegalInstr};
+                bins breakpoint               = {Breakpoint};
+                bins load_addr_misaligned     = {LoadAddrMisaligned};
+                bins load_access_fault        = {LoadAccessFault};
+                bins store_addr_misaligned    = {StoreAddrMisaligned};
+                bins store_access_fault       = {StoreAccessFault};
+                bins ecall_u                  = {EcallU};
+                bins ecall_s                  = {EcallS};
+                bins ecall_h                  = {10};
+                bins ecall_m                  = {EcallM};
+                bins instr_page_fault         = {InstrPageFault};
+                bins load_page_fault          = {LoadPageFault};
+                bins store_page_fault         = {StorePageFault};
             }
 
             // Machine return.
@@ -103,6 +106,14 @@ package csr_subscriber_pkg;
             Wfi_cg:      coverpoint sub_item.Wfi iff(sub_item.rst)      { bins no = {0}; bins yes = {1}; }
             PrivMode_cg: coverpoint sub_item.PrivMode iff(sub_item.rst) { bins u = {UserMode}; bins s = {SupervisorMode}; bins m = {MachineMode}; }
             WfiStall_cg: coverpoint sub_item.WfiStall iff(sub_item.rst) { bins no = {0}; bins yes = {1}; }
+
+            // B5.3: SFENCE.VMA, the TLB flush, satp / SUM / MXR outputs and the MPRV-effective mode
+            SfenceVma_cg: coverpoint sub_item.SfenceVma iff(sub_item.rst)   { bins no = {0}; bins yes = {1}; }
+            TLBFlush_cg:  coverpoint sub_item.TLBFlush iff(sub_item.rst)    { bins no = {0}; bins yes = {1}; }
+            SatpMode_cg:  coverpoint sub_item.SatpMode iff(sub_item.rst)    { bins bare = {0}; bins sv32 = {[0:1]} with (item == 1 && FINAL_DATA_WIDTH == 32); }   // Bare only on RV64
+            MStatusSUM_cg: coverpoint sub_item.MStatusSUM iff(sub_item.rst) { bins no = {0}; bins yes = {[0:1]} with (item == 1 && FINAL_DATA_WIDTH == 32); }
+            MStatusMXR_cg: coverpoint sub_item.MStatusMXR iff(sub_item.rst) { bins no = {0}; bins yes = {[0:1]} with (item == 1 && FINAL_DATA_WIDTH == 32); }
+            DataMode_cg:  coverpoint sub_item.DataMode iff(sub_item.rst)    { bins u = {UserMode}; bins s = {SupervisorMode}; bins m = {MachineMode}; }
 
             // Interrupt request lines.
             TimerInterrupt_cg: coverpoint sub_item.TimerInterrupt iff(sub_item.rst)
@@ -144,7 +155,7 @@ package csr_subscriber_pkg;
             CsrOp_x_CsrIndex_cx: cross CsrOperation_cg, CsrIndex_cg;
 
             // Trap cause vs machine-return. mret is forced low whenever a trap is
-            // present (DirectedTraffic), so only NoTraps pairs with mret==1.
+            // present (DirectedTraffic), so only no_trap pairs with mret==1.
             Traps_x_mret_cx: cross Traps_cg, mret_cg
             {
                 ignore_bins trap_with_mret = binsof(mret_cg.mret) && (!binsof(Traps_cg.no_trap));

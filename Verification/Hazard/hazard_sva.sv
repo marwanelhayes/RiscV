@@ -13,11 +13,13 @@ import shared_pkg::*;
 
 module hazard_sva (
     input logic StallF, StallD, StallE, StallM, StallW, FlushD, FlushE, FlushM,
-    input logic FPUValidE, FPUDoneE, ICacheHit, DCacheHit, FenceIBusyM, FenceIFlush, WfiStallE
+    input logic TrapTakenM, SerializeM, FlushW,
+    input logic FPUValidE, FPUDoneE, ICacheHit, DCacheHit, FenceIBusyM, FenceIFlush, WfiStallE,
+    input logic PTWBusy, ITLBWaitF
 );
     always_comb
         if (!$isunknown({StallF, StallD, StallE, StallM, StallW, FlushD, FlushE, FlushM,
-                         FPUValidE, FPUDoneE, ICacheHit, DCacheHit, FenceIBusyM, FenceIFlush, WfiStallE}))
+                         FPUValidE, FPUDoneE, ICacheHit, DCacheHit, FenceIBusyM, FenceIFlush, WfiStallE, PTWBusy, ITLBWaitF}))
         begin
             a_chain: assert final (StallF == StallD && (StallE -> StallD) && (StallM -> StallE) && StallW == StallM)
                 else uvm_report_error("SVA_HAZARD", "stall chain broken");
@@ -33,16 +35,27 @@ module hazard_sva (
                 else uvm_report_error("SVA_HAZARD", "FENCE.I maintenance did not freeze the pipeline");
             a_fence_flush: assert final (FenceIFlush -> (FlushD && FlushE))
                 else uvm_report_error("SVA_HAZARD", "FENCE.I did not flush younger instructions");
-            // WFI wait holds F/D/E; M gets a bubble, unless a freeze holds M
-            // (no trap can coincide: a redirect needs E to advance)
+            a_trap_squash: assert final (TrapTakenM -> (FlushW && FlushM && FlushE && FlushD))
+                else uvm_report_error("SVA_HAZARD", "trap did not squash M and younger instructions");
+            a_serialize: assert final (SerializeM -> (FlushD && FlushE && FlushM && !FlushW))
+                else uvm_report_error("SVA_HAZARD", "serialize did not retire M and squash younger instructions");
+            // WFI wait holds F/D/E and bubbles M unless a freeze holds M.
             a_wfi_hold: assert final (WfiStallE -> (StallF && StallD && StallE))
                 else uvm_report_error("SVA_HAZARD", "WFI wait did not hold F/D/E");
             a_wfi_bubble: assert final (WfiStallE -> (FlushM == !StallM))
                 else uvm_report_error("SVA_HAZARD", "WFI wait: bubble into M wrong (or M bubbled while frozen)");
 
+            // B5.3: a page-table walk freezes everything; an I-walk waiting for the port holds F/D.
+            a_ptw_freeze: assert final (PTWBusy -> StallW)
+                else uvm_report_error("SVA_HAZARD", "page-table walk did not freeze the pipeline");
+            a_itlb_wait: assert final (ITLBWaitF -> (StallF && StallD))
+                else uvm_report_error("SVA_HAZARD", "I-walk wait did not hold F/D");
+
             // Covers: an immediate cover of "a -> b" would count every cycle
             // (it is true whenever a is false), so each one covers a && b,
             // the case where the assertion above actually checked something.
+            a_trap_squash_cover:  cover final (TrapTakenM && FlushW && FlushM && FlushE && FlushD);
+            a_serialize_cover:    cover final (SerializeM && FlushD && FlushE && FlushM && !FlushW);
             a_chain_cover:       cover final (StallD && StallE && StallM && StallW);
             a_bubble_e_cover:    cover final (StallD && !StallE && FlushE);
             a_bubble_m_cover:    cover final (StallE && !StallM && FlushM);
@@ -50,6 +63,8 @@ module hazard_sva (
             a_miss_freeze_cover: cover final ((!ICacheHit || !DCacheHit) && StallW);
             a_fence_freeze_cover: cover final (FenceIBusyM && StallW);
             a_fence_flush_cover: cover final (FenceIFlush && FlushD && FlushE);
+            a_ptw_freeze_cover:  cover final (PTWBusy && StallW);
+            a_itlb_wait_cover:   cover final (ITLBWaitF && StallF && StallD);
             a_wfi_hold_cover:    cover final (WfiStallE && StallE && !StallM && FlushM);
             a_wfi_freeze_cover:  cover final (WfiStallE && StallM && !FlushM);
         end

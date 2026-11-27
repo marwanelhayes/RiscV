@@ -30,9 +30,12 @@ package flp_subscriber_pkg;
             logic [FINAL_FLP_FRAC_BITS-1:0] frac;
             exp  = v[FINAL_FLP_WIDTH-2 -: FINAL_FLP_EXP_BITS];
             frac = v[FINAL_FLP_FRAC_BITS-1:0];
-            if(exp == 0)                  classify = (frac == 0) ? FP_ZERO : FP_DENORM;
-            else if(&exp)                 classify = (frac == 0) ? FP_INF  : FP_NAN;
-            else                          classify = FP_NORMAL;
+            if(exp == 0)
+                classify = (frac == 0) ? FP_ZERO : FP_DENORM;
+            else if(&exp)
+                classify = (frac == 0) ? FP_INF  : FP_NAN;
+            else
+                classify = FP_NORMAL;
         endfunction
 
         // ── Functional coverage model ────────────────────────────────────────
