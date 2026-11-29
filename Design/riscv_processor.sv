@@ -24,14 +24,14 @@ module riscv_processor
 #(
     parameter int   DATA_WIDTH = FINAL_DATA_WIDTH,   // XLEN: 32 or 64
     parameter int   ADDR_WIDTH = FINAL_ADDR_WIDTH,   // Physical address width
-    parameter int   ALU_SUB_CONTROL_WIDTH = 2,
-    parameter int   STAGES = 4,
-    parameter int   CACHE_TOTAL_LINES  = 32,                          
-    parameter int   CACHE_WAY          = 1,                          
-    parameter int   CACHE_LINE_WORDS   = 4,                           
-    parameter bit   ICACHE_READ_ONLY    = 1'b1,
-    parameter bit   DCACHE_READ_ONLY    = 1'b0,                         
-    parameter int   CACHE_AXI_SIZE     = 4
+    parameter int   ALU_SUB_CONTROL_WIDTH = FINAL_ALU_SUB_CONTROL_WIDTH,
+    parameter int   STAGES = FINAL_FPU_STAGES,
+    parameter int   CACHE_TOTAL_LINES  = shared_pkg::CACHE_TOTAL_LINES,                          
+    parameter int   CACHE_WAY          = shared_pkg::CACHE_WAY,                          
+    parameter int   CACHE_LINE_WORDS   = shared_pkg::CACHE_LINE_WORDS,                           
+    parameter bit   ICACHE_READ_ONLY    = shared_pkg::ICACHE_READ_ONLY,
+    parameter bit   DCACHE_READ_ONLY    = shared_pkg::DCACHE_READ_ONLY,                         
+    parameter int   CACHE_AXI_SIZE     = shared_pkg::CACHE_AXI_SIZE
 )
 (
     // ─── Clock and reset ───────────────────────────────────────────────────────
@@ -259,14 +259,21 @@ module riscv_processor
     wire [7:0] PmpCfg [PMP_ENTRIES];
     wire [PMP_ADDR_W-1:0] PmpAddr [PMP_ENTRIES];
     wire SerializeM;
-    wire SatpMode, MStatusSUM, MStatusMXR, TLBFlush;   // Translation controls (csr_file)
-    wire [21:0] SatpPpn;
+    vm_mode_t SatpMode;                               // Translation controls (csr_file)
+    wire [MMU_ASID_W-1:0] SatpAsid;
+    wire [MMU_PPN_W-1:0] SatpPpn;
+    wire MStatusSUM, MStatusMXR;
+    wire TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid;    // TLB flush request (csr_file)
+    wire [MMU_VPN_W-1:0] TLBFlushVPN;
+    wire [MMU_ASID_W-1:0] TLBFlushAsid;
     wire ITLBMissF, ITLBWaitF, FaultClearI;           // Fetch-side walk handshake
     wire PTWBusy;                                     // Walk freezes the pipeline
-    wire RefillI, RefillMega, FaultI, FaultAccI;      // Walker → ITLB
-    wire [19:0] RefillVPN;
-    wire [21:0] RefillPPN;
-    wire [5:0] RefillFlags;
+    wire RefillI, FaultI, FaultAccI;                  // Walker → ITLB
+    wire [MMU_VPN_W-1:0] RefillVPN;
+    wire [MMU_PPN_W-1:0] RefillPPN;
+    wire [2:0] RefillLevel;
+    wire [6:0] RefillFlags;
+    wire [MMU_ASID_W-1:0] RefillAsid;
     wire RestartM;
     wire TrapIsSet;                           // Trap/MRET redirect this cycle
     wire [DATA_WIDTH-1:0] CsrOutPC;           // Trap vector or mepc
@@ -287,14 +294,20 @@ module riscv_processor
         .PmpCfg(PmpCfg),
         .PmpAddr(PmpAddr),
         .SatpMode(SatpMode),
+        .SatpAsid(SatpAsid),
         .MStatusSUM(MStatusSUM),
         .MStatusMXR(MStatusMXR),
         .TLBFlush(TLBFlush),
+        .TLBFlushAnyVA(TLBFlushAnyVA),
+        .TLBFlushAnyAsid(TLBFlushAnyAsid),
+        .TLBFlushVPN(TLBFlushVPN),
+        .TLBFlushAsid(TLBFlushAsid),
         .RefillI(RefillI),
         .RefillVPN(RefillVPN),
         .RefillPPN(RefillPPN),
-        .RefillMega(RefillMega),
+        .RefillLevel(RefillLevel),
         .RefillFlags(RefillFlags),
+        .RefillAsid(RefillAsid),
         .FaultI(FaultI),
         .FaultAccI(FaultAccI),
         .ITLBMissF(ITLBMissF),
@@ -342,7 +355,7 @@ module riscv_processor
     );
 
     // ─── riscv_processor: decode_stage ─────────────────────────────────────────
-    decode_stage #(.DATA_WIDTH(DATA_WIDTH),.ADDR_WIDTH(ADDR_WIDTH),.ALU_SUB_CONTROL_WIDTH(ALU_SUB_CONTROL_WIDTH)) 
+    decode_stage #(.DATA_WIDTH(DATA_WIDTH),.ADDR_WIDTH(ADDR_WIDTH),.ALU_SUB_CONTROL_WIDTH(ALU_SUB_CONTROL_WIDTH),.FLP_WIDTH(FINAL_FLP_WIDTH)) 
     Decode
     (
         .clk(clk),
@@ -411,7 +424,7 @@ module riscv_processor
     );
 
     // ─── riscv_processor: execute_stage ───────────────────────────────────────
-    execute_stage #(.DATA_WIDTH(DATA_WIDTH),.ADDR_WIDTH(ADDR_WIDTH),.ALU_SUB_CONTROL_WIDTH(ALU_SUB_CONTROL_WIDTH),.STAGES(STAGES)) 
+    execute_stage #(.DATA_WIDTH(DATA_WIDTH),.ADDR_WIDTH(ADDR_WIDTH),.ALU_SUB_CONTROL_WIDTH(ALU_SUB_CONTROL_WIDTH),.STAGES(STAGES),.FLP_WIDTH(FINAL_FLP_WIDTH)) 
     Execute
     (
         .PrivMode(PrivMode),
@@ -419,10 +432,15 @@ module riscv_processor
         .PmpCfg(PmpCfg),
         .PmpAddr(PmpAddr),
         .SatpMode(SatpMode),
+        .SatpAsid(SatpAsid),
         .SatpPpn(SatpPpn),
         .MStatusSUM(MStatusSUM),
         .MStatusMXR(MStatusMXR),
         .TLBFlush(TLBFlush),
+        .TLBFlushAnyVA(TLBFlushAnyVA),
+        .TLBFlushAnyAsid(TLBFlushAnyAsid),
+        .TLBFlushVPN(TLBFlushVPN),
+        .TLBFlushAsid(TLBFlushAsid),
         .SFenceVmaE(SFenceVmaE),
         .clk(clk),
         .rst(rst),
@@ -532,7 +550,8 @@ module riscv_processor
         .CACHE_WAY(CACHE_WAY),
         .CACHE_LINE_WORDS(CACHE_LINE_WORDS),
         .CACHE_READ_ONLY(DCACHE_READ_ONLY),
-        .CACHE_AXI_SIZE(CACHE_AXI_SIZE)
+        .CACHE_AXI_SIZE(CACHE_AXI_SIZE),
+        .FLP_WIDTH(FINAL_FLP_WIDTH)
     ) 
     Memory
     (
@@ -540,10 +559,15 @@ module riscv_processor
         .PmpCfg(PmpCfg),
         .PmpAddr(PmpAddr),
         .SatpMode(SatpMode),
+        .SatpAsid(SatpAsid),
         .SatpPpn(SatpPpn),
         .MStatusSUM(MStatusSUM),
         .MStatusMXR(MStatusMXR),
         .TLBFlush(TLBFlush),
+        .TLBFlushAnyVA(TLBFlushAnyVA),
+        .TLBFlushAnyAsid(TLBFlushAnyAsid),
+        .TLBFlushVPN(TLBFlushVPN),
+        .TLBFlushAsid(TLBFlushAsid),
         .ITLBMissF(ITLBMissF),
         .VAddrI(PCF),
         .FaultClearI(FaultClearI),
@@ -552,8 +576,9 @@ module riscv_processor
         .RefillI(RefillI),
         .RefillVPN(RefillVPN),
         .RefillPPN(RefillPPN),
-        .RefillMega(RefillMega),
+        .RefillLevel(RefillLevel),
         .RefillFlags(RefillFlags),
+        .RefillAsid(RefillAsid),
         .FaultI(FaultI),
         .FaultAccI(FaultAccI),
         .clk(clk),

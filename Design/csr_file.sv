@@ -13,8 +13,9 @@
 //   - Process CSR read/write operations (CSRRW, CSRRS, CSRRC, etc.)
 //   - Hold the privilege mode; check CSR privilege, mcounteren, MRET and WFI
 //   - Count cycles and retired instructions (64-bit on RV32 and RV64)
-//   - Hold satp, SUM/MXR/TVM (RV32 Sv32; RV64 is Bare only) and flush the TLBs
-//     on a committed SFENCE.VMA or satp write
+//   - Hold satp (RV32 Sv32; RV64 Sv39/Sv48/Sv57, ASID on both) and SUM/MXR/TVM;
+//     request a TLB flush on a committed SFENCE.VMA (by address and/or ASID)
+//     or on a satp write that changes MODE
 //   - Read time/timeh from the MTime input
 //   - Hold the instruction after a WFI in EX until an interrupt is pending
 //   - Provide rounding mode for FPU operations
@@ -50,6 +51,7 @@ module csr_file
     input Commit,                         // Valid M instruction that advances this cycle
     input Wfi,                            // WFI instruction flag
     input SfenceVma,                      // SFENCE.VMA instruction flag
+    input [MMU_ASID_W-1:0] SfenceAsid,    // SFENCE.VMA rs2 value (ASID); rs1 value is CsrIn
     input FpOp,                           // Valid FP instruction in M (needs mstatus.FS != Off)
     input FpRegWrite,                     // That FP instruction writes an FPR (sets FS = Dirty)
     input [63:0] MTime,                   // Machine timer (time/timeh)
@@ -74,16 +76,18 @@ module csr_file
     output priv_mode_t DataMode,
     output logic [7:0] PmpCfg [PMP_ENTRIES],
     output logic [PMP_ADDR_W-1:0] PmpAddr [PMP_ENTRIES],
-    output logic SatpMode,                    // satp.MODE (1 = Sv32, RV32 only)
-    output logic [21:0] SatpPpn,              // satp.PPN: root page table
-    output logic MStatusSUM,                  // mstatus.SUM (RV32 only)
-    output logic MStatusMXR,                  // mstatus.MXR (RV32 only)
-    output logic TLBFlush,                    // SFENCE.VMA or satp write commits: flush both TLBs
+    output vm_mode_t SatpMode,                // satp.MODE
+    output logic [MMU_ASID_W-1:0] SatpAsid,   // satp.ASID
+    output logic [MMU_PPN_W-1:0] SatpPpn,     // satp.PPN: root page table
+    output logic MStatusSUM,                  // mstatus.SUM
+    output logic MStatusMXR,                  // mstatus.MXR
+    output logic TLBFlush,                    // SFENCE.VMA, or satp write changing MODE, commits
+    output logic TLBFlushAnyVA,               // ... for every address (rs1 value 0, or MODE change)
+    output logic TLBFlushAnyAsid,             // ... for every ASID, global pages too (rs2 value 0, or MODE change)
     output logic WfiStall                     // Hold EX: after WFI, no interrupt pending
 );
 
     localparam bit IS_RV64 = (DATA_WIDTH == 64);
-    localparam bit HAS_MMU = !IS_RV64;                          // Sv32 on RV32, Bare only on RV64
     localparam logic [1:0] MXL = IS_RV64 ? 2'd2 : 2'd1;
     localparam logic [DATA_WIDTH-1:0] MISA_VALUE = {MXL, {(DATA_WIDTH-2){1'b0}}}
                                                  | (DATA_WIDTH'(1) << `MISA_A)
@@ -95,11 +99,11 @@ module csr_file
     localparam logic [DATA_WIDTH-1:0] MVENDORID_VALUE = DATA_WIDTH'(32'h48_41_4E_4F);
     localparam logic [63:0] MSTATUS_UXL64 = 64'd2 << `UXLS;     // UXL = 64-bit (zero at RV32)
     localparam logic [63:0] MSTATUS_SXL64 = 64'd2 << `SXLS;     // SXL = 64-bit (zero at RV32)
-    // sstatus = mstatus & mask: SIE, SPIE, SPP, FS, SD (+ UXL on RV64, + SUM, MXR with the MMU)
-    localparam logic [DATA_WIDTH-1:0] SSTATUS_MASK = DATA_WIDTH'(IS_RV64 ? 64'h8000_0002_0000_6122
+    // sstatus = mstatus & mask: SIE, SPIE, SPP, FS, SUM, MXR, SD (+ UXL on RV64)
+    localparam logic [DATA_WIDTH-1:0] SSTATUS_MASK = DATA_WIDTH'(IS_RV64 ? 64'h8000_0002_000C_6122
                                                                         : 64'h0000_0000_800C_6122);
-    // bits 0-9 and 19 (Spike), + page faults 12, 13, 15 with the MMU (Spike mmu_exceptions)
-    localparam logic [19:0] MEDELEG_MASK = HAS_MMU ? 20'h8_B3FF : 20'h8_03FF;
+    // bits 0-9 and 19, + page faults 12, 13, 15 (Spike csrs.cc:1176 mmu_exceptions)
+    localparam logic [19:0] MEDELEG_MASK = 20'h8_B3FF;
 
     // ─── Architectural state ──────────────────────────────────────────────────
     logic                  MStatusMIE;      // mstatus.MIE
@@ -111,9 +115,9 @@ module csr_file
     logic                  MStatusTSR;      // mstatus.TSR
     logic                  MStatusMPRV;     // mstatus.MPRV
     logic                  MStatusTW;       // mstatus.TW
-    logic                  MStatusTVM;      // mstatus.TVM (RV32 only)
-    logic                  MenvcfgFIOM;     // menvcfg.FIOM (RV32 only, no effect)
-    logic                  SenvcfgFIOM;     // senvcfg.FIOM (RV32 only, no effect)
+    logic                  MStatusTVM;      // mstatus.TVM
+    logic                  MenvcfgFIOM;     // menvcfg.FIOM (no effect)
+    logic                  SenvcfgFIOM;     // senvcfg.FIOM (no effect)
     logic [1:0]            MStatusFS;       // mstatus.FS (0 Off, 1 Initial, 2 Clean, 3 Dirty)
     logic [2:0]            Mcounteren;      // mcounteren.{IR, TM, CY}
     logic [2:0]            Scounteren;      // scounteren.{IR, TM, CY}
@@ -158,6 +162,11 @@ module csr_file
     logic                  WfiWake;         // Interrupt pending locally (mip & mie)
     logic                  CsrWrite;        // This CSR instruction writes its CSR
     logic [DATA_WIDTH-1:0] CsrWriteData;    // Value written by the CSR instruction
+    vm_mode_t              SatpWrMode;      // satp fields of CsrWriteData (Priv §12.1.11)
+    logic [MMU_ASID_W-1:0] SatpWrAsid;
+    logic [MMU_PPN_W-1:0]  SatpWrPpn;
+    logic                  SatpWrModeOk;    // MODE is implemented; otherwise the write changes nothing
+    logic [DATA_WIDTH-1:0] SatpValue;       // satp read value
     logic [DATA_WIDTH-1:0] Uimm;            // Zero-extended immediate operand
     logic                  ExceptionValid;  // Synchronous exception of the M instruction
     logic [DATA_WIDTH-1:0] ExceptionCause;  // mcause code of the exception
@@ -171,6 +180,10 @@ module csr_file
     logic                  SretTaken;       // SRET commits this cycle
     logic                  Retire;          // Instruction retires (minstret)
     logic                  CounterWrite;    // This cycle's CSR instruction writes its CSR
+    logic                  SatpModeChange;  // This cycle's CSR instruction writes a new satp.MODE
+    logic [7:0]            PmpCfgWrByte [DATA_WIDTH/8];     // legal pmpcfg byte k of CsrWriteData
+    logic [3:0]            PmpAddrIdx;      // pmpaddr entry the CSR instruction addresses
+    logic                  PmpAddrNextTorLock;  // the next entry is a locked TOR: this pmpaddr is locked too
 
     // Each config CSR number advances four entries, including on RV64.
     logic [5:0] PmpCfgFirst;
@@ -221,6 +234,53 @@ module csr_file
     end
 
     // ─── CSR read mux ─────────────────────────────────────────────────────────
+    // ─── pmpcfg / pmpaddr write data (Priv §3.7.1) ────────────────────────────
+    always_comb
+    begin
+        PmpAddrIdx = CsrIndex[3:0];
+        PmpAddrNextTorLock = (PmpAddrIdx != 4'(PMP_ENTRIES-1)) &&
+                             PmpCfg[PmpAddrIdx + 4'd1][`PMP_L] &&
+                             (pmp_address_matching_mode_t'(PmpCfg[PmpAddrIdx + 4'd1][`PMP_AE:`PMP_AS]) == TOR);
+        for (int k = 0; k < DATA_WIDTH/8; k++)
+        begin
+            logic CfgLock, CfgExec, CfgWrite, CfgRead;
+            logic [1:0] CfgMatch;
+            CfgLock  = CsrWriteData[8*k + `PMP_L];
+            CfgMatch = CsrWriteData[8*k + `PMP_AS +: 2];
+            CfgExec  = CsrWriteData[8*k + `PMP_X];
+            CfgWrite = CsrWriteData[8*k + `PMP_W];
+            CfgRead  = CsrWriteData[8*k + `PMP_R];
+            // R=0 with W=1 is reserved (Priv §3.7.1): WARL, W is kept only with R
+            PmpCfgWrByte[k] = {CfgLock, 2'b00, CfgMatch, CfgExec, CfgWrite && CfgRead, CfgRead};
+        end
+    end
+
+    // ─── satp layout (Priv §12.1.11): split the written value into its fields ─
+    generate
+        if (IS_RV64)
+        begin:gen_satp64
+            always_comb
+            begin
+                SatpWrMode   = vm_mode_t'(CsrWriteData[63:60]);
+                SatpWrAsid   = CsrWriteData[59:44];
+                SatpWrPpn    = CsrWriteData[43:0];
+                SatpWrModeOk = SatpWrMode inside {Bare, Sv39, Sv48, Sv57};
+                SatpValue    = {SatpMode, SatpAsid, SatpPpn};
+            end
+        end:gen_satp64
+        else
+        begin:gen_satp32
+            always_comb
+            begin
+                SatpWrMode   = CsrWriteData[31] ? Sv32 : Bare;
+                SatpWrAsid   = CsrWriteData[30:22];
+                SatpWrPpn    = CsrWriteData[21:0];
+                SatpWrModeOk = 1'b1;                    // both values of the 1-bit MODE exist
+                SatpValue    = {SatpMode == Sv32, SatpAsid, SatpPpn};
+            end
+        end:gen_satp32
+    endgenerate
+
     always_comb
     begin
         CsrOut = '0;
@@ -237,7 +297,7 @@ module csr_file
             stvec:      CsrOut = Stvec;
             scounteren: CsrOut = DATA_WIDTH'(Scounteren);
             senvcfg:    CsrOut = DATA_WIDTH'(SenvcfgFIOM);
-            satp:       CsrOut = DATA_WIDTH'({SatpMode, 9'b0, SatpPpn});   // ASID reads 0
+            satp:       CsrOut = SatpValue;
             sscratch:   CsrOut = Sscratch;
             sepc:       CsrOut = Sepc;
             scause:     CsrOut = Scause;
@@ -283,13 +343,13 @@ module csr_file
                             if (CsrIndex inside {[pmpcfg0:12'h3AF]}) // (CsrIndex >= 12'h3A0 && CsrIndex <= 12'h3AF)
                             begin
                                 CsrExists = !IS_RV64 || !CsrIndex[0];
-                                if (CsrExists && PmpCfgFirst < PMP_ENTRIES)
+                                if (CsrExists && int'(PmpCfgFirst) < PMP_ENTRIES)
                                     for (int k = 0; k < DATA_WIDTH/8; k++)
-                                        CsrOut[8*k +: 8] = PmpCfg[PmpCfgFirst+k];
+                                        CsrOut[8*k +: 8] = PmpCfg[int'(PmpCfgFirst) + k];
                             end
                             else if (CsrIndex inside {[pmpaddr0:12'h3EF]}) // (CsrIndex >= 12'h3B0 && CsrIndex <= 12'h3EF)
                             begin
-                                if (CsrIndex < pmpaddr0 + PMP_ENTRIES)
+                                if (int'(CsrIndex) < int'(pmpaddr0) + PMP_ENTRIES)
                                     CsrOut = DATA_WIDTH'(PmpAddr[CsrIndex[3:0]]);
                             end
                             else
@@ -361,7 +421,7 @@ module csr_file
                        (Wfi && (PrivMode != MachineMode) && (MStatusTW || PrivMode == UserMode)) ||
                        (FpOp && MStatusFS == 2'b00) ||
                        (CsrAccess && CsrIndex inside {fflags, frm, fcsr} && MStatusFS == 2'b00) ||
-                       (SfenceVma && (!HAS_MMU || PrivMode == UserMode || (PrivMode == SupervisorMode && MStatusTVM))) ||
+                       (SfenceVma && (PrivMode == UserMode || (PrivMode == SupervisorMode && MStatusTVM))) ||
                        (CsrAccess && CsrIndex == satp && PrivMode == SupervisorMode && MStatusTVM);
         CsrIllegal   = (CsrAccess && !CsrExists) || PrivIllegal;
         ExceptionValid = ExcValid || CsrIllegal;
@@ -404,7 +464,13 @@ module csr_file
         TrapIsSet = TrapTaken || MretTaken || SretTaken;
         Retire    = Commit && !TrapTaken;
         CounterWrite = Commit && !TrapTaken && !mret && CsrAccess && CsrWrite;
-        TLBFlush     = Commit && !TrapTaken && (SfenceVma || (CsrAccess && CsrWrite && CsrIndex == satp));
+        // A satp write that keeps MODE needs no flush: entries are ASID-tagged, and
+        // ASID reuse needs SFENCE.VMA (Priv §12.2.1). A MODE change flushes everything.
+        SatpModeChange  = CsrAccess && CsrWrite && CsrIndex == satp && SatpWrModeOk && SatpWrMode != SatpMode;
+        TLBFlush        = Commit && !TrapTaken && (SfenceVma || SatpModeChange);
+        // rs1/rs2 value 0 flushes more than rs1/rs2 = x0 asks: always legal (Priv §12.2.1)
+        TLBFlushAnyVA   = !SfenceVma || (CsrIn == '0);
+        TLBFlushAnyAsid = !SfenceVma || (SfenceAsid == '0);
 
         // WFI wakes on any locally pending interrupt, ignoring mstatus.MIE and PrivMode
         WfiWake  = |(MipValue & MieValue);
@@ -439,7 +505,8 @@ module csr_file
             MStatusTVM  <= 1'b0;
             MenvcfgFIOM <= 1'b0;
             SenvcfgFIOM <= 1'b0;
-            SatpMode    <= 1'b0;
+            SatpMode    <= Bare;
+            SatpAsid    <= '0;
             SatpPpn     <= '0;
             MStatusFS   <= 2'b00;
             Mcounteren  <= '0;
@@ -497,7 +564,7 @@ module csr_file
 
             if(TrapTaken && ToS)
             begin:Trap_Entry_S
-                Sepc        <= {PC[DATA_WIDTH-1:2], 2'b00};
+                Sepc        <= PC & ~DATA_WIDTH'(3);
                 Scause      <= InterruptPending ? {1'b1, InterruptCause[DATA_WIDTH-2:0]}
                                                 : ExceptionCause;
                 Stval       <= (InterruptPending || CsrIllegal) ? '0 : Address;
@@ -508,7 +575,7 @@ module csr_file
             end:Trap_Entry_S
             else if(TrapTaken)
             begin:Trap_Entry
-                Mepc        <= {PC[DATA_WIDTH-1:2], 2'b00};
+                Mepc        <= PC & ~DATA_WIDTH'(3);
                 Mcause      <= InterruptPending ? {1'b1, InterruptCause[DATA_WIDTH-2:0]}
                                                 : ExceptionCause;
                 Mtval       <= (InterruptPending || CsrIllegal) ? '0 : Address;
@@ -561,33 +628,26 @@ module csr_file
                                     MStatusSPIE <= CsrWriteData[`SPIE];
                                     MStatusSPP  <= CsrWriteData[`SPP];
                                     MStatusTSR  <= CsrWriteData[`TSR];
-                                    if(HAS_MMU)
-                                    begin
-                                        MStatusSUM <= CsrWriteData[`SUM];
-                                        MStatusMXR <= CsrWriteData[`MXR];
-                                        MStatusTVM <= CsrWriteData[`TVM];
-                                    end
+                                    MStatusSUM  <= CsrWriteData[`SUM];
+                                    MStatusMXR  <= CsrWriteData[`MXR];
+                                    MStatusTVM  <= CsrWriteData[`TVM];
                                 end
                     sstatus:    begin
                                     MStatusSIE  <= CsrWriteData[`SIE];
                                     MStatusSPIE <= CsrWriteData[`SPIE];
                                     MStatusSPP  <= CsrWriteData[`SPP];
                                     MStatusFS   <= CsrWriteData[`FSE:`FSS];
-                                    if(HAS_MMU)
-                                    begin
-                                        MStatusSUM <= CsrWriteData[`SUM];
-                                        MStatusMXR <= CsrWriteData[`MXR];
-                                    end
+                                    MStatusSUM  <= CsrWriteData[`SUM];
+                                    MStatusMXR  <= CsrWriteData[`MXR];
                                 end
-                    satp:       if(HAS_MMU)
+                    satp:       if(SatpWrModeOk)
                                 begin
-                                    SatpMode <= CsrWriteData[`SATP32_MODE];
-                                    SatpPpn  <= CsrWriteData[21:0];
+                                    SatpMode <= SatpWrMode;
+                                    SatpAsid <= SatpWrAsid;
+                                    SatpPpn  <= SatpWrPpn;
                                 end
-                    menvcfg:    if(HAS_MMU)
-                                    MenvcfgFIOM <= CsrWriteData[`FIOM];
-                    senvcfg:    if(HAS_MMU)
-                                    SenvcfgFIOM <= CsrWriteData[`FIOM];
+                    menvcfg:    MenvcfgFIOM <= CsrWriteData[`FIOM];
+                    senvcfg:    SenvcfgFIOM <= CsrWriteData[`FIOM];
                     mie:        begin
                                     MieMEIE <= CsrWriteData[`ME_I];
                                     MieMTIE <= CsrWriteData[`MT_I];
@@ -629,29 +689,22 @@ module csr_file
                     mcycleh:    if(!IS_RV64) Mcycle[63:32] <= CsrWriteData[31:0];
                     minstreth:  if(!IS_RV64) Minstret[63:32] <= CsrWriteData[31:0];
                     // misa (WARL, fixed), mstatush, medelegh, menvcfgh and the mhpm*
-                    // registers ignore writes (satp, menvcfg, senvcfg too on RV64).
+                    // registers ignore writes.
                     // Writes to the read-only space trap in decode.
                     default:
                     begin
-                        if (CsrIndex >= pmpcfg0 && CsrIndex < pmpcfg0 + PMP_ENTRIES/4)
+                        if (CsrIndex >= pmpcfg0 && int'(CsrIndex) < int'(pmpcfg0) + PMP_ENTRIES/4)
                         begin
                             for (int k = 0; k < DATA_WIDTH/8; k++)
                             begin
-                                logic [7:0] b;
-                                int i;
-                                i = PmpCfgFirst + k;
-                                b = CsrWriteData[8*k +: 8];
-                                if (!PmpCfg[i][`PMP_L])
-                                    PmpCfg[i] <= {b[7], 2'b00, b[4:2], b[1] & b[0], b[0]};
+                                if (!PmpCfg[4'(PmpCfgFirst + 6'(k))][`PMP_L])
+                                    PmpCfg[4'(PmpCfgFirst + 6'(k))] <= PmpCfgWrByte[k];
                             end
                         end
-                        if (CsrIndex >= pmpaddr0 && CsrIndex < pmpaddr0 + PMP_ENTRIES)
+                        if (CsrIndex >= pmpaddr0 && int'(CsrIndex) < int'(pmpaddr0) + PMP_ENTRIES)
                         begin
-                            int i;
-                            i = int'(CsrIndex[3:0]);
-                            if (!PmpCfg[i][`PMP_L] &&
-                                !(i < PMP_ENTRIES-1 && PmpCfg[i+1][`PMP_L] && PmpCfg[i+1][`PMP_AE:`PMP_AS] == `PMP_TOR))
-                                PmpAddr[i] <= CsrWriteData[PMP_ADDR_W-1:0];
+                            if (!PmpCfg[PmpAddrIdx][`PMP_L] && !PmpAddrNextTorLock)
+                                PmpAddr[PmpAddrIdx] <= CsrWriteData[PMP_ADDR_W-1:0];
                         end
                     end
                 endcase

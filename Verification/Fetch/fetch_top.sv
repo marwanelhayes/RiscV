@@ -24,7 +24,7 @@ module fetch_top
     .CACHE_TOTAL_LINES(CACHE_TOTAL_LINES),
     .CACHE_WAY(CACHE_WAY),
     .CACHE_LINE_WORDS(CACHE_LINE_WORDS),
-    .CACHE_READ_ONLY(1'b1),
+    .CACHE_READ_ONLY(ICACHE_READ_ONLY),
     .CACHE_AXI_SIZE(CACHE_AXI_SIZE)
     )  DUT
     (
@@ -35,14 +35,20 @@ module fetch_top
         .PmpCfg(intf.PmpCfg),
         .PmpAddr(intf.PmpAddr),
         .SatpMode(intf.SatpMode),
+        .SatpAsid(intf.SatpAsid),
         .MStatusSUM(intf.MStatusSUM),
         .MStatusMXR(intf.MStatusMXR),
         .TLBFlush(intf.TLBFlush),
+        .TLBFlushAnyVA(intf.TLBFlushAnyVA),
+        .TLBFlushAnyAsid(intf.TLBFlushAnyAsid),
+        .TLBFlushVPN(intf.TLBFlushVPN),
+        .TLBFlushAsid(intf.TLBFlushAsid),
         .RefillI(intf.RefillI),
         .RefillVPN(intf.RefillVPN),
         .RefillPPN(intf.RefillPPN),
-        .RefillMega(intf.RefillMega),
+        .RefillLevel(intf.RefillLevel),
         .RefillFlags(intf.RefillFlags),
+        .RefillAsid(intf.RefillAsid),
         .FaultI(intf.FaultI),
         .FaultAccI(intf.FaultAccI),
         .ITLBMissF(intf.ITLBMissF),
@@ -164,15 +170,53 @@ module fetch_top
         intf.FlushD = intf.FlushBit & (!intf.StallD); // Flush on control hazard
         // A flush commits in M, which a cache miss freezes (MemStall): never during a miss
         intf.TLBFlush = intf.TLBFlushBit & intf.CacheHitF;
+        intf.TLBFlushAnyVA = intf.TLBFlushAnyVABit;
+        intf.TLBFlushAnyAsid = intf.TLBFlushAnyAsidBit;
+        intf.TLBFlushVPN = intf.TLBFlushVPNBit;
+        intf.TLBFlushAsid = intf.TLBFlushAsidBit;
+    end
+
+    // Coverage-only view of the ITLB (never compared): the lowest entry that hits, else the
+    // lowest entry whose VPN matches under another ASID. Mask rule restated from Priv §12.3.2 step 10.
+    localparam int ITLB_ENTRIES = 8;        // matches the ITLB's ENTRIES
+    logic [MMU_VPN_W-1:0] LookupVpn;
+    logic                 VpnMatch;
+    always_comb
+    begin
+        intf.ITLBHit     = DUT.ITLBHit;
+        intf.ITLBVAFault = DUT.ITLBVAFault;
+        intf.HitLevel    = '0;
+        intf.HitClass    = '0;
+        LookupVpn        = intf.PCF[MMU_VPN_W+11:12];
+        for (int i = ITLB_ENTRIES-1; i >= 0; i--)
+        begin
+            VpnMatch = DUT.ITLB.Valid[i] && (((DUT.ITLB.VPN[i] ^ LookupVpn) &
+                       ~((MMU_VPN_W'(1) << (int'(DUT.ITLB.Level[i]) * MMU_IDX_W)) - MMU_VPN_W'(1))) == '0);
+            if (VpnMatch && !DUT.ITLB.Global[i] && (DUT.ITLB.Asid[i] != intf.SatpAsid) && (intf.HitClass == 3'd0))
+                intf.HitClass = 3'd4;
+        end
+        for (int i = ITLB_ENTRIES-1; i >= 0; i--)
+        begin
+            VpnMatch = DUT.ITLB.Valid[i] && (((DUT.ITLB.VPN[i] ^ LookupVpn) &
+                       ~((MMU_VPN_W'(1) << (int'(DUT.ITLB.Level[i]) * MMU_IDX_W)) - MMU_VPN_W'(1))) == '0);
+            if (VpnMatch && (DUT.ITLB.Global[i] || (DUT.ITLB.Asid[i] == intf.SatpAsid)))
+            begin
+                intf.HitLevel = DUT.ITLB.Level[i];
+                if (DUT.ITLB.Global[i])
+                    intf.HitClass = (DUT.ITLB.Asid[i] == intf.SatpAsid) ? 3'd2 : 3'd1;
+                else
+                    intf.HitClass = 3'd3;
+            end
+        end
     end
 
     // Walker stand-in (memory_stage PTW): answers the current ITLB miss after
     // 1-4 cycles with a one-cycle refill for PCF's page, or with a walk fault
     // held until FaultClearI (ptw.sv: a new fault wins over the clear)
     int unsigned WalkWait;
-    bit WalkMega;
+    int unsigned WalkLevel;     // page level of the next refill: half 4 KiB, the rest a superpage of the mode
     always @(posedge clk)
-        WalkMega <= ($urandom_range(0, 3) == 0);
+        WalkLevel <= $urandom_range(0, 1) ? 0 : $urandom_range(0, vm_levels(intf.SatpMode) - 1);
     always_ff @(posedge clk or negedge intf.rst)
     begin
         if (!intf.rst)
@@ -181,8 +225,9 @@ module fetch_top
             intf.RefillI <= 1'b0;
             intf.RefillVPN <= '0;
             intf.RefillPPN <= '0;
-            intf.RefillMega <= 1'b0;
+            intf.RefillLevel <= '0;
             intf.RefillFlags <= '0;
+            intf.RefillAsid <= '0;
             intf.FaultI <= 1'b0;
             intf.FaultAccI <= 1'b0;
         end
@@ -204,15 +249,22 @@ module fetch_top
                 begin
                     WalkWait <= 0;
                     intf.RefillI <= 1'b1;
-                    intf.RefillVPN <= intf.PCF[31:12];
-                    intf.RefillMega <= WalkMega;
-                    // PPN: RAM pages 0-31 or just beyond; megapage: PA = VA[21:0] or 4 MiB above
-                    intf.RefillPPN <= WalkMega ? 22'($urandom_range(0, 1) << 10) : 22'($urandom_range(0, 33));
-                    // Half of the leaves are executable with A set and U matching the mode
+                    intf.RefillVPN <= intf.PCF[MMU_VPN_W+11:12];
+                    intf.RefillLevel <= 3'(WalkLevel);
+                    intf.RefillAsid <= intf.SatpAsid;
+                    // PPN: RAM pages 0-33; superpage: PA = VA low bits, or one superpage above
+                    intf.RefillPPN <= MMU_PPN_W'($urandom_range(0, 33));
+                    if (WalkLevel != 0)
+                    begin
+                        intf.RefillPPN <= '0;
+                        if ($urandom_range(0, 1))
+                            intf.RefillPPN[WalkLevel * MMU_IDX_W] <= 1'b1;
+                    end
+                    // Half of the leaves are executable with A set and U matching the mode; a quarter are global
                     if ($urandom_range(0, 1))
-                        intf.RefillFlags <= (6'($urandom) & 6'b110111) | 6'b010100 | ((intf.PrivMode == UserMode) ? 6'b001000 : 6'b0);
+                        intf.RefillFlags <= {1'($urandom_range(0, 3) == 0), (6'($urandom) & 6'b110111) | 6'b010100 | ((intf.PrivMode == UserMode) ? 6'b001000 : 6'b0)};
                     else
-                        intf.RefillFlags <= 6'($urandom);
+                        intf.RefillFlags <= 7'($urandom);
                 end
                 else
                 begin

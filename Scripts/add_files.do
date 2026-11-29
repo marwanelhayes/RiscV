@@ -273,7 +273,7 @@ project addfile $ROOT/Verification/Protocol/axi_interface.sv
 
 # Verification packages - TLB
 echo "Adding TLB verification..."
-project addfile $ROOT/Verification/Risc/sv32_ref_pkg.sv
+project addfile $ROOT/Verification/Risc/vm_ref_pkg.sv
 project addfile $ROOT/Verification/Tlb/tlb_item_pkg.sv
 project addfile $ROOT/Verification/Tlb/tlb_config_pkg.sv
 project addfile $ROOT/Verification/Tlb/tlb_driver_pkg.sv

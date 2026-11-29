@@ -51,9 +51,24 @@ package execute_subscriber_pkg;
             WfiE_cg: coverpoint sub_item.WfiE iff(sub_item.rst)              { bins lo = {0}; bins hi = {1}; }
             SFenceVmaE_cg: coverpoint sub_item.SFenceVmaE iff(sub_item.rst)  { bins lo = {0}; bins hi = {1}; }
             TLBFlush_cg: coverpoint sub_item.TLBFlush iff(sub_item.rst)      { bins lo = {0}; bins hi = {1}; }
-            SatpMode_cg: coverpoint sub_item.SatpMode iff(sub_item.rst)      { bins lo = {0}; bins hi = {[0:1]} with (item == 1 && FINAL_DATA_WIDTH == 32); }
-            MStatusSUM_cg: coverpoint sub_item.MStatusSUM iff(sub_item.rst)  { bins lo = {0}; bins hi = {[0:1]} with (item == 1 && FINAL_DATA_WIDTH == 32); }
-            MStatusMXR_cg: coverpoint sub_item.MStatusMXR iff(sub_item.rst)  { bins lo = {0}; bins hi = {[0:1]} with (item == 1 && FINAL_DATA_WIDTH == 32); }
+            TLBFlushAnyVA_cg: coverpoint sub_item.TLBFlushAnyVA iff(sub_item.rst)     { bins lo = {0}; bins hi = {1}; }
+            TLBFlushAnyAsid_cg: coverpoint sub_item.TLBFlushAnyAsid iff(sub_item.rst) { bins lo = {0}; bins hi = {1}; }
+            Flush_x_Any_cx: cross TLBFlush_cg, TLBFlushAnyVA_cg, TLBFlushAnyAsid_cg;   // a trapped SFENCE.VMA does not flush
+            SatpMode_cg: coverpoint 4'(sub_item.SatpMode) iff(sub_item.rst)
+            {
+                bins bare = {0};
+                bins sv32 = {[0:15]} with (item == 1 && FINAL_DATA_WIDTH == 32);
+                bins sv39 = {[0:15]} with (item == 8 && FINAL_DATA_WIDTH == 64);
+                bins sv48 = {[0:15]} with (item == 9 && FINAL_DATA_WIDTH == 64);
+                bins sv57 = {[0:15]} with (item == 10 && FINAL_DATA_WIDTH == 64);
+            }
+            // B5.4 forwarded operands: SFENCE.VMA rs1 / rs2 and the satp write value come through the forwarding muxes
+            SfenceFwdA_cg: coverpoint (sub_item.ForwardAE != 0) iff(sub_item.rst && sub_item.SFenceVmaE) { bins no = {0}; bins yes = {1}; }
+            SfenceFwdB_cg: coverpoint (sub_item.ForwardBE != 0) iff(sub_item.rst && sub_item.SFenceVmaE) { bins no = {0}; bins yes = {1}; }
+            SatpFwdA_cg:   coverpoint (sub_item.ForwardAE != 0) iff(sub_item.rst && sub_item.CsrAccessE && sub_item.CsrIndexE == satp) { bins no = {0}; bins yes = {1}; }
+            SatpAsid_cg: coverpoint sub_item.SatpAsid iff(sub_item.rst) { bins zero = {0}; bins ones = {'1}; bins other = default; }
+            MStatusSUM_cg: coverpoint sub_item.MStatusSUM iff(sub_item.rst)  { bins lo = {0}; bins hi = {1}; }
+            MStatusMXR_cg: coverpoint sub_item.MStatusMXR iff(sub_item.rst)  { bins lo = {0}; bins hi = {1}; }
             WfiStallE_cg: coverpoint sub_item.WfiStallE iff(sub_item.rst)    { bins lo = {0}; bins hi = {1}; }
             EcallE_cg: coverpoint sub_item.EcallE iff(sub_item.rst)          { bins lo = {0}; bins hi = {1}; }
             EbreakE_cg: coverpoint sub_item.EbreakE iff(sub_item.rst)        { bins lo = {0}; bins hi = {1}; }

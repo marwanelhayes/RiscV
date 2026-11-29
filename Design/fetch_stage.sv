@@ -5,8 +5,9 @@
 //
 // Responsibilities:
 //   - Fetch instructions through the I-cache using PC (XLEN wide)
-//   - Translate PC through the ITLB in S/U mode when satp.MODE = Sv32; a miss
-//     asks the shared walker (memory_stage) and fetches nothing
+//   - Translate PC through the ITLB in S/U mode when satp.MODE != Bare (Sv32,
+//     Sv39, Sv48, Sv57); a non-canonical PC is a page fault; a miss asks the
+//     shared walker (memory_stage) and fetches nothing
 //   - Check the physical fetch address against PMP and RAM (access fault) and
 //     carry fetch page/access faults down the pipeline with a NOP
 //   - Select the 32-bit instruction inside a 64-bit word when XLEN = 64
@@ -43,16 +44,22 @@ module fetch_stage
     input logic [7:0] PmpCfg [PMP_ENTRIES],
     input logic [PMP_ADDR_W-1:0] PmpAddr [PMP_ENTRIES],
 
-    // ── Translation (Sv32) ───────────────────────────────────────────────────
-    input logic SatpMode,                        // satp.MODE = Sv32
+    // ── Translation (Sv32 / Sv39 / Sv48 / Sv57) ──────────────────────────────
+    input vm_mode_t SatpMode,                    // satp.MODE
+    input logic [MMU_ASID_W-1:0] SatpAsid,       // satp.ASID
     input logic MStatusSUM,                      // mstatus.SUM
     input logic MStatusMXR,                      // mstatus.MXR
-    input logic TLBFlush,                        // SFENCE.VMA or satp write
+    input logic TLBFlush,                        // SFENCE.VMA or satp MODE change
+    input logic TLBFlushAnyVA,                   // ... every address
+    input logic TLBFlushAnyAsid,                 // ... every ASID, global pages too
+    input logic [MMU_VPN_W-1:0] TLBFlushVPN,      // ... else this page (rs1 >> 12)
+    input logic [MMU_ASID_W-1:0] TLBFlushAsid,   // ... else this ASID
     input logic RefillI,                         // Walker refills the ITLB
-    input logic [19:0] RefillVPN,
-    input logic [21:0] RefillPPN,
-    input logic RefillMega,
-    input logic [5:0] RefillFlags,               // {D, A, U, X, W, R}
+    input logic [MMU_VPN_W-1:0] RefillVPN,
+    input logic [MMU_PPN_W-1:0] RefillPPN,
+    input logic [2:0] RefillLevel,               // Page level (0 = 4 KiB)
+    input logic [6:0] RefillFlags,               // {G, D, A, U, X, W, R}
+    input logic [MMU_ASID_W-1:0] RefillAsid,     // ASID of the walk
     input logic FaultI,                          // Held walk fault for the fetch side
     input logic FaultAccI,                       // ... is an access fault (else page fault)
     output logic ITLBMissF,                      // Fetch needs a walk
@@ -115,7 +122,7 @@ module fetch_stage
 );
 
     localparam logic [INSTR_WIDTH-1:0] NOP = 32'h00_00_00_13;    // ADDI x0, x0, 0
-    localparam int PA_W = (DATA_WIDTH == 64) ? 64 : 34;          // Physical address (Sv32: 34 bits)
+    localparam int PA_W = (DATA_WIDTH == 64) ? 64 : 34;          // Bare keeps the full XLEN address on RV64
 
     // ─── Internal wires – instruction fetch ───────────────────────────────────
     logic [DATA_WIDTH-1:0] CacheWordF;     // Word returned by the I-cache
@@ -124,8 +131,8 @@ module fetch_stage
     logic FetchPageF;                      // ... is a page fault
     logic FetchPmpAllow;
     logic TranslateF;                      // PCF is a virtual address
-    logic ITLBHit, ITLBPageFault;
-    logic [33:0] ITLBPAddr;
+    logic ITLBHit, ITLBPageFault, ITLBVAFault;
+    logic [MMU_PA_W-1:0] ITLBPAddr;
     logic [PA_W-1:0] PAddrF;               // Physical fetch address
 
     // A DATA_WIDTH word holds DATA_WIDTH/32 instructions; PCF picks one.
@@ -147,11 +154,13 @@ module fetch_stage
     endgenerate
 
     // ─── Fetch translation (ITLB) ─────────────────────────────────────────────
-    tlb #(.DATA_WIDTH(DATA_WIDTH)) ITLB
+    tlb #(.DATA_WIDTH(DATA_WIDTH), .ENTRIES(TLB_ENTRIES)) ITLB
     (
         .clk(clk),
         .rst(rst),
         .VAddr(PCF),
+        .SatpMode(SatpMode),
+        .SatpAsid(SatpAsid),
         .IsFetch(1'b1),
         .IsStore(1'b0),
         .Mode(PrivMode),
@@ -160,22 +169,28 @@ module fetch_stage
         .TLBHit(ITLBHit),
         .PAddr(ITLBPAddr),
         .PageFault(ITLBPageFault),
+        .VAFault(ITLBVAFault),
         .RefillEn(RefillI),
         .RefillVPN(RefillVPN),
         .RefillPPN(RefillPPN),
-        .RefillMega(RefillMega),
+        .RefillLevel(RefillLevel),
         .RefillFlags(RefillFlags),
-        .FlushAll(TLBFlush)
+        .RefillAsid(RefillAsid),
+        .FlushEn(TLBFlush),
+        .FlushAnyVA(TLBFlushAnyVA),
+        .FlushAnyAsid(TLBFlushAnyAsid),
+        .FlushVPN(TLBFlushVPN),
+        .FlushAsid(TLBFlushAsid)
     );
 
-    assign TranslateF  = SatpMode && (PrivMode != MachineMode);
+    assign TranslateF  = (SatpMode != Bare) && (PrivMode != MachineMode);
     assign PAddrF      = TranslateF ? PA_W'(ITLBPAddr) : PA_W'(PCF);
-    assign ITLBMissF   = TranslateF && !ITLBHit && !FaultI;
+    assign ITLBMissF   = TranslateF && !ITLBHit && !ITLBVAFault && !FaultI;
     // Kept until a redirect: every later fetch is younger and is flushed with the faulting one
     assign FaultClearI = FlushD;
 
     // ─── Fetch PMP (physical address) ─────────────────────────────────────────
-    pmp #(.DATA_WIDTH(DATA_WIDTH)) FetchPmp
+    pmp #(.DATA_WIDTH(DATA_WIDTH), .ENTRIES(PMP_ENTRIES)) FetchPmp
     (
         .PAddr(PMP_PA_W'(PAddrF)),
         .Double(1'b0),
@@ -186,8 +201,9 @@ module fetch_stage
         .PmpAddr(PmpAddr),
         .Allow(FetchPmpAllow)
     );
-    // A walk fault or a page fault beats the PMP/RAM check of the final address (Spike order)
-    assign FetchPageF = (TranslateF && ITLBHit && ITLBPageFault) || (FaultI && !FaultAccI);
+    // A non-canonical PC, a walk fault or a page fault beats the PMP/RAM check of the
+    // final address (Priv §12.4 / §12.3.2; Spike mmu.cc:736-741 checks the VA before the walk)
+    assign FetchPageF = (TranslateF && ITLBVAFault) || (TranslateF && ITLBHit && ITLBPageFault) || (FaultI && !FaultAccI);
     assign FetchExcF  = FetchPageF ||
                         (FaultI && FaultAccI) ||
                         ((!TranslateF || ITLBHit) && (!FetchPmpAllow || (PAddrF >> ADDR_WIDTH) != 0));

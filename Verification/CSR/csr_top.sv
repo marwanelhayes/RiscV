@@ -32,6 +32,7 @@ module csr_top;
         .Commit(intf.Commit),
         .Wfi(intf.Wfi),
         .SfenceVma(intf.SfenceVma),
+        .SfenceAsid(intf.SfenceAsid),
         .FpOp(intf.FpOp),
         .FpRegWrite(intf.FpRegWrite),
         .MTime(intf.MTime),
@@ -51,10 +52,13 @@ module csr_top;
         .PmpCfg(),
         .PmpAddr(),
         .SatpMode(intf.SatpMode),
+        .SatpAsid(intf.SatpAsid),
         .SatpPpn(intf.SatpPpn),
         .MStatusSUM(intf.MStatusSUM),
         .MStatusMXR(intf.MStatusMXR),
         .TLBFlush(intf.TLBFlush),
+        .TLBFlushAnyVA(intf.TLBFlushAnyVA),
+        .TLBFlushAnyAsid(intf.TLBFlushAnyAsid),
         .WfiStall(intf.WfiStall)
     );
 

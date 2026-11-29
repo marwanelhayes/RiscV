@@ -32,9 +32,8 @@
 `define UXLE 33   // U-mode XLEN End bit (RV64 only)
 `define SXLS 34   // S-mode XLEN Start bit (RV64 only)
 
-// menvcfg / senvcfg and satp (RV32) bit positions
+// menvcfg / senvcfg bit positions
 `define FIOM 0         // Fence of I/O implies Memory (writable, no effect)
-`define SATP32_MODE 31 // satp.MODE on RV32 (1 = Sv32)
 
 // PMP configuration byte
 `define PMP_R 0
@@ -43,10 +42,6 @@
 `define PMP_AS 3
 `define PMP_AE 4
 `define PMP_L 7
-`define PMP_OFF   2'b00
-`define PMP_TOR   2'b01
-`define PMP_NA4   2'b10
-`define PMP_NAPOT 2'b11
 
 // mcounteren bit positions
 `define CY 0      // cycle

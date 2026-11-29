@@ -16,7 +16,8 @@ module execute_top;
 
     execute_interface intf (clk);
 
-    execute_stage #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(FINAL_ADDR_WIDTH)) DUT 
+    execute_stage #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(FINAL_ADDR_WIDTH),
+        .ALU_SUB_CONTROL_WIDTH(FINAL_ALU_SUB_CONTROL_WIDTH), .STAGES(FINAL_FPU_STAGES), .FLP_WIDTH(FINAL_FLP_WIDTH)) DUT 
     (
         .clk(intf.clk),
         .rst(intf.rst),
@@ -119,10 +120,15 @@ module execute_top;
         .PrivMode(),
         .DataMode(),
         .SatpMode(intf.SatpMode),
+        .SatpAsid(intf.SatpAsid),
         .SatpPpn(intf.SatpPpn),
         .MStatusSUM(intf.MStatusSUM),
         .MStatusMXR(intf.MStatusMXR),
         .TLBFlush(intf.TLBFlush),
+        .TLBFlushAnyVA(intf.TLBFlushAnyVA),
+        .TLBFlushAnyAsid(intf.TLBFlushAnyAsid),
+        .TLBFlushVPN(intf.TLBFlushVPN),
+        .TLBFlushAsid(intf.TLBFlushAsid),
         .PmpCfg(),
         .PmpAddr(),
         .WfiStallE(intf.WfiStallE)

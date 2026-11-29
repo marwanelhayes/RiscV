@@ -25,19 +25,27 @@ package fetch_item_pkg;
         rand logic [FINAL_DATA_WIDTH-1:0]   PCF;
         rand logic                          StallD;
         rand logic                          FlushD;
-        rand logic                          SatpMode;   // satp.MODE = Sv32
+        rand vm_mode_t                      SatpMode;   // Sv32 on RV32; Sv39 / Sv48 / Sv57 on RV64
+        rand logic [MMU_ASID_W-1:0]         SatpAsid;
         rand logic                          MStatusSUM;
         rand logic                          MStatusMXR;
-        rand logic                          TLBFlush;   // SFENCE.VMA or satp write (one-cycle pulse)
+        rand logic                          TLBFlush;   // SFENCE.VMA or satp MODE change (one-cycle pulse)
+        rand logic                          TLBFlushAnyVA;      // rs1 value == 0
+        rand logic                          TLBFlushAnyAsid;    // rs2 value == 0
+        rand logic [MMU_VPN_W-1:0]          TLBFlushVPN;
+        rand logic [MMU_ASID_W-1:0]         TLBFlushAsid;
+        rand bit [1:0]                      VaKind;     // 0: in RAM, 1: random, 2: canonical anywhere, 3: one bit off canonical
+        rand bit                            FlushNear;  // flush VPN = the fetched page
         logic                               StallBit;   // observed stall request
         logic                               FlushBit;   // observed flush request
 
         // Walker answer (driven by the fetch_top walker stand-in, observed)
         logic                               RefillI;
-        logic [19:0]                        RefillVPN;
-        logic [21:0]                        RefillPPN;
-        logic                               RefillMega;
-        logic [5:0]                         RefillFlags;
+        logic [MMU_VPN_W-1:0]               RefillVPN;
+        logic [MMU_PPN_W-1:0]               RefillPPN;
+        logic [2:0]                         RefillLevel;
+        logic [6:0]                         RefillFlags;     // {G, D, A, U, X, W, R}
+        logic [MMU_ASID_W-1:0]              RefillAsid;
         logic                               FaultI;
         logic                               FaultAccI;
 
@@ -50,6 +58,12 @@ package fetch_item_pkg;
         logic                               CacheHitF;
         logic                               ITLBMissF;
         logic                               FaultClearI;
+
+        // Coverage view of the ITLB (tied by fetch_top, never compared)
+        logic                               ITLBHit;
+        logic                               ITLBVAFault;
+        logic [2:0]                         HitLevel;
+        logic [2:0]                         HitClass;   // 0 none, 1 G page other ASID, 2 G page same ASID, 3 ASID match, 4 VPN only (ASID miss)
 
 
 
@@ -76,10 +90,20 @@ package fetch_item_pkg;
             PCF[1:0] == 2'b00;
         }
 
-        // Most PCs are inside RAM; the rest are fetch access faults (no I-cache request)
-        constraint InRam
+        // VaKind: in RAM (Bare: fetch ok; translated: the walker picks the PA), random 64-bit
+        // (non-canonical when translated), canonical anywhere, canonical with the top bit flipped
+        constraint VaKinds
         {
-            ((PCF >> FINAL_ADDR_WIDTH) == 0) dist {1:=9, 0:=1};
+            VaKind dist {0:=6, 1:=1, 2:=2, 3:=1};
+            (FINAL_DATA_WIDTH == 32) -> (VaKind inside {0, 1});
+            (VaKind == 0) -> ((PCF >> FINAL_ADDR_WIDTH) == 0);
+            (VaKind == 1) -> ((PCF >> FINAL_ADDR_WIDTH) != 0);
+            (VaKind == 2) -> (SatpMode == Sv39) -> (($signed(PCF) >>> 38) inside {0, -1});
+            (VaKind == 2) -> (SatpMode == Sv48) -> (($signed(PCF) >>> 47) inside {0, -1});
+            (VaKind == 2) -> (SatpMode == Sv57) -> (($signed(PCF) >>> 56) inside {0, -1});
+            (VaKind == 3) -> (SatpMode == Sv39) -> (PCF[FINAL_DATA_WIDTH-1] != ((PCF >> 38) & 1));
+            (VaKind == 3) -> (SatpMode == Sv48) -> (PCF[FINAL_DATA_WIDTH-1] != ((PCF >> 47) & 1));
+            (VaKind == 3) -> (SatpMode == Sv57) -> (PCF[FINAL_DATA_WIDTH-1] != ((PCF >> 56) & 1));
         }
 
         constraint FlushProb
@@ -87,17 +111,22 @@ package fetch_item_pkg;
             FlushD dist {0:=180,1:=20};
         }
 
-        // Sv32 exists on RV32 only; SUM/MXR toggle freely, a flush is rare
+        // Sv32 on RV32; Sv39 / Sv48 / Sv57 on RV64 (Bare is common enough to keep its checks).
+        // SUM/MXR toggle freely, a flush is rare, ASIDs come from a pool of four
         constraint Mmu
         {
-            if (FINAL_DATA_WIDTH == 64)
-            {
-                !SatpMode;
-                !MStatusSUM;
-                !MStatusMXR;
-                !TLBFlush;
-            }
-            TLBFlush dist {0:=97, 1:=3};
+            if (FINAL_DATA_WIDTH == 32)
+                SatpMode dist {Sv32:=3, Bare:=1};
+            else
+                SatpMode dist {Sv39:=2, Sv48:=2, Sv57:=2, Bare:=1};
+            TLBFlush dist {0:=95, 1:=5};
+            SatpAsid      inside {0, 1, 2, {MMU_ASID_W{1'b1}}};
+            TLBFlushAsid  inside {0, 1, 2, {MMU_ASID_W{1'b1}}};
+            TLBFlushAnyVA   dist {0:=1, 1:=1};
+            TLBFlushAnyAsid dist {0:=1, 1:=1};
+            FlushNear dist {0:=1, 1:=1};
+            FlushNear  -> (TLBFlushVPN == PCF[MMU_VPN_W+11:12]);
+            !FlushNear -> (TLBFlushVPN inside {[0:31]});
         }
 
         virtual function string convert2str();
@@ -169,10 +198,16 @@ package fetch_item_pkg;
             this.MStatusSUM = other.MStatusSUM;
             this.MStatusMXR = other.MStatusMXR;
             this.TLBFlush = other.TLBFlush;
+            this.SatpAsid = other.SatpAsid;
+            this.TLBFlushAnyVA = other.TLBFlushAnyVA;
+            this.TLBFlushAnyAsid = other.TLBFlushAnyAsid;
+            this.TLBFlushVPN = other.TLBFlushVPN;
+            this.TLBFlushAsid = other.TLBFlushAsid;
             this.RefillI = other.RefillI;
             this.RefillVPN = other.RefillVPN;
             this.RefillPPN = other.RefillPPN;
-            this.RefillMega = other.RefillMega;
+            this.RefillLevel = other.RefillLevel;
+            this.RefillAsid = other.RefillAsid;
             this.RefillFlags = other.RefillFlags;
             this.FaultI = other.FaultI;
             this.FaultAccI = other.FaultAccI;
@@ -187,6 +222,10 @@ package fetch_item_pkg;
             this.PCPlus4F = other.PCPlus4F;
             this.ITLBMissF = other.ITLBMissF;
             this.FaultClearI = other.FaultClearI;
+            this.ITLBHit = other.ITLBHit;
+            this.ITLBVAFault = other.ITLBVAFault;
+            this.HitLevel = other.HitLevel;
+            this.HitClass = other.HitClass;
         endfunction:do_copy
 
         virtual function void copy_inputs (uvm_object rhs);
@@ -209,10 +248,16 @@ package fetch_item_pkg;
             this.MStatusSUM = other.MStatusSUM;
             this.MStatusMXR = other.MStatusMXR;
             this.TLBFlush = other.TLBFlush;
+            this.SatpAsid = other.SatpAsid;
+            this.TLBFlushAnyVA = other.TLBFlushAnyVA;
+            this.TLBFlushAnyAsid = other.TLBFlushAnyAsid;
+            this.TLBFlushVPN = other.TLBFlushVPN;
+            this.TLBFlushAsid = other.TLBFlushAsid;
             this.RefillI = other.RefillI;
             this.RefillVPN = other.RefillVPN;
             this.RefillPPN = other.RefillPPN;
-            this.RefillMega = other.RefillMega;
+            this.RefillLevel = other.RefillLevel;
+            this.RefillAsid = other.RefillAsid;
             this.RefillFlags = other.RefillFlags;
             this.FaultI = other.FaultI;
             this.FaultAccI = other.FaultAccI;

@@ -29,7 +29,7 @@
 #   -x LIST  XLEN values (default "32 64")
 #   -t LIST  testbench tops (default: all twelve; -t "" runs none)
 #   -c       also run the riscv-tests compliance suite (Program/build_tests.py)
-#            (the Sv32 -v- programs run at XLEN 32 only)
+#            (the -v- programs run Sv32 at XLEN 32, Sv39 at XLEN 64)
 #   -f       run just the two FENCE.I tests from that suite
 #   WORK     scratch directory (default <repo>/Scratch; deleted at the start of every run)
 #   JOBS     parallel simulations (default 12; each needs ~250 MB RAM)

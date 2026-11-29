@@ -4,7 +4,7 @@
 // IF/ID timing assertions, bound by module type (fetch_top, risc_top):
 //   bind fetch_stage fetch_sva FetchSva (.*);
 // Register contract: reset > flush (NOP bubble) > stall (hold) > advance.
-// Sv32: an ITLB miss sends no I-cache request (ICache is the fetch_stage
+// Translation: an ITLB miss sends no I-cache request (ICache is the fetch_stage
 // instance, reached by upward name resolution from the bound instance).
 // Failures go through uvm_report_error so regress.sh counts them.
 // =============================================================================
@@ -19,9 +19,11 @@ module fetch_sva (
     input logic ValidD, FetchExcF, FetchExcD,
     input exc_cause_t FetchExcCauseD,
 
-    // ── Sv32 ────────────────────────────────────────────────────────────────────
-    input logic ITLBMissF, FetchPageF, TranslateF, ITLBHit, ITLBPageFault,
-    input logic RefillI, RefillMega, FaultI, FaultAccI
+    // ── Translation ─────────────────────────────────────────────────────────────
+    input vm_mode_t SatpMode,
+    input logic ITLBMissF, FetchPageF, TranslateF, ITLBHit, ITLBPageFault, ITLBVAFault,
+    input logic RefillI, FaultI, FaultAccI,
+    input logic [2:0] RefillLevel
 );
     default clocking @(posedge clk);
     endclocking
@@ -47,8 +49,18 @@ module fetch_sva (
     a_no_fetch_on_miss: assert property (ITLBMissF |-> !ICache.CPUReadEn)
         else uvm_report_error("SVA_FETCH", "I-cache request during an ITLB miss");
     a_no_fetch_on_miss_cover: cover property (ITLBMissF && !ICache.CPUReadEn);
-    c_itlb_refill: cover property (ITLBMissF && RefillI && !RefillMega ##1 ITLBHit);
-    c_itlb_refill_mega: cover property (ITLBMissF && RefillI && RefillMega ##1 ITLBHit);
+    c_itlb_refill: cover property (ITLBMissF && RefillI && RefillLevel == 3'd0 ##1 ITLBHit);
+    c_itlb_refill_super: cover property (ITLBMissF && RefillI && RefillLevel != 3'd0 ##1 ITLBHit);
+    // Non-canonical PC (Priv §12.4): a page fault with priority, and never a walk
+    a_vafault_no_walk: assert property (TranslateF && ITLBVAFault |-> !ITLBMissF)
+        else uvm_report_error("SVA_FETCH", "walk requested for a non-canonical PC");
+    a_vafault_no_walk_cover: cover property (TranslateF && ITLBVAFault && !ITLBMissF);
+    a_vafault_page: assert property (TranslateF && ITLBVAFault |-> FetchPageF && FetchExcF)
+        else uvm_report_error("SVA_FETCH", "non-canonical PC is not a fetch page fault");
+    a_vafault_page_cover: cover property (TranslateF && ITLBVAFault && FetchPageF && FetchExcF);
+    a_vafault_mode: assert property (ITLBVAFault |-> SatpMode != Bare)
+        else uvm_report_error("SVA_FETCH", "VAFault in Bare mode");
+    a_vafault_mode_cover: cover property (ITLBVAFault && SatpMode != Bare);     // never fires on RV32
     c_tlb_page_fault: cover property (!StallD && !FlushD && TranslateF && ITLBHit && ITLBPageFault ##1 FetchExcCauseD == InstrPageFault);
     c_walk_page_fault: cover property (!StallD && !FlushD && FaultI && !FaultAccI ##1 FetchExcCauseD == InstrPageFault);
     c_walk_access_fault: cover property (!StallD && !FlushD && FaultI && FaultAccI ##1 FetchExcD && FetchExcCauseD == InstrAccessFault);

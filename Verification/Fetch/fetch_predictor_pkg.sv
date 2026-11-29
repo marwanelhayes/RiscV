@@ -16,11 +16,16 @@
 // The instruction memory image is loaded from the program directory
 // (tb_base_pkg::program_file), the same file the TB instruction memory loads.
 //
-// Sv32 (card B5.3): an ITLB model (8 entries, round robin, a flush drops a
-// coincident refill; card B5.1) is filled from the walker's refill inputs, so
-// ITLBMissF, the physical fetch address and the page fault (sv32_ref_pkg::
-// pte_check) are exact. A held walk fault (FaultI) beats the TLB, and a page
-// fault beats the PMP/RAM check of the physical address (Spike order).
+// Translation (cards B5.3, B5.4): an ITLB model (8 entries, round robin, a flush
+// drops a coincident refill) is filled from the walker's refill inputs. Entries carry
+// page level, ASID and G; a hit needs G or an equal ASID and a VPN match below the
+// entry's level; superpages keep the low VPN bits in the PA (Priv §12.3.2 step 10).
+// SFENCE.VMA flushes per Priv §12.2.1: the VA part and the ASID part must both select
+// an entry, an ASID flush never removes a G entry. On RV64 a non-canonical PC
+// (bits 63:va_bits-1 not all equal, Priv §12.4) is a page fault that beats every other
+// check and never asks for a walk. ITLBMissF, the physical fetch address and the page
+// fault (vm_ref_pkg::pte_check) are exact. A held walk fault (FaultI) beats the TLB,
+// and a page fault beats the PMP/RAM check of the physical address.
 // =============================================================================
 package fetch_predictor_pkg;
 
@@ -29,17 +34,19 @@ package fetch_predictor_pkg;
     `include "uvm_macros.svh"
     import shared_pkg::*;
     import riscv_iss_pkg::riscv_iss;
-    import sv32_ref_pkg::*;
+    import vm_ref_pkg::*;
     import fetch_item_pkg::*;
 
     localparam int ITLB_ENTRIES = 8;        // matches the ITLB's ENTRIES
 
     typedef struct
     {
-        bit [19:0] vpn;
-        bit        mega;
-        bit [21:0] ppn;
-        bit [5:0]  flags;                   // {D, A, U, X, W, R}
+        bit [2:0]            level;
+        bit                  is_global;
+        bit [MMU_ASID_W-1:0] asid;
+        bit [MMU_VPN_W-1:0]  vpn;
+        bit [MMU_PPN_W-1:0]  ppn;
+        bit [5:0]            flags;         // {D, A, U, X, W, R}
     } page_t;
 
     class fetch_predictor extends base_predictor #(fetch_item);
@@ -91,12 +98,25 @@ package fetch_predictor_pkg;
             itlb_ptr = 0;
         endfunction:itlb_clear
 
+        // Low level*MMU_IDX_W VPN bits: the part a superpage passes through
+        function bit [MMU_VPN_W-1:0] low_bits (bit [2:0] level);
+            bit [MMU_VPN_W-1:0] m;
+            m = '0;
+            for (int b = 0; b < int'(level) * MMU_IDX_W; b++)
+                m[b] = 1'b1;
+            return m;
+        endfunction:low_bits
+
+        function bit vpn_covers (page_t p, bit [MMU_VPN_W-1:0] v);
+            return ((p.vpn ^ v) & ~low_bits(p.level)) == '0;
+        endfunction:vpn_covers
+
         // Lowest matching entry (refills follow misses, so at most one matches)
         function bit itlb_lookup (fetch_item t, output page_t p);
             foreach (itlb[i])
             begin
-                if (itlb_valid[i] && (itlb[i].vpn[19:10] == t.PCF[31:22]) &&
-                    (itlb[i].mega || (itlb[i].vpn[9:0] == t.PCF[21:12])))
+                if (itlb_valid[i] && (itlb[i].is_global || itlb[i].asid == t.SatpAsid) &&
+                    vpn_covers(itlb[i], t.PCF[MMU_VPN_W+11:12]))
                 begin
                     p = itlb[i];
                     return 1;
@@ -104,6 +124,26 @@ package fetch_predictor_pkg;
             end
             return 0;
         endfunction:itlb_lookup
+
+        // Priv §12.4: VA[63:va_bits-1] must all equal bit va_bits-1; only RV64 can break it
+        function bit non_canonical (fetch_item t);
+            int top;
+            if (FINAL_DATA_WIDTH == 32 || t.SatpMode == Bare)
+                return 0;
+            top = vm_va_bits(t.SatpMode) - 1;
+            for (int b = top + 1; b < FINAL_DATA_WIDTH; b++)
+                if (t.PCF[b] != t.PCF[top])
+                    return 1;
+            return 0;
+        endfunction:non_canonical
+
+        // Priv §12.2.1: the entry is removed when both the VA and the ASID part select it
+        function void itlb_flush (fetch_item t);
+            foreach (itlb[i])
+                if (itlb_valid[i] && (t.TLBFlushAnyVA || vpn_covers(itlb[i], t.TLBFlushVPN)) &&
+                    (t.TLBFlushAnyAsid || (!itlb[i].is_global && itlb[i].asid == t.TLBFlushAsid)))
+                    itlb_valid[i] = 0;
+        endfunction:itlb_flush
 
         // On the full core the program can change. Capture the instruction
         // AXI refill beats so a cached copy stays usable until its next refill.
@@ -138,7 +178,8 @@ package fetch_predictor_pkg;
 
         // ── Emit-before-update reference model ───────────────────────────────
         virtual function void write (fetch_item t);
-            bit          translate, hit, page, exc;
+            bit          translate, hit, page, exc, vafault;
+            logic [MMU_PPN_W-1:0] ppn;
             page_t       p;
             logic [63:0] pa;
 
@@ -146,12 +187,19 @@ package fetch_predictor_pkg;
                 itlb_clear();                 // async reset clears every Valid
 
             // Translation of this cycle's PCF (combinational in the DUT)
-            translate = t.SatpMode && (t.PrivMode != MachineMode);
+            translate = (t.SatpMode != Bare) && (t.PrivMode != MachineMode);
+            vafault   = translate && non_canonical(t);
             hit  = itlb_lookup(t, p);
             pa   = $unsigned(t.PCF);
             if(translate && hit)
-                pa = p.mega ? {p.ppn[21:10], t.PCF[21:0]} : {p.ppn, t.PCF[11:0]};
-            page = (translate && hit && pte_check(p.flags, 1, 0, t.PrivMode, t.MStatusSUM, t.MStatusMXR)) ||
+            begin
+                ppn = p.ppn;
+                for(int b = 0; b < int'(p.level) * MMU_IDX_W; b++)
+                    ppn[b] = t.PCF[12 + b];
+                pa = {ppn, t.PCF[11:0]};
+            end
+            page = vafault ||
+                   (translate && hit && pte_check(p.flags, 1, 0, t.PrivMode, t.MStatusSUM, t.MStatusMXR)) ||
                    (t.FaultI && !t.FaultAccI);
             pmp_ref.pmpcfg  = t.PmpCfg;
             pmp_ref.pmpaddr = t.PmpAddr;
@@ -160,7 +208,7 @@ package fetch_predictor_pkg;
                                             !pmp_ref.pmp_ok(PMP_PA_W'(pa), 4, 2, t.PrivMode)));
 
             exp.PCPlus4F     = t.PCF + 4;     // combinational, race-free
-            exp.ITLBMissF    = translate && !hit && !t.FaultI;
+            exp.ITLBMissF    = translate && !hit && !vafault && !t.FaultI;
             exp.FaultClearI  = t.FlushD;
 
             // Emit before update for registers
@@ -199,15 +247,17 @@ package fetch_predictor_pkg;
 
             // 3) ITLB update at the same edge: a flush wins over a refill
             if(t.rst && t.TLBFlush)
-                itlb_clear();
+                itlb_flush(t);
             else if(t.rst && t.RefillI)
             begin
-                itlb[itlb_ptr].vpn   = t.RefillVPN;
-                itlb[itlb_ptr].mega  = t.RefillMega;
-                itlb[itlb_ptr].ppn   = t.RefillPPN;
-                itlb[itlb_ptr].flags = t.RefillFlags;
-                itlb_valid[itlb_ptr] = 1;
-                itlb_ptr             = (itlb_ptr + 1) % ITLB_ENTRIES;
+                itlb[itlb_ptr].level     = t.RefillLevel;
+                itlb[itlb_ptr].is_global = t.RefillFlags[6];
+                itlb[itlb_ptr].asid      = t.RefillAsid;
+                itlb[itlb_ptr].vpn       = t.RefillVPN;
+                itlb[itlb_ptr].ppn       = t.RefillPPN;
+                itlb[itlb_ptr].flags     = t.RefillFlags[5:0];
+                itlb_valid[itlb_ptr]     = 1;
+                itlb_ptr                 = (itlb_ptr + 1) % ITLB_ENTRIES;
             end
             if(!$cast(shadow_inputs, t.clone()))
                 `uvm_fatal(get_type_name(), "Failed to clone input item for shadow - check for non-cloneable fields")

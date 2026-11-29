@@ -14,18 +14,19 @@
 //     views), medeleg/mideleg trap delegation, MRET, SRET, WFI (NOP), ECALL
 //     from U/S/M, CSR privilege and counter checks, synchronous exceptions
 //     and interrupts (M group first, then the S-delegated group)
-//   - Sv32 on RV32 (B5.3): satp (ASIDLEN 0), SUM/MXR/TVM, SFENCE.VMA, a
-//     two-level walk per access with no TLB (every PTE read PMP-checked as an
-//     S-mode load), Svade (A/D never written); fetches translate in S/U, data
-//     in the MPRV-effective mode. RV64 is Bare only (satp, SUM, MXR, TVM read 0,
-//     SFENCE.VMA illegal)
+//   - Virtual memory (B5.3, B5.4): Sv32 on RV32, Sv39 / Sv48 / Sv57 on RV64
+//     (satp.MODE WARL; an unsupported MODE changes no field), ASID (9 / 16
+//     bits, no effect without a TLB), SUM/MXR/TVM, SFENCE.VMA; a walk per
+//     access with no TLB (every PTE read PMP-checked as an S-mode load of
+//     the PTE size), non-canonical RV64 addresses page-fault, Svade (A/D
+//     never written); fetches translate in S/U, data in the MPRV-effective mode
 //
 // Implementation choices the specs leave open are modelled the way the core
 // documents them (physical addresses outside RAM [0, 2^ADDR_WIDTH) fault: fetch 1,
 // load/LR 5, store/SC/AMO 7, mtval = the address; misaligned load/store traps, mtval = 0 except for address faults, WARL legalisation of
 // mtvec/mepc, mstatus.MPP holds U, S or M (10 -> U) and resets to U,
 // mstatus.FS real (resets Off, FP register or fcsr write sets Dirty), no mcountinhibit,
-// menvcfg/senvcfg hold only FIOM (RV32, no effect), menvcfgh reads zero, no scontext,
+// menvcfg/senvcfg hold only FIOM (no effect), menvcfgh reads zero, no scontext,
 // the CSR set of B1.6, B3.1 and B4.1). 16 PMP entries, 4-byte granularity, entry 0
 // resets to NAPOT RWX.
 // A extension choices: the reservation set is the exact LR physical address, every SC
@@ -47,12 +48,11 @@ package riscv_iss_pkg;
 
     localparam int  XLEN    = FINAL_DATA_WIDTH;
     localparam bit  IS_RV64 = (XLEN == 64);
-    localparam bit  HAS_MMU = !IS_RV64;                         // Sv32 on RV32 only
     localparam int  PADDR_W = FINAL_ADDR_WIDTH;
     localparam logic [31:0] MVENDORID_VALUE = 32'h48_41_4E_4F;
     localparam logic [63:0] MSTATUS_UXL64   = 64'h2_0000_0000;  // UXL = 2 (RV64 only)
     localparam logic [63:0] MSTATUS_SXL64   = 64'h8_0000_0000;  // SXL = 2 (RV64 only)
-    localparam logic [63:0] SSTATUS_MASK64  = IS_RV64 ? 64'h8000_0002_0000_6122 : 64'h800C_6122;
+    localparam logic [63:0] SSTATUS_MASK64  = IS_RV64 ? 64'h8000_0002_000C_6122 : 64'h800C_6122;
 
     // Result of translate()
     localparam int  TR_OK     = 0;
@@ -94,9 +94,10 @@ package riscv_iss_pkg;
         logic [1:0]  mstatus_mpp;   // U (00), S (01) or M (11)
         bit          mstatus_mprv, mstatus_tw;
         bit          mstatus_sie, mstatus_spie, mstatus_spp, mstatus_tsr;
-        bit          mstatus_sum, mstatus_mxr, mstatus_tvm;     // RV32 only (HAS_MMU)
-        bit          satp_mode;     // satp.MODE (1 = Sv32)
-        logic [21:0] satp_ppn;      // satp.PPN
+        bit          mstatus_sum, mstatus_mxr, mstatus_tvm;
+        vm_mode_t    satp_mode;                 // satp.MODE
+        logic [MMU_ASID_W-1:0] satp_asid;       // satp.ASID
+        logic [MMU_PPN_W-1:0]  satp_ppn;        // satp.PPN
         bit          menvcfg_fiom, senvcfg_fiom;                // writable, no effect
         logic [2:0]  mcounteren;    // IR, TM, CY
         logic [2:0]  scounteren;    // IR, TM, CY
@@ -148,7 +149,8 @@ package riscv_iss_pkg;
             mstatus_sum = 0;
             mstatus_mxr = 0;
             mstatus_tvm = 0;
-            satp_mode = 0;
+            satp_mode = Bare;
+            satp_asid = '0;
             satp_ppn = '0;
             menvcfg_fiom = 0;
             senvcfg_fiom = 0;
@@ -287,37 +289,44 @@ package riscv_iss_pkg;
         // Address translation and the physical checks of one aligned access
         // (Priv §12.3.2, Svade; Spike mmu.cc walk/translate). kind is the PMP
         // permission bit (0 = load, 1 = store/SC/AMO, 2 = fetch), mode the
-        // effective mode. Sv32 translates when satp.MODE = 1 below M; every PTE
-        // read is an S-mode 4-byte load that must pass PMP and lie in RAM. The
+        // effective mode. Translation runs below M when satp.MODE != Bare: an RV64
+        // address must be canonical (Priv §12.4), then vm_levels(MODE) PTE reads,
+        // each an S-mode load of the PTE size that must pass PMP and lie in RAM. The
         // final PA must pass PMP for mode and lie in RAM. Returns TR_OK (pa set),
         // TR_PAGE or TR_ACCESS; a page fault beats the final-PA access check.
         function automatic int translate(xlen_t va, int size, int kind, logic [1:0] mode,
                                          output logic [63:0] pa);
-            logic [63:0] base, pte_pa;
-            logic [31:0] pte;
+            localparam int PTE_BYTES = 1 << MMU_PTE_OFF_W;
+            logic [63:0] base, pte_pa, pte, ppn, idx, low;
+            logic signed [63:0] top;
             pa = 64'(va);
-            if(satp_mode && (mode != 2'b11))
+            if(satp_mode != Bare && (mode != 2'b11))
             begin
+                // Priv §12.4: bits 63:va_bits-1 must all equal bit va_bits-1 (Spike mmu.cc:736-741)
+                top = $signed(64'(va)) >>> (vm_va_bits(satp_mode) - 1);
+                if(IS_RV64 && top != 0 && top != -1)
+                    return TR_PAGE;
                 base = 64'(satp_ppn) << 12;
-                for(int level = 1; level >= 0; level--)
+                for(int level = vm_levels(satp_mode) - 1; level >= 0; level--)
                 begin
-                    pte_pa = base + 64'(level ? va[31:22] : va[21:12]) * 4;
-                    if(!pa_ok(pte_pa) || !pmp_ok(PMP_PA_W'(pte_pa), 4, 0, 2'b01))
+                    idx = (64'(va) >> (12 + level * MMU_IDX_W)) & ((64'd1 << MMU_IDX_W) - 1);
+                    pte_pa = base + idx * PTE_BYTES;
+                    if(!pa_ok(pte_pa) || !pmp_ok(PMP_PA_W'(pte_pa), PTE_BYTES, 0, 2'b01))
                         return TR_ACCESS;
-                    pte = 32'(load(pte_pa, 4));
-                    case(sv32_ref_pkg::pte_eval(pte, level))
-                        sv32_ref_pkg::PTE_POINTER:
-                            base = 64'(pte[31:10]) << 12;
-                        sv32_ref_pkg::PTE_LEAF:
+                    pte = 64'(load(pte_pa, PTE_BYTES));
+                    ppn = (pte >> 10) & ((64'd1 << MMU_PPN_W) - 1);
+                    case(vm_ref_pkg::pte_eval(pte, level))
+                        vm_ref_pkg::PTE_POINTER:
+                            base = ppn << 12;
+                        vm_ref_pkg::PTE_LEAF:
                         begin
-                            if(sv32_ref_pkg::pte_check({pte[7], pte[6], pte[4], pte[3], pte[2], pte[1]},
+                            if(vm_ref_pkg::pte_check({pte[7], pte[6], pte[4], pte[3], pte[2], pte[1]},
                                                        kind == 2, kind == 1, priv_mode_t'(mode),
                                                        mstatus_sum, mstatus_mxr))
                                 return TR_PAGE;
-                            if(level)
-                                pa = {30'b0, pte[31:20], va[21:0]};
-                            else
-                                pa = {30'b0, pte[31:10], va[11:0]};
+                            // superpage: the low level*IDX bits of the page come from the VA (§12.3.2 step 10)
+                            low = (64'd1 << (12 + level * MMU_IDX_W)) - 1;
+                            pa = ((ppn << 12) & ~low) | (64'(va) & low);
                             break;
                         end
                         default:
@@ -445,7 +454,8 @@ package riscv_iss_pkg;
                 12'h105: v = stvec;
                 12'h106: v = xlen_t'(scounteren);
                 12'h10A: v = xlen_t'(senvcfg_fiom);                                         // senvcfg
-                12'h180: v = xlen_t'({satp_mode, 9'b0, satp_ppn});                          // satp (ASID reads 0)
+                12'h180: v = IS_RV64 ? xlen_t'({satp_mode, satp_asid, satp_ppn})                 // satp
+                                     : xlen_t'({satp_mode == Sv32, satp_asid, satp_ppn});
                 12'h140: v = sscratch;
                 12'h141: v = sepc;
                 12'h142: v = scause;
@@ -545,34 +555,34 @@ package riscv_iss_pkg;
                     mstatus_spie = v[5];
                     mstatus_spp = v[8];
                     mstatus_tsr = v[22];
-                    if(HAS_MMU)
-                    begin
-                        mstatus_sum = v[18];
-                        mstatus_mxr = v[19];
-                        mstatus_tvm = v[20];
-                    end
+                    mstatus_sum = v[18];
+                    mstatus_mxr = v[19];
+                    mstatus_tvm = v[20];
                 end
                 12'h100: begin
                     mstatus_sie = v[1];
                     mstatus_spie = v[5];
                     mstatus_spp = v[8];
                     mstatus_fs = v[14:13];
-                    if(HAS_MMU)
+                    mstatus_sum = v[18];
+                    mstatus_mxr = v[19];
+                end
+                12'h302: medeleg = v[19:0] & 20'h8_B3FF;                                // 0-9, 12, 13, 15, 19
+                12'h180: begin
+                    logic [63:0] w;
+                    vm_mode_t m;
+                    w = 64'(v);
+                    m = IS_RV64 ? vm_mode_t'(w[63:60]) : (w[31] ? Sv32 : Bare);
+                    // Priv §12.1.11: a write with an unsupported MODE changes no field
+                    if(IS_RV64 ? (m inside {Bare, Sv39, Sv48, Sv57}) : 1'b1)
                     begin
-                        mstatus_sum = v[18];
-                        mstatus_mxr = v[19];
+                        satp_mode = m;
+                        satp_asid = MMU_ASID_W'(w >> (IS_RV64 ? 44 : 22));
+                        satp_ppn = MMU_PPN_W'(w);
                     end
                 end
-                12'h302: medeleg = v[19:0] & (HAS_MMU ? 20'h8_B3FF : 20'h8_03FF);        // + 12, 13, 15 with the MMU
-                12'h180: if(HAS_MMU)
-                begin
-                    satp_mode = v[31];                                     // every MODE value is supported
-                    satp_ppn = v[21:0];
-                end
-                12'h30A: if(HAS_MMU)
-                    menvcfg_fiom = v[0];
-                12'h10A: if(HAS_MMU)
-                    senvcfg_fiom = v[0];
+                12'h30A: menvcfg_fiom = v[0];
+                12'h10A: senvcfg_fiom = v[0];
                 12'h303: mideleg = {v[9], v[5], v[1]};
                 12'h304: begin
                     mie_meie = v[11];
@@ -1065,9 +1075,9 @@ package riscv_iss_pkg;
                     csr = in[31:20];
                     if(f3 == 3'b000)
                     begin
-                        // SFENCE.VMA: rs1/rs2 ignored (no TLB in the ISS); S needs TVM = 0, illegal in U and on RV64
+                        // SFENCE.VMA: rs1/rs2 ignored (no TLB in the ISS); S needs TVM = 0, illegal in U
                         if(f7 == 7'b0001001 && rd == 0)
-                            illegal = !HAS_MMU || (priv == 2'b00) || (priv == 2'b01 && mstatus_tvm);
+                            illegal = (priv == 2'b00) || (priv == 2'b01 && mstatus_tvm);
                         else if(in[19:7] != 0)
                             illegal = 1;
                         else if(in[31:20] == 12'h000)

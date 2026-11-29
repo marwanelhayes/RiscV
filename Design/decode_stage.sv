@@ -199,7 +199,7 @@ module decode_stage
         .FPUValidD(FPUValidD)
     );
 
-    risc_reg_file #(.DATA_WIDTH(DATA_WIDTH)) RF(
+    risc_reg_file #(.DATA_WIDTH(DATA_WIDTH),.ADDR_WIDTH(REG_ADDR_WIDTH)) RF(
         .clk(clk),
         .rst(rst),
         .Rs1(Rs1D),
@@ -211,7 +211,7 @@ module decode_stage
         .RD2(RD2D)
     );
 
-    fp_reg_file #(.DATA_WIDTH(FLP_WIDTH)) FPRF(
+    fp_reg_file #(.DATA_WIDTH(FLP_WIDTH),.ADDR_WIDTH(REG_ADDR_WIDTH)) FPRF(
         .clk(clk),
         .rst(rst),
         .Rs1(Rs1FD),

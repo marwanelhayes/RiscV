@@ -9,9 +9,19 @@ package mem_item_pkg;
     `include "uvm_macros.svh"
     import shared_pkg::*;
 
-    // Sv32 page tables of mem_test (RV32): root at TABLE_PA, its one leaf table
-    // at TABLE_PA + 4 KiB, both in the top 8 KiB of RAM, which no store reaches
-    localparam logic [33:0] TABLE_PA = (34'd1 << FINAL_ADDR_WIDTH) - 34'h2000;
+    // Page tables of mem_test: one table page per level, the leaf table (level 0) last, in
+    // the top of RAM, which no store reaches. RV32: Sv32 root (level 1) + leaf table. RV64: levels
+    // 4..0, so the root of Sv57 / Sv48 / Sv39 is the table of level 4 / 3 / 2 and entry 0 of every
+    // table points one level down: a VA whose upper segments are 0 gets the same walk in every mode.
+    localparam int TABLE_LEVELS = (FINAL_DATA_WIDTH == 64) ? 5 : 2;
+    localparam logic [33:0] TABLE_PA = (34'd1 << FINAL_ADDR_WIDTH) - 34'(TABLE_LEVELS * 4096);
+    localparam int PTE_BYTES = FINAL_DATA_WIDTH / 8;
+    localparam int CASES = (FINAL_DATA_WIDTH == 64) ? 10 : 7;      // special entries 1..CASES of a table (mem_test)
+
+    // Physical page number of the table of a level (0 = leaf table)
+    function automatic logic [MMU_PPN_W-1:0] table_ppn (int level);
+        return MMU_PPN_W'((TABLE_PA >> 12) + 34'(TABLE_LEVELS - 1 - level));
+    endfunction:table_ppn
 
     class mem_item extends uvm_sequence_item;
         
@@ -51,12 +61,22 @@ package mem_item_pkg;
         rand logic AmoM;                 // A extension instruction
         rand amo_op_t AmoOpM;            // its operation
         rand bit reuse_lr_addr;          // SC targets the last LR address
-        rand logic SatpMode;             // satp.MODE = Sv32
         rand logic MStatusSUM;
         rand logic MStatusMXR;
         rand logic TLBFlush;             // SFENCE.VMA / satp write committed before this instruction
-        rand bit [9:0] Vpn1;             // root index of a translated access (mem_test tables)
-        logic [21:0] SatpPpn;            // root table (driven by the interface)
+        rand bit [9:0] CaseIdx;          // entry of the table of level TgtLevel hit by a translated access (mem_test tables)
+        rand bit [2:0] TgtLevel;         // level whose table holds CaseIdx; the segments above it are 0, those below pick page 0..31
+        rand bit NonCanon;               // RV64: translated VA with bits 63:va_bits-1 not all equal
+        rand vm_mode_t SatpMode;
+        rand logic [MMU_ASID_W-1:0] SatpAsid;
+        logic [MMU_PPN_W-1:0] SatpPpn;   // root table of the mode (driven by the interface)
+        rand logic TLBFlushAnyVA;
+        rand logic TLBFlushAnyAsid;
+        rand logic [MMU_VPN_W-1:0] TLBFlushVPN;
+        rand logic [MMU_ASID_W-1:0] TLBFlushAsid;
+        rand bit Na4Pmp;                 // PMP entry 0 = NA4 over one PTE word (a 4 B read fits, an 8 B read straddles)
+        rand bit [2:0] NaLevel;
+        rand bit [4:0] NaEntry;
         static logic signed [FINAL_DATA_WIDTH-1:0] last_lr_addr = '0;
 
         // Cache hit response (DUT output). 0 = cache miss, pipeline stalls and
@@ -73,12 +93,19 @@ package mem_item_pkg;
         logic [FINAL_DATA_WIDTH-1:0] VAddrI;
         logic FaultClearI;
         logic PTWBusy;
+        // Coverage view of the DTLB / walker (tied by mem_top, never compared)
+        logic DTLBHit;
+        logic DTLBVAFault;
+        logic PtePmpFault;               // PTE read denied by PMP
+        logic [2:0] HitLevel;
+        logic [2:0] HitClass;            // 0 none, 1 G page other ASID, 2 G page same ASID, 3 ASID match, 4 VPN only (ASID miss)
         logic ITLBWaitF;
         logic RefillI;
-        logic [19:0] RefillVPN;
-        logic [21:0] RefillPPN;
-        logic RefillMega;
-        logic [5:0] RefillFlags;
+        logic [MMU_VPN_W-1:0] RefillVPN;
+        logic [MMU_PPN_W-1:0] RefillPPN;
+        logic [2:0] RefillLevel;
+        logic [6:0] RefillFlags;         // {G, D, A, U, X, W, R}
+        logic [MMU_ASID_W-1:0] RefillAsid;
         logic FaultI;
         logic FaultAccI;
 
@@ -106,15 +133,27 @@ package mem_item_pkg;
         bit chk_readdata = 1;
 
 
+        // Entry 0 covers all of memory; Na4Pmp instead puts a 4-byte NA4 region (no permission, R, or R + W) on one
+        // PTE word and RWX over everything in entry 1: an 8-byte PTE read there is a partial match
         constraint PmpProfile
         {
+            Na4Pmp dist {0:=7, 1:=3};
+            NaLevel < TABLE_LEVELS;
+            NaEntry dist {0:=6, [1:31]:/4};
             foreach (PmpCfg[i])
                 if (i == 0)
-                    PmpCfg[i] inside {8'h18, 8'h19, 8'h1b, 8'h1c, 8'h1f, 8'h98, 8'h9f};
+                    PmpCfg[i] inside {8'h18, 8'h19, 8'h1b, 8'h1c, 8'h1f, 8'h98, 8'h9f, 8'h10, 8'h11, 8'h13};
+                else if (i == 1)
+                    PmpCfg[i] == (Na4Pmp ? 8'h1f : 8'h00);
                 else
                     PmpCfg[i] == 0;
+            Na4Pmp  -> (PmpCfg[0] inside {8'h10, 8'h11, 8'h13});
+            !Na4Pmp -> !(PmpCfg[0] inside {8'h10, 8'h11, 8'h13});
             foreach (PmpAddr[i])
-                PmpAddr[i] == ((i == 0) ? '1 : '0);
+                if (i == 0)
+                    PmpAddr[i] == (Na4Pmp ? PMP_ADDR_W'((TABLE_PA + 34'(NaLevel) * 34'd4096 + 34'(NaEntry) * 34'(PTE_BYTES)) >> 2) : '1);
+                else
+                    PmpAddr[i] == (((i == 1) && Na4Pmp) ? '1 : '0);
         }
 
         //Insert random resets at random times
@@ -124,36 +163,58 @@ package mem_item_pkg;
         }
 
         // Most accesses stay in the low 4 KiB so the small cache still hits; the rest of RAM and
-        // addresses outside it (access faults) are drawn too
-        // A translated access keeps the same regions in VA[21:0] below root entry Vpn1
+        // addresses outside it (access faults) are drawn too.
+        // A translated access walks the tables of mem_test: the segments of VA above level TgtLevel
+        // are 0 (entry 0 of each table points down), segment TgtLevel is CaseIdx, the segments
+        // between TgtLevel and 0 are 0, segment 0 and the same regions as above pick the page.
+        // NonCanon (RV64): the top bit differs from bit va_bits-1: a page fault, no walk.
         constraint AddrRegion
         {
             addr_region dist {0:=70, 1:=20, 2:=10};
-            (addr_region == 0) && !(SatpMode && (DataMode != MachineMode)) -> ((ALUOutM >> 12) == 0);
-            (addr_region == 1) && !(SatpMode && (DataMode != MachineMode)) -> (((ALUOutM >> 12) != 0) && ((ALUOutM >> FINAL_ADDR_WIDTH) == 0));
-            (addr_region == 0) && SatpMode && (DataMode != MachineMode) -> ((ALUOutM[21:0] >> 12) == 0) && (ALUOutM[31:22] == Vpn1);
-            (addr_region == 1) && SatpMode && (DataMode != MachineMode) -> ((ALUOutM[21:0] >> 12) != 0) &&
-                                                                         ((ALUOutM[21:0] >> FINAL_ADDR_WIDTH) == 0) && (ALUOutM[31:22] == Vpn1);
-            (addr_region == 2) -> ((ALUOutM >> FINAL_ADDR_WIDTH) != 0);
+            (addr_region == 0) && !(SatpMode != Bare && DataMode != MachineMode) -> ((ALUOutM >> 12) == 0);
+            (addr_region == 1) && !(SatpMode != Bare && DataMode != MachineMode) -> (((ALUOutM >> 12) != 0) && ((ALUOutM >> FINAL_ADDR_WIDTH) == 0));
+            (addr_region == 2) && !(SatpMode != Bare && DataMode != MachineMode) -> ((ALUOutM >> FINAL_ADDR_WIDTH) != 0);
+            (SatpMode != Bare && DataMode != MachineMode && !NonCanon) ->
+            {
+                TgtLevel >= 1;
+                (SatpMode == Sv32) -> (TgtLevel <= 1);
+                (SatpMode == Sv39) -> (TgtLevel <= 2);
+                (SatpMode == Sv48) -> (TgtLevel <= 3);
+                (SatpMode == Sv57) -> (TgtLevel <= 4);
+                CaseIdx < (1 << MMU_IDX_W);
+                ((ALUOutM >> (12 + (TgtLevel + 1) * MMU_IDX_W)) == 0);
+                (((ALUOutM >> (12 + TgtLevel * MMU_IDX_W)) & ((FINAL_DATA_WIDTH'(1) << MMU_IDX_W) - 1)) == FINAL_DATA_WIDTH'(CaseIdx));
+                (((ALUOutM >> (12 + MMU_IDX_W)) & ((FINAL_DATA_WIDTH'(1) << ((TgtLevel - 1) * MMU_IDX_W)) - 1)) == 0);
+                (addr_region == 0) -> (ALUOutM[12 +: MMU_IDX_W] == 0);
+                (addr_region == 1) -> (ALUOutM[12 +: MMU_IDX_W] inside {[1:31]});
+                (addr_region == 2) -> (ALUOutM[12 +: MMU_IDX_W] >= 32);
+            }
+            (FINAL_DATA_WIDTH == 32) -> !NonCanon;
+            NonCanon dist {0:=9, 1:=1};
+            (NonCanon && SatpMode == Sv39) -> (ALUOutM[FINAL_DATA_WIDTH-1] != ((ALUOutM >> 38) & 1));
+            (NonCanon && SatpMode == Sv48) -> (ALUOutM[FINAL_DATA_WIDTH-1] != ((ALUOutM >> 47) & 1));
+            (NonCanon && SatpMode == Sv57) -> (ALUOutM[FINAL_DATA_WIDTH-1] != ((ALUOutM >> 56) & 1));
         }
 
-        // Sv32 exists on RV32 only. Root entries 0-7 hold one case each (mem_test);
-        // flushes happen between memory instructions (they commit from a CSR / SFENCE.VMA).
-        // No store reaches the page tables, so a TLB entry never goes stale.
+        // Sv32 on RV32; Sv39 / Sv48 / Sv57 on RV64 (Bare is common enough to keep its checks). The page tables
+        // never change (stores skip the table pages), so a TLB entry never goes stale; the mode,
+        // SatpPpn and ASID may change with any item, a PMP change comes with a full flush (the driver).
+        // Flushes happen between memory instructions (they commit from a CSR / SFENCE.VMA).
         constraint Mmu
         {
-            if (FINAL_DATA_WIDTH == 64)
-            {
-                !SatpMode;
-                !MStatusSUM;
-                !MStatusMXR;
-                !TLBFlush;
-            }
-            SatpMode dist {0:=1, 1:=3};
-            TLBFlush dist {0:=97, 1:=3};
+            if (FINAL_DATA_WIDTH == 32)
+                SatpMode dist {Sv32:=3, Bare:=1};
+            else
+                SatpMode dist {Sv39:=2, Sv48:=2, Sv57:=2, Bare:=1};
+            SatpAsid      inside {0, 1, 2, {MMU_ASID_W{1'b1}}};
+            TLBFlushAsid  inside {0, 1, 2, {MMU_ASID_W{1'b1}}};
+            TLBFlushAnyVA   dist {0:=1, 1:=1};
+            TLBFlushAnyAsid dist {0:=1, 1:=1};
+            TLBFlushVPN inside {[0:31]};
+            TLBFlush dist {0:=95, 1:=5};
             TLBFlush -> (!MemReadM && !MemWriteM);
-            Vpn1 dist {0:=60, [1:7]:=35, [8:1023]:=5};
-            MemWriteM -> (ALUOutM[21:13] != TABLE_PA[21:13]);
+            CaseIdx dist {0:=60, [1:CASES]:/35, [CASES+1:(1 << MMU_IDX_W)-1]:/5};
+            MemWriteM -> !(ALUOutM[12 +: MMU_IDX_W] inside {[TABLE_PA[16:12]:31]});
         }
 
         constraint TrapPendingProb { TrapPendingM dist {0:=95, 1:=5}; }
@@ -216,9 +277,9 @@ package mem_item_pkg;
         
 
         virtual function string convert2str();
-            return $sformatf({"Inputs: rst=%0d valid=%0d hit=%0d trap=%0d flush=%0d addr=%0h read=%0d write=%0d f3=%0d data=%0h ",
+            return $sformatf({"Inputs: rst=%0d valid=%0d hit=%0d trap=%0d flush=%0d addr=%0h read=%0d write=%0d f3=%0d data=%0h satp=%s asid=%0h priv=%s ptw=%0d ",
                               "Outputs: valid=%0d read=%0h rd=%s reg_write=%0d"},
-                rst, ValidM, CacheHitM, TrapPendingM, FlushW, ALUOutM, MemReadM, MemWriteM, funct3M, WriteDataM,
+                rst, ValidM, CacheHitM, TrapPendingM, FlushW, ALUOutM, MemReadM, MemWriteM, funct3M, WriteDataM, SatpMode.name(), SatpAsid, DataMode.name(), PTWBusy,
                 ValidW, ReadDataW, RdW.name(), RegWriteW);
         endfunction: convert2str
 
@@ -240,8 +301,8 @@ package mem_item_pkg;
                 && (!other.DataExcM   || (this.DataExcCauseM === other.DataExcCauseM))
                 && (this.ITLBWaitF    === other.ITLBWaitF)
                 && (this.RefillI      === other.RefillI)
-                && (!other.RefillI    || ({this.RefillVPN, this.RefillPPN, this.RefillMega, this.RefillFlags} ===
-                                          {other.RefillVPN, other.RefillPPN, other.RefillMega, other.RefillFlags}))
+                && (!other.RefillI    || ({this.RefillVPN, this.RefillPPN, this.RefillLevel, this.RefillFlags, this.RefillAsid} ===
+                                          {other.RefillVPN, other.RefillPPN, other.RefillLevel, other.RefillFlags, other.RefillAsid}))
                 && (this.FaultI       === other.FaultI)
                 && (!other.FaultI     || (this.FaultAccI === other.FaultAccI))
                 && (!other.chk_readdata || (this.ReadDataW === other.ReadDataW))
@@ -267,11 +328,11 @@ package mem_item_pkg;
                 `uvm_info(get_type_name(), {"DataExcCauseM mismatch: ", $sformatf("Expected: %s Actual: %s", other.DataExcCauseM.name(), this.DataExcCauseM.name())}, UVM_LOW)
             if(this.ITLBWaitF !== other.ITLBWaitF)
                 `uvm_info(get_type_name(), {"ITLBWaitF mismatch: ", $sformatf("Expected: %0d Actual: %0d", other.ITLBWaitF, this.ITLBWaitF)}, UVM_LOW)
-            if((this.RefillI !== other.RefillI) || (other.RefillI && ({this.RefillVPN, this.RefillPPN, this.RefillMega, this.RefillFlags} !==
-                                                                      {other.RefillVPN, other.RefillPPN, other.RefillMega, other.RefillFlags})))
-                `uvm_info(get_type_name(), {"ITLB refill mismatch: ", $sformatf("Expected: %0d %0h %0h %0d %0h Actual: %0d %0h %0h %0d %0h",
-                          other.RefillI, other.RefillVPN, other.RefillPPN, other.RefillMega, other.RefillFlags,
-                          this.RefillI, this.RefillVPN, this.RefillPPN, this.RefillMega, this.RefillFlags)}, UVM_LOW)
+            if((this.RefillI !== other.RefillI) || (other.RefillI && ({this.RefillVPN, this.RefillPPN, this.RefillLevel, this.RefillFlags, this.RefillAsid} !==
+                                                                      {other.RefillVPN, other.RefillPPN, other.RefillLevel, other.RefillFlags, other.RefillAsid})))
+                `uvm_info(get_type_name(), {"ITLB refill mismatch: ", $sformatf("Expected: %0d %0h %0h %0d %0h %0h Actual: %0d %0h %0h %0d %0h %0h",
+                          other.RefillI, other.RefillVPN, other.RefillPPN, other.RefillLevel, other.RefillFlags, other.RefillAsid,
+                          this.RefillI, this.RefillVPN, this.RefillPPN, this.RefillLevel, this.RefillFlags, this.RefillAsid)}, UVM_LOW)
             if((this.FaultI !== other.FaultI) || (other.FaultI && (this.FaultAccI !== other.FaultAccI)))
                 `uvm_info(get_type_name(), {"FaultI mismatch: ", $sformatf("Expected: %0d/%0d Actual: %0d/%0d", other.FaultI, other.FaultAccI, this.FaultI, this.FaultAccI)}, UVM_LOW)
             if(this.ValidW !== other.ValidW)
@@ -359,6 +420,11 @@ package mem_item_pkg;
             this.AmoM           = other.AmoM;
             this.AmoOpM         = other.AmoOpM;
             this.SatpMode       = other.SatpMode;
+            this.SatpAsid       = other.SatpAsid;
+            this.TLBFlushAnyVA  = other.TLBFlushAnyVA;
+            this.TLBFlushAnyAsid = other.TLBFlushAnyAsid;
+            this.TLBFlushVPN    = other.TLBFlushVPN;
+            this.TLBFlushAsid   = other.TLBFlushAsid;
             this.SatpPpn        = other.SatpPpn;
             this.MStatusSUM     = other.MStatusSUM;
             this.MStatusMXR     = other.MStatusMXR;
@@ -392,7 +458,13 @@ package mem_item_pkg;
             this.RefillI        = other.RefillI;
             this.RefillVPN      = other.RefillVPN;
             this.RefillPPN      = other.RefillPPN;
-            this.RefillMega     = other.RefillMega;
+            this.DTLBHit        = other.DTLBHit;
+            this.DTLBVAFault    = other.DTLBVAFault;
+            this.PtePmpFault    = other.PtePmpFault;
+            this.HitLevel       = other.HitLevel;
+            this.HitClass       = other.HitClass;
+            this.RefillLevel    = other.RefillLevel;
+            this.RefillAsid     = other.RefillAsid;
             this.RefillFlags    = other.RefillFlags;
             this.FaultI         = other.FaultI;
             this.FaultAccI      = other.FaultAccI;
@@ -439,6 +511,11 @@ package mem_item_pkg;
             this.AmoM           = other.AmoM;
             this.AmoOpM         = other.AmoOpM;
             this.SatpMode       = other.SatpMode;
+            this.SatpAsid       = other.SatpAsid;
+            this.TLBFlushAnyVA  = other.TLBFlushAnyVA;
+            this.TLBFlushAnyAsid = other.TLBFlushAnyAsid;
+            this.TLBFlushVPN    = other.TLBFlushVPN;
+            this.TLBFlushAsid   = other.TLBFlushAsid;
             this.SatpPpn        = other.SatpPpn;
             this.MStatusSUM     = other.MStatusSUM;
             this.MStatusMXR     = other.MStatusMXR;

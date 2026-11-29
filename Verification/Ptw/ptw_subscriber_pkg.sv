@@ -3,9 +3,14 @@
 // -----------------------------------------------------------------------------
 // PTW functional coverage: one covergroup sampled on every completed walk.
 //
-// Covers the served side, the outcome, 4 KiB vs 4 MiB leaves, every walk-ending
-// reason (each fault rule at each level, PTE-read access fault at both levels)
-// crossed with the side, request priority (data first, instruction second), latency and fault hold time.
+// Covers the served side, the outcome, satp mode, ASID, request priority (data
+// first, instruction second), latency and fault hold time, and one cross-like
+// coverpoint over {mode, outcome, level, side}: refill at every page size,
+// each fault rule at every level it can occur at (V=0, R0W1, pointer at level 0,
+// non-leaf D/A/U, misaligned superpage per level, N / PBMT / reserved bits on RV64,
+// PTE-read access fault per level). The case list is built per XLEN with a
+// `with` clause: Sv32 only on RV32, Sv39/48/57 only on RV64, levels below the
+// mode's level count, no N/PBMT/reserved on RV32.
 // The walker does not check permission, A/D or PPN range: those are TLB and PMP
 // rules (B5.1, B5.3).
 // =============================================================================
@@ -13,6 +18,7 @@ package ptw_subscriber_pkg;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
+    import shared_pkg::*;
     import ptw_item_pkg::*;
 
     class ptw_subscriber extends uvm_subscriber #(ptw_item);
@@ -32,26 +38,26 @@ package ptw_subscriber_pkg;
                 bins acc_fault  = {K_ACC};
             }
 
-            Leaf_cg: coverpoint sub_item.RefillMega iff (sub_item.Kind == K_REFILL)
+            Mode_cg: coverpoint sub_item.SatpMode
             {
-                bins page_4k = {0};
-                bins mega_4m = {1};
+                bins mode[] = {Sv32, Sv39, Sv48, Sv57} with (FINAL_DATA_WIDTH == 32 ? item == Sv32 : item != Sv32);
             }
 
-            Reason_cg: coverpoint sub_item.reason(sub_item.Side)
+            Asid_cg: coverpoint sub_item.SatpAsid
             {
-                bins leaf_4k          = {R_LEAF4K};
-                bins leaf_mega        = {R_MEGA};
-                bins invalid_l1       = {R_INV1};
-                bins invalid_l0       = {R_INV0};
-                bins r0w1_l1          = {R_R0W1_1};
-                bins r0w1_l0          = {R_R0W1_0};
-                bins pointer_l0       = {R_PTR0};
-                bins nonleaf_adu_l1   = {R_ADU1};
-                bins nonleaf_adu_l0   = {R_ADU0};
-                bins misaligned_mega  = {R_MIS};
-                bins acc_fault_l1     = {R_ACC1};
-                bins acc_fault_l0     = {R_ACC0};
+                bins zero = {0};
+                bins low  = {[1:255]};
+                bins high = {[256:$]};
+            }
+
+            Level_cg: coverpoint sub_item.RefillLevel iff (sub_item.Kind == K_REFILL)
+            {
+                bins lvl[] = {[0:4]} with (item < (FINAL_DATA_WIDTH == 32 ? 2 : 5));
+            }
+
+            Case_cg: coverpoint sub_item.case_key()
+            {
+                bins c[] = {[0:CASE_KEYS-1]} with (case_ok(item));
             }
 
             Prio_cg: coverpoint {sub_item.Side, sub_item.ReqI && sub_item.ReqD, sub_item.Second}
@@ -65,8 +71,6 @@ package ptw_subscriber_pkg;
             Lat_cg:  coverpoint sub_item.Lat  { bins lat[]  = {[0:3]}; }
             Hold_cg: coverpoint sub_item.Hold iff (sub_item.Kind != K_REFILL) { bins hold[] = {[0:3]}; }
 
-            Side_x_Reason_cx: cross Side_cg, Reason_cg;
-
         endgroup:cvr_grp
 
         function new (string name = "ptw_subscriber", uvm_component parent = null);
@@ -76,6 +80,7 @@ package ptw_subscriber_pkg;
 
         virtual function void write (T t);
             sub_item = t;
+            sub_item.derive();
             cvr_grp.sample();
         endfunction
 

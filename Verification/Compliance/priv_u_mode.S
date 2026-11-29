@@ -73,12 +73,8 @@ _start:
     li t0, -1
     csrw menvcfg, t0
     csrr t0, menvcfg
-#if __riscv_xlen == 32
-    li t1, 1
+    li t1, 1                    # FIOM only (B5.4: both XLEN)
     csrw menvcfg, zero
-#else
-    li t1, 0
-#endif
     EQ(11, t0, t1)
 #if __riscv_xlen == 32
     li t0, -1

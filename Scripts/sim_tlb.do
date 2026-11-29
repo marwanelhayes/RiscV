@@ -33,15 +33,23 @@ add wave sim:/tlb_top/DUT/Mxr
 add wave sim:/tlb_top/DUT/TLBHit
 add wave sim:/tlb_top/DUT/PAddr
 add wave sim:/tlb_top/DUT/PageFault
+add wave sim:/tlb_top/DUT/VAFault
+add wave sim:/tlb_top/DUT/SatpMode
+add wave sim:/tlb_top/DUT/SatpAsid
 
 # Refill and flush
 add wave -noupdate -divider {Refill and Flush}
 add wave sim:/tlb_top/DUT/RefillEn
 add wave sim:/tlb_top/DUT/RefillVPN
 add wave sim:/tlb_top/DUT/RefillPPN
-add wave sim:/tlb_top/DUT/RefillMega
+add wave sim:/tlb_top/DUT/RefillLevel
 add wave sim:/tlb_top/DUT/RefillFlags
-add wave sim:/tlb_top/DUT/FlushAll
+add wave sim:/tlb_top/DUT/RefillAsid
+add wave sim:/tlb_top/DUT/FlushEn
+add wave sim:/tlb_top/DUT/FlushAnyVA
+add wave sim:/tlb_top/DUT/FlushAnyAsid
+add wave sim:/tlb_top/DUT/FlushVPN
+add wave sim:/tlb_top/DUT/FlushAsid
 
 # Run simulation
 onfinish stop

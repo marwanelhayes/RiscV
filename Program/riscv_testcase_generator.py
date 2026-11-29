@@ -18,7 +18,7 @@
 #              exceptions (sepc <- x25 for causes 1/12), SPP <- S for ECALL from U, SIE bit
 #              cleared for interrupts, SRET
 #   start    : prologue - mtvec <- 0x004, stvec <- stab, data base pointer, random GPR/FPR
-#              values, FS = Initial, frm, RV32 Sv32 page tables + satp (layout at VM_ROOT),
+#              values, FS = Initial, frm, Sv32 (RV32) / Sv39/48/57 (RV64, by seed) page tables + satp (VM_ROOT),
 #              optional interrupt enables
 #   body     : random instructions and small templates (forward branches/jumps,
 #              JALR, counted loops, loads/stores around the data base pointer,
@@ -31,7 +31,7 @@
 #              S-mode windows: random medeleg/mideleg/stvec mode/mie/mip, MPP = S,
 #              MRET to S, S code (S CSRs, counter reads, SRET, WFI, traps), ECALL back;
 #              FS = Off windows: FP instructions and fcsr accesses that must trap;
-#              RV32: S/U windows rewrite root[0].U for their mode and access the Sv32
+#              S/U windows rewrite the identity superpage's U for their mode and access the
 #              test pages through x25 (page faults 12/13/15, access faults 1/5/7))
 #   end      : JAL x0, 0 (self-loop; the testbench stops when it commits)
 #
@@ -86,6 +86,11 @@ VM_LEAF = 0xCF                 # D A X W R V (identity megapage root[0]; U added
 VM_TEST_VA = 0x00400000        # root[1] -> L0: 8 test pages at VM_TEST_VA + 4K*n, all on VM_PAGE
 VM_FAULT_VAS = [0x00800000, 0x00C00000, 0x01000000, 0x01400000]
 # root[2] misaligned megapage, root[3] pointer with A set, root[4] pointer beyond RAM, root[5] V = 0
+# RV64: the same table (8-byte PTEs) is the level-1 table (2 MiB entries) at VM_ROOT; VPN[1] = 0 is reached
+# through 1 / 2 / 3 pointer tables (Sv39 / Sv48 / Sv57) from the satp root, the last of VM_UP_TABLES
+VM_UP_TABLES = [0x10000, 0x11000, 0x12000]
+VM_TEST_VA64 = 0x00200000
+VM_FAULT_VAS64 = [0x00400000, 0x00600000, 0x00800000, 0x00A00000]
 
 
 def bits(value, width):
@@ -184,6 +189,8 @@ class Generator:
     def __init__(self, xlen, count, interrupts, fp=True):
         self.p = Program()
         self.xlen = xlen
+        self.vm_mode = 0     # RV64 satp.MODE offset: 0 Sv39, 1 Sv48, 2 Sv57
+        self.vm_test_va, self.vm_fault_vas = (VM_TEST_VA, VM_FAULT_VAS) if xlen == 32 else (VM_TEST_VA64, VM_FAULT_VAS64)
         self.count = count
         self.interrupts = interrupts
         self.fp = fp
@@ -350,7 +357,7 @@ class Generator:
         else:
             csr = random.choice(UNKNOWN_CSRS + (READ_ONLY_CSRS_RV32 + RW_CSRS_RV32 if self.xlen == 64 else [0x757]))
         rs1 = random.randint(0, 31) if f3 >= 5 else random.choice([0, self.src()])
-        if csr in READ_ONLY_FORM or (csr == 0x180 and self.xlen == 32):    # RV32 satp: only the prologue writes it
+        if csr in READ_ONLY_FORM or csr == 0x180:    # satp: only the prologue writes it
             name, f3, rs1 = 'CSRRS', 2, 0
         self.p.emit(i_type(csr, rs1, f3, rd, SYSTEM), '{} x{}, 0x{:x}, {}'.format(name, rd, csr, rs1))
         if random.random() < 0.5:
@@ -487,7 +494,7 @@ class Generator:
         size = 8 if (self.xlen == 64 and random.random() < 0.4) else 4
         f3, sfx = (3, '.D') if size == 8 else (2, '.W')
         if vm:      # a fetch lands on the JALR x0, 0(x25) at offset 0 of VM_PAGE; data stays off its cache line
-            page = random.choice([VM_TEST_VA + 4096 * n for n in range(8)] + VM_FAULT_VAS)
+            page = random.choice([self.vm_test_va + 4096 * n for n in range(8)] + self.vm_fault_vas)
             self.li(JALR_REG, page + (0 if kind == 'fetch' else random.randrange(64, 4096, 8)))
         else:
             self.li(JALR_REG, MEM_BYTES + 8 * random.randrange(8))
@@ -549,7 +556,7 @@ class Generator:
         self.p.emit(i_type(0x300, 0, 2, rd, SYSTEM), 'CSRRS x{}, mstatus, x0'.format(rd))
         if mprv:
             for _ in range(random.randint(1, 3)):
-                if self.xlen == 32 and random.getrandbits(1):
+                if random.getrandbits(1):
                     self.emit_pa_fault(4, vm=True)
                 else:
                     self.emit_mem()
@@ -558,9 +565,7 @@ class Generator:
         return len(self.p.words) - start
 
     def emit_root0(self, user):
-        """RV32: root[0] (identity megapage over code, data and tables) gets U = the next window's mode."""
-        if self.xlen == 64:
-            return
+        """root[0] (identity (mega)page over code, data and tables) gets U = the next window's mode."""
         p = self.p
         p.emit(u_type(VM_ROOT >> 12, JALR_REG, LUI_OP), 'LUI x{}, 0x{:x}'.format(JALR_REG, VM_ROOT >> 12))
         p.emit(i_type(VM_LEAF | (0x10 if user else 0), 0, 0, 28, OP_IMM), 'ADDI x28, x0, 0x{:x}'.format(VM_LEAF | (0x10 if user else 0)))
@@ -588,8 +593,7 @@ class Generator:
             p.emit(i_type(csr, 28, 1, 0, SYSTEM), f'CSRW 0x{csr:x}, x28')
 
         def fence():
-            if self.xlen == 32:
-                p.emit(SFENCE_VMA, 'SFENCE.VMA x0, x0')
+            p.emit(SFENCE_VMA, 'SFENCE.VMA x0, x0')
 
         put(0x3BF, -1)
         cfg15 = 0x3A3 if self.xlen == 32 else 0x3A2
@@ -605,7 +609,7 @@ class Generator:
             a = random.randrange(4) if i != 1 else random.choice([1, 2, 3])
             perms = random.randrange(8)
             if i == 0 and a == 1:
-                perms |= 4 if self.xlen == 64 else 5    # RV32: R too, the walker reads the tables below base as S loads
+                perms |= 5    # R too, the walker reads the tables below base as S loads
             region = base + 16 * i
             addr = (region >> 2) | (random.randrange(2) if a == 3 else 0)
             put(0x3B0 + i, addr)
@@ -640,7 +644,7 @@ class Generator:
 
     def emit_user(self):
         """One U-mode instruction: no ECALL (it would leave U early)."""
-        if self.xlen == 32 and random.random() < 0.5:
+        if random.random() < 0.5:
             self.emit_pa_fault(4, vm=True)
             return
         roll = random.random()
@@ -682,8 +686,8 @@ class Generator:
         mpie = random.choice([0, 0x80])    # MPIE = 0: MIE = 0 in U (M interrupts are still taken)
         self.li(28, MSTATUS_MPP | mpie | MSTATUS_MPRV)
         p.emit(i_type(0x300, 28, 3, 0, SYSTEM), 'CSRRC x0, mstatus, x28  (MPP = U, MPRV = 0{})'.format(', MPIE = 0' if mpie else ''))
-        if self.xlen == 32:     # the S handler's code is a U page in this window: nothing may trap to S
-            p.emit(i_type(0x303, 0, 1, 0, SYSTEM), 'CSRRW x0, mideleg, x0')
+        # the S handler's code is a U page in this window: nothing may trap to S
+        p.emit(i_type(0x303, 0, 1, 0, SYSTEM), 'CSRRW x0, mideleg, x0')
         self.emit_root0(user=True)
         p.emit(u_type(0, 28, AUIPC_OP), 'AUIPC x28, 0')
         p.emit(i_type(16, 28, 0, 28, OP_IMM), 'ADDI x28, x28, 16')
@@ -700,7 +704,7 @@ class Generator:
 
     def emit_super(self):
         """One S-mode instruction (RV64: the window may SRET into U, then the same code runs there)."""
-        if self.xlen == 32 and random.random() < 0.5:
+        if random.random() < 0.5:
             self.emit_pa_fault(4, vm=True)
             return
         roll = random.random()
@@ -713,15 +717,14 @@ class Generator:
             name = random.choice(list(CSR_OPS))
             f3 = CSR_OPS[name]
             rs1 = random.randint(0, 31) if f3 >= 5 else random.choice([0, self.src()])
-            if csr == 0x105 or (csr == 0x180 and self.xlen == 32):
+            if csr == 0x105 or csr == 0x180:
                 name, f3, rs1 = 'CSRRS', 2, 0
             self.p.emit(i_type(csr, rs1, f3, rd, SYSTEM), '{} x{}, 0x{:x}, {}  (S CSR)'.format(name, rd, csr, rs1))
         elif roll < 0.45:
             p = self.p     # SRET to the next instruction, in U or S as SPP says (illegal if TSR)
-            if self.xlen == 32:
-                # ponytail: RV32 SRETs to S only (U cannot fetch this S page); a U alias of the code would lift it
-                p.emit(i_type(0x100, 0, 0, 28, OP_IMM), 'ADDI x28, x0, 0x100')
-                p.emit(i_type(0x100, 28, 2, 0, SYSTEM), 'CSRRS x0, sstatus, x28  (SPP = S)')
+            # ponytail: SRETs to S only (U cannot fetch this S page); a U alias of the code would lift it
+            p.emit(i_type(0x100, 0, 0, 28, OP_IMM), 'ADDI x28, x0, 0x100')
+            p.emit(i_type(0x100, 28, 2, 0, SYSTEM), 'CSRRS x0, sstatus, x28  (SPP = S)')
             p.emit(u_type(0, 28, AUIPC_OP), 'AUIPC x28, 0')
             p.emit(i_type(16, 28, 0, 28, OP_IMM), 'ADDI x28, x28, 16')
             p.emit(i_type(0x141, 28, 1, 0, SYSTEM), 'CSRRW x0, sepc, x28')
@@ -753,7 +756,7 @@ class Generator:
         if self.interrupts:
             p.emit(i_type(0x304, 8, 6, 0, SYSTEM), 'CSRRSI x0, mie, 8  (wake source for WFI in S)')
         # Random legal delegation plus junk in the bits that must read back 0 (S ECALL stays undelegated)
-        medeleg = subset(MEDELEG_MASK, random.choice([0, 0.3, 0.7])) | (subset(0xB000, 0.6) if self.xlen == 32 else 0) | (random.getrandbits(32) & 0xFFF7FC00 if random.random() < 0.3 else 0)
+        medeleg = subset(MEDELEG_MASK, random.choice([0, 0.3, 0.7])) | subset(0xB000, 0.6) | (random.getrandbits(32) & 0xFFF7FC00 if random.random() < 0.3 else 0)
         put(0x302, medeleg, note='(medeleg)')
         read(0x302)
         mideleg = subset(0x222, random.choice([0, 0.5, 1])) | (random.getrandbits(32) & ~0x222 if random.random() < 0.2 else 0)
@@ -842,27 +845,45 @@ class Generator:
             self.emit_alu()
 
     def emit_vm_setup(self):
-        """RV32 prologue: Sv32 tables at VM_ROOT / VM_L0, the test page's return JALR, then satp <- Sv32."""
+        """Prologue: page tables at VM_ROOT / VM_L0 (RV64: plus the pointer tables above), the test page's
+        return JALR, then satp <- Sv32 (RV32) or Sv39/48/57 with a nonzero ASID (RV64)."""
         p = self.p
+        w = self.xlen // 8      # PTE bytes
         def pte(offset, value):
             self.li(28, value)
-            p.emit(s_type(offset, 28, JALR_REG, 2, STORE), 'SW x28, {}(x{})  (PTE 0x{:x})'.format(offset, JALR_REG, value))
+            p.emit(s_type(offset, 28, JALR_REG, 2 if w == 4 else 3, STORE), 'S{} x28, {}(x{})  (PTE 0x{:x})'.format('W' if w == 4 else 'D', offset, JALR_REG, value))
         p.emit(u_type(VM_PAGE >> 12, JALR_REG, LUI_OP), 'LUI x{}, 0x{:x}'.format(JALR_REG, VM_PAGE >> 12))
-        pte(0, int(i_type(0, JALR_REG, 0, 0, JALR_OP), 2))     # JALR x0, 0(x25): a fetch into a test page returns
+        ret = int(i_type(0, JALR_REG, 0, 0, JALR_OP), 2)     # JALR x0, 0(x25): a fetch into a test page returns
+        self.li(28, ret)
+        p.emit(s_type(0, 28, JALR_REG, 2, STORE), 'SW x28, 0(x{})  (PTE 0x{:x})'.format(JALR_REG, ret))
         p.emit(i_type(0, 0, 1, 0, MISC_MEM), 'FENCE.I')
         p.emit(u_type(VM_ROOT >> 12, JALR_REG, LUI_OP), 'LUI x{}, 0x{:x}'.format(JALR_REG, VM_ROOT >> 12))
         roots = [VM_LEAF, VM_L0 >> 2 | 1, (1 << 10) | VM_LEAF | (random.getrandbits(1) << 4),
                  VM_L0 >> 2 | 0x41, MEM_BYTES >> 2 | 1]      # root[5..] stay 0 (RAM is cleared)
         for i, value in enumerate(roots):
-            pte(4 * i, value)
+            pte(w * i, value)
+        root = VM_ROOT
+        if self.xlen == 64:     # pointer chain down to the level-1 table
+            for up in VM_UP_TABLES[:self.vm_mode + 1]:
+                p.emit(u_type(up >> 12, JALR_REG, LUI_OP), 'LUI x{}, 0x{:x}'.format(JALR_REG, up >> 12))
+                pte(0, root >> 2 | 1)
+                root = up
         p.emit(u_type(VM_L0 >> 12, JALR_REG, LUI_OP), 'LUI x{}, 0x{:x}'.format(JALR_REG, VM_L0 >> 12))
         far = random.randrange(8)                            # the test page whose leaf PA is beyond RAM
         for n in range(8):
             flags = sum(b for b, prob in ((0x01, 0.85), (0x02, 0.5), (0x04, 0.5), (0x08, 0.5), (0x10, 0.5),
                                           (0x40, 0.85), (0x80, 0.7)) if random.random() < prob)   # V R W X U A D
-            pte(4 * n, MEM_BYTES >> 2 | VM_LEAF | (flags & 0x10) if n == far else VM_PAGE >> 2 | flags)
-        self.li(28, 0x80000000 | VM_ROOT >> 12)
-        p.emit(i_type(0x180, 28, 1, 0, SYSTEM), 'CSRRW x0, satp, x28  (Sv32, root 0x{:x})'.format(VM_ROOT))
+            pte(w * n, MEM_BYTES >> 2 | VM_LEAF | (flags & 0x10) if n == far else VM_PAGE >> 2 | flags)
+        if self.xlen == 32:
+            self.li(28, 0x80000000 | VM_ROOT >> 12)
+            p.emit(i_type(0x180, 28, 1, 0, SYSTEM), 'CSRRW x0, satp, x28  (Sv32, root 0x{:x})'.format(VM_ROOT))
+        else:
+            asid = random.randint(1, 0xFFFF)
+            self.li(28, (8 + self.vm_mode) << 16 | asid)       # MODE 8 Sv39, 9 Sv48, 10 Sv57
+            p.emit(i_type(44, 28, 1, 28, OP_IMM), 'SLLI x28, x28, 44')
+            self.li(JALR_REG, root >> 12)
+            p.emit(r_type(0, JALR_REG, 28, 6, 28, OP), 'OR x28, x28, x{}'.format(JALR_REG))
+            p.emit(i_type(0x180, 28, 1, 0, SYSTEM), 'CSRRW x0, satp, x28  (Sv{}, ASID 0x{:x}, root 0x{:x})'.format(39 + 9 * self.vm_mode, asid, root))
         p.emit(SFENCE_VMA, 'SFENCE.VMA x0, x0')
 
     # ── whole program ─────────────────────────────────────────────────────────
@@ -933,8 +954,7 @@ class Generator:
         p.emit(i_type(0x105, 28, 1, 0, SYSTEM), 'CSRRW x0, stvec, x28')
         frm = random.randint(0, 4)
         p.emit(i_type(0x002, frm, 5, 0, SYSTEM), 'CSRRWI x0, frm, {}'.format(frm))
-        if self.xlen == 32:
-            self.emit_vm_setup()
+        self.emit_vm_setup()
         if self.interrupts:
             self.li(28, (1 << 11) | (1 << 7) | (1 << 3))
             p.emit(i_type(0x304, 28, 2, 0, SYSTEM), 'CSRRS x0, mie, x28')
@@ -983,12 +1003,14 @@ class Generator:
         return p.words
 
 
-def write_outputs(words, out_dir, xlen):
+def write_outputs(words, out_dir, xlen, vm_mode=None):
     with open(os.path.join(out_dir, 'binary1.txt'), 'w') as f:
         for w in words:
             f.write(w[0] + '\n')
     with open(os.path.join(out_dir, 'assembly1.s'), 'w') as f:
         f.write('test1.elf:     file format elf{}-littleriscv\n\n\n'.format(xlen))
+        if vm_mode is not None:
+            f.write('# translation: Sv{} (seed-selected)\n\n'.format(39 + 9 * vm_mode))
         f.write('Disassembly of section .text:\n\n00000000 <main>:\n')
         for i, w in enumerate(words):
             f.write('{:x}:\t\t{:08x}\t{}\n'.format(4 * i, int(w[0], 2), w[1]))
@@ -1014,11 +1036,13 @@ def main():
     args = parser.parse_args()
     seed = args.seed if args.seed is not None else random.randrange(1 << 30)
     random.seed(seed)
-    words = Generator(args.xlen, args.count, not args.no_interrupts, not args.no_fp).generate()
+    gen = Generator(args.xlen, args.count, not args.no_interrupts, not args.no_fp)
+    gen.vm_mode = seed % 3
+    words = gen.generate()
     if len(words) > 1000:
         raise SystemExit('program too large for the shared 128 KiB RAM: {} words'.format(len(words)))
-    write_outputs(words, args.out_dir, args.xlen)
-    print('xlen={} seed={} words={}'.format(args.xlen, seed, len(words)))
+    write_outputs(words, args.out_dir, args.xlen, gen.vm_mode if args.xlen == 64 else None)
+    print('xlen={} seed={} words={}{}'.format(args.xlen, seed, len(words), ' vm=Sv{}'.format(39 + 9 * gen.vm_mode) if args.xlen == 64 else ''))
 
 
 if __name__ == '__main__':

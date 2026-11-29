@@ -222,6 +222,17 @@ off the trap→redirect path (`ALU.Y → CSR.Traps → Minstret` adds 15–30 le
 
 ---
 
+### 4.5 MMU (`tlb.sv`, `ptw.sv`, `pmp.sv`): not yet optimized
+
+Today the MMU is built simplest-correct (block B5.4): one 8-entry fully associative TLB per side with
+round-robin replacement, and one blocking page-table walker shared by fetch and data that walks every level
+from satp. Optimize it only after the core boots Linux (Plan B done).
+
+Reference for that work: XiangShan Kunminghu v3 MMU design
+<https://docs.xiangshan.cc/projects/design/en/kunminghu-v3/memblock/MMU/> (L1/L2 TLB hierarchy, page-walk
+cache, non-blocking PTW, prefetch). Take each idea as a separate card with its own gate; keep the B5.4 unit
+envs and mutants as the regression net.
+
 ## 5. RV64 and D-extension readiness
 
 - What scales badly: combinational divider (3.9×, becomes critical path), multiplier (3.85×), caches (1.97×), register file (1.97×).

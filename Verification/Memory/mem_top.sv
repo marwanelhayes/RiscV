@@ -19,6 +19,7 @@ module mem_top;
     import uvm_pkg::uvm_cmdline_processor;
     import shared_pkg::*;
     import mem_test_pkg::*;
+    import mem_item_pkg::CASES;
 
     bit clk;
 
@@ -37,8 +38,9 @@ module mem_top;
     .CACHE_TOTAL_LINES(CACHE_TOTAL_LINES),
     .CACHE_WAY(CACHE_WAY),
     .CACHE_LINE_WORDS(CACHE_LINE_WORDS),
-    .CACHE_READ_ONLY(1'b0),
-    .CACHE_AXI_SIZE(CACHE_AXI_SIZE)
+    .CACHE_READ_ONLY(DCACHE_READ_ONLY),
+    .CACHE_AXI_SIZE(CACHE_AXI_SIZE),
+    .FLP_WIDTH(FINAL_FLP_WIDTH)
     ) DUT
     (
         .clk(intf.clk),
@@ -49,10 +51,15 @@ module mem_top;
         .PmpCfg(intf.PmpCfg),
         .PmpAddr(intf.PmpAddr),
         .SatpMode(intf.SatpMode),
+        .SatpAsid(intf.SatpAsid),
         .SatpPpn(intf.SatpPpn),
         .MStatusSUM(intf.MStatusSUM),
         .MStatusMXR(intf.MStatusMXR),
         .TLBFlush(intf.TLBFlush),
+        .TLBFlushAnyVA(intf.TLBFlushAnyVA),
+        .TLBFlushAnyAsid(intf.TLBFlushAnyAsid),
+        .TLBFlushVPN(intf.TLBFlushVPN),
+        .TLBFlushAsid(intf.TLBFlushAsid),
         .ITLBMissF(intf.ITLBMissF),
         .VAddrI(intf.VAddrI),
         .FaultClearI(intf.FaultClearI),
@@ -61,8 +68,9 @@ module mem_top;
         .RefillI(intf.RefillI),
         .RefillVPN(intf.RefillVPN),
         .RefillPPN(intf.RefillPPN),
-        .RefillMega(intf.RefillMega),
+        .RefillLevel(intf.RefillLevel),
         .RefillFlags(intf.RefillFlags),
+        .RefillAsid(intf.RefillAsid),
         .FaultI(intf.FaultI),
         .FaultAccI(intf.FaultAccI),
         .FlushW(intf.FlushW),
@@ -250,10 +258,23 @@ module mem_top;
     always @(posedge clk)
         ExtraStall <= ($urandom_range(0, 9) == 0);
 
-    // ITLB stand-in (fetch_stage): a miss on a random VA of root entries 0-7
-    // (RV32, Sv32 on) is held until its refill, after which the ITLB hits, or
-    // until a walk fault, which is held until a random FaultClearI (FlushD)
+    // ITLB stand-in (fetch_stage): a miss on a random canonical VA of mem_test's tables (upper
+    // segments 0, one random special entry at a random level, a page 0-31 below) while
+    // translation is on, held until its refill, after which the ITLB hits, or until a walk
+    // fault, which is held until a random FaultClearI (FlushD)
     logic ReqIh;
+
+    function automatic logic [FINAL_DATA_WIDTH-1:0] ivaddr (vm_mode_t mode);
+        logic [63:0] va;
+        int tl;
+        va = 64'($urandom);
+        tl = $urandom_range(1, vm_levels(mode) - 1);
+        va[63:12] = '0;
+        va[12 + tl * MMU_IDX_W +: MMU_IDX_W] = MMU_IDX_W'($urandom_range(0, CASES));
+        va[12 +: MMU_IDX_W] = MMU_IDX_W'($urandom_range(0, 31));
+        return FINAL_DATA_WIDTH'(va);
+    endfunction:ivaddr
+
     always_ff @(posedge clk or negedge intf.rst)
     begin
         if (!intf.rst)
@@ -267,10 +288,45 @@ module mem_top;
             intf.FaultClearI <= ($urandom_range(0, 3) == 0);
             if (ReqIh && (intf.RefillI || intf.FaultI))
                 ReqIh <= 1'b0;
-            else if (!ReqIh && !intf.FaultI && intf.SatpMode && ($urandom_range(0, 19) == 0))
+            else if (!ReqIh && !intf.FaultI && (intf.SatpMode != Bare) && ($urandom_range(0, 19) == 0))
             begin
                 ReqIh <= 1'b1;
-                intf.VAddrI <= FINAL_DATA_WIDTH'({10'($urandom_range(0, 7)), 5'b0, 5'($urandom), 10'($urandom), 2'b00});
+                intf.VAddrI <= ivaddr(intf.SatpMode);
+            end
+        end
+    end
+
+    // Coverage-only view of the DTLB (never compared): the lowest entry that hits, else the lowest
+    // entry whose VPN matches under another ASID; and a PTE read the PMP denied
+    localparam int DTLB_ENTRIES = TLB_ENTRIES;  // matches the DTLB's ENTRIES
+    logic [MMU_VPN_W-1:0] LookupVpn;
+    logic                 VpnMatch;
+    always_comb
+    begin
+        intf.DTLBHit     = DUT.DTLBHit;
+        intf.DTLBVAFault = DUT.DTLBVAFault;
+        intf.PtePmpFault = DUT.PTWBusy && !DUT.DataPmpAllow && ((DUT.PtwAddr >> FINAL_ADDR_WIDTH) == 0);
+        intf.HitLevel    = '0;
+        intf.HitClass    = '0;
+        LookupVpn        = intf.ALUOutM[MMU_VPN_W+11:12];
+        for (int i = DTLB_ENTRIES-1; i >= 0; i--)
+        begin
+            VpnMatch = DUT.DTLB.Valid[i] && (((DUT.DTLB.VPN[i] ^ LookupVpn) &
+                       ~((MMU_VPN_W'(1) << (int'(DUT.DTLB.Level[i]) * MMU_IDX_W)) - MMU_VPN_W'(1))) == '0);
+            if (VpnMatch && !DUT.DTLB.Global[i] && (DUT.DTLB.Asid[i] != intf.SatpAsid) && (intf.HitClass == 3'd0))
+                intf.HitClass = 3'd4;
+        end
+        for (int i = DTLB_ENTRIES-1; i >= 0; i--)
+        begin
+            VpnMatch = DUT.DTLB.Valid[i] && (((DUT.DTLB.VPN[i] ^ LookupVpn) &
+                       ~((MMU_VPN_W'(1) << (int'(DUT.DTLB.Level[i]) * MMU_IDX_W)) - MMU_VPN_W'(1))) == '0);
+            if (VpnMatch && (DUT.DTLB.Global[i] || (DUT.DTLB.Asid[i] == intf.SatpAsid)))
+            begin
+                intf.HitLevel = DUT.DTLB.Level[i];
+                if (DUT.DTLB.Global[i])
+                    intf.HitClass = (DUT.DTLB.Asid[i] == intf.SatpAsid) ? 3'd2 : 3'd1;
+                else
+                    intf.HitClass = 3'd3;
             end
         end
     end
@@ -279,7 +335,7 @@ module mem_top;
     begin
         axi_intf.rst = intf.rst;
         intf.FenceIM = FenceIM;
-        intf.ITLBMissF = ReqIh && !intf.FaultI;
+        intf.ITLBMissF = ReqIh && !intf.FaultI && (intf.SatpMode != Bare);
         intf.StallW  = !intf.CacheHitM || ExtraStall || FenceIBusyM || intf.PTWBusy;   // a walk freezes the pipeline
         intf.FlushW  = intf.ValidM && intf.TrapPendingM && !intf.StallW;
     end

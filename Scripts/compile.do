@@ -41,7 +41,7 @@ vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Protocol
 
 # Shared reference models (exact FP reference, ISA golden model)
 vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/FPU/flp_ref_pkg.sv
-vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Risc/sv32_ref_pkg.sv
+vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Risc/vm_ref_pkg.sv
 vlog -work work +define+XLEN=$XLEN -vopt -stats=none $ROOT/Verification/Risc/riscv_iss_pkg.sv
 
 # Design modules - core pipeline stages

@@ -137,9 +137,53 @@ package csr_predictor_pkg;
         // B5.3: SFENCE.VMA and satp access in each mode with TVM clear / set (legal in M, in S iff TVM = 0, never in U)
         covergroup mmu_cg with function sample(logic [1:0] mode, bit tvm, bit sfence);
             mode_cp: coverpoint mode { bins u = {2'b00}; bins s = {2'b01}; bins m = {2'b11}; }
-            tvm_cp:  coverpoint tvm  { bins clear = {0}; bins set = {[0:1]} with (item == 1 && XL == 32); }   // TVM reads 0 on RV64
+            tvm_cp:  coverpoint tvm  { bins clear = {0}; bins set = {1}; }
             op_cp:   coverpoint sfence { bins satp = {0}; bins sfence = {1}; }
             mmu_cx:  cross mode_cp, tvm_cp, op_cp;
+        endgroup
+
+        // B5.4 satp write (committed, no trap): MODE written x flush (MODE change flushes, same MODE does not),
+        // ASID value class, medeleg page-fault delegation. wmode is the MODE field of the written value
+        // (RV32: bit 31 as 0 / 1); an RV64 MODE other than 0, 8, 9, 10 is unsupported and must change nothing.
+        covergroup satp_cg with function sample(logic [3:0] wmode, bit asid_zero, bit asid_ones, bit flush);
+            wmode_cp: coverpoint wmode
+            {
+                bins bare = {0};
+                bins sv32 = {1} with (XL == 32);
+                bins sv39 = {8} with (XL == 64);
+                bins sv48 = {9} with (XL == 64);
+                bins sv57 = {10} with (XL == 64);
+                bins unsup_lo[] = {[1:7]} with (XL == 64);
+                bins unsup_hi[] = {[11:15]} with (XL == 64);
+            }
+            flush_cp: coverpoint flush { bins same_mode_or_unsupported = {0}; bins mode_change = {1}; }
+            asid_cp:  coverpoint {asid_ones, asid_zero} { bins zero = {2'b01}; bins ones = {2'b10}; bins other = {2'b00}; }
+            wmode_x_flush: cross wmode_cp, flush_cp
+            {
+                // an unsupported MODE changes nothing, so it can never flush (Priv 12.1.11)
+                illegal_bins unsupported_flush = binsof(flush_cp.mode_change) && (binsof(wmode_cp.unsup_lo) || binsof(wmode_cp.unsup_hi));
+            }
+            supported_cp: coverpoint (wmode inside {4'd0, 4'd8, 4'd9, 4'd10} || (XL == 32)) { bins unsupported = {[0:1]} with (item == 0 && XL == 64); bins supported = {1}; }
+            asid_x_supported: cross asid_cp, supported_cp;
+        endgroup
+
+        // B5.4 SFENCE.VMA flush shape and its cause: rs1 value zero -> any address, rs2 ASID bits zero -> any ASID
+        covergroup flush_cg with function sample(bit sfence, bit mode_change, bit any_va, bit any_asid);
+            cause_cp: coverpoint {sfence, mode_change} { bins sfence = {2'b10}; bins mode_change = {2'b01}; }
+            va_cp:    coverpoint any_va;
+            asid_cp:  coverpoint any_asid;
+            shape_cx: cross cause_cp, va_cp, asid_cp
+            {
+                // a MODE-change flush has no operands: both "any" outputs are 1
+                illegal_bins mode_change_selective = binsof(cause_cp.mode_change) && (binsof(va_cp) intersect {0} || binsof(asid_cp) intersect {0});
+            }
+        endgroup
+
+        // B5.4 medeleg: page faults 12 (fetch), 13 (load), 15 (store) delegable on both XLEN
+        covergroup medeleg_cg with function sample(bit d12, bit d13, bit d15);
+            d12_cp: coverpoint d12;
+            d13_cp: coverpoint d13;
+            d15_cp: coverpoint d15;
         endgroup
 
         function new (string name = "csr_predictor", uvm_component parent = null);
@@ -151,6 +195,9 @@ package csr_predictor_pkg;
             sret_cg = new();
             fs_cg = new();
             mmu_cg = new();
+            satp_cg = new();
+            flush_cg = new();
+            medeleg_cg = new();
         endfunction:new
 
         csr_reg_block reg_block;
@@ -209,7 +256,10 @@ package csr_predictor_pkg;
             v[18] = m.mstatus_sum;
             v[19] = m.mstatus_mxr;
             void'(reg_block.regs[sstatus].predict(v, .kind(UVM_PREDICT_DIRECT)));
-            void'(reg_block.regs[satp].predict(x_t'({m.satp_mode, 9'b0, m.satp_ppn}), .kind(UVM_PREDICT_DIRECT)));
+            if(XL == 64)
+                void'(reg_block.regs[satp].predict(x_t'({m.satp_mode, m.satp_asid, m.satp_ppn}), .kind(UVM_PREDICT_DIRECT)));
+            else
+                void'(reg_block.regs[satp].predict(x_t'({m.satp_mode == Sv32, m.satp_asid, m.satp_ppn}), .kind(UVM_PREDICT_DIRECT)));
             void'(reg_block.regs[menvcfg].predict(x_t'(m.menvcfg_fiom), .kind(UVM_PREDICT_DIRECT)));
             void'(reg_block.regs[senvcfg].predict(x_t'(m.senvcfg_fiom), .kind(UVM_PREDICT_DIRECT)));
             void'(reg_block.regs[mcounteren].predict(x_t'(m.mcounteren), .kind(UVM_PREDICT_DIRECT)));
@@ -249,6 +299,9 @@ package csr_predictor_pkg;
         virtual function void write (csr_item t);
             csr_item exp;
             x_t rv, src, wv, base, rmw, tvec;
+            logic [63:0] w64;
+            logic [3:0] wr_mode;
+            bit satp_wr, mode_ok, mode_change, asid_zero, asid_ones;
             bit exists, legal, illegal, irq, exc, trap_taken, mret_taken, sret_taken, to_s, wr, minstret_written, wake;
             int code, irq_code;
             logic [1:0] priv;
@@ -274,7 +327,7 @@ package csr_predictor_pkg;
             exists = m.csr_read(t.CsrIndex, rv);            // read mux value, whatever the mode
             m.priv = priv;
             illegal = (t.CsrAccess && !legal) || m.sys_illegal(t.mret, t.sret, t.Wfi) ||
-                      (t.SfenceVma && (XL == 64 || priv == 2'b00 || (priv == 2'b01 && m.mstatus_tvm))) ||
+                      (t.SfenceVma && (priv == 2'b00 || (priv == 2'b01 && m.mstatus_tvm))) ||
                       (t.FpOp && m.mstatus_fs == 2'b00);
             exc  = t.ExcValid || illegal;
             code = illegal ? 2 : int'(t.ExcCause);
@@ -285,6 +338,28 @@ package csr_predictor_pkg;
             mret_taken = t.Commit && t.mret && !trap_taken;
             sret_taken = t.Commit && t.sret && !trap_taken;
             to_s = m.trap_to_s(irq, irq ? irq_code : code);
+
+            // Value a committed CSR instruction writes (the update below applies it)
+            src = (t.CsrOperation inside {csrrwi, csrrsi, csrrci}) ? x_t'(t.Rs) : t.CsrIn;
+            wr  = (t.CsrOperation inside {csrrw, csrrwi}) || (t.Rs != zero);
+            rmw = rv;
+            if(t.CsrIndex == mip)
+                rmw[9] = m.mip_seip_sw;   // RMW base: software SEIP, not the line
+            case(t.CsrOperation)
+                csrrw, csrrwi: wv = src;
+                csrrs, csrrsi: wv = rmw | src;
+                default:       wv = rmw & ~src;
+            endcase
+
+            // satp (Priv 12.1.11): MODE is WARL, a write with an unsupported MODE changes no field; a write
+            // that changes MODE flushes both TLBs (an unchanged MODE does not: ASID tags make it pointless)
+            w64        = 64'(wv);
+            wr_mode    = (XL == 64) ? w64[63:60] : {3'b000, w64[31]};
+            mode_ok    = (XL == 64) ? (wr_mode inside {4'd0, 4'd8, 4'd9, 4'd10}) : 1'b1;
+            asid_zero  = (XL == 64) ? (w64[59:44] == '0) : (w64[30:22] == '0);
+            asid_ones  = (XL == 64) ? (&w64[59:44]) : (&w64[30:22]);
+            satp_wr    = t.Commit && !trap_taken && t.CsrAccess && wr && (t.CsrIndex == satp);
+            mode_change = satp_wr && mode_ok && (wr_mode != 4'(m.satp_mode));
 
             exp = csr_item::type_id::create("exp");
             exp.copy_inputs(t);
@@ -297,9 +372,11 @@ package csr_predictor_pkg;
             exp.PrivMode     = priv_mode_t'(priv);
             exp.DataMode     = priv_mode_t'(m.mstatus_mprv ? m.mstatus_mpp : priv);
             exp.WfiStall     = wfi_wait && !wake;
-            exp.TLBFlush     = t.Commit && !trap_taken && (t.SfenceVma ||
-                               (t.CsrAccess && (t.CsrIndex == satp) && ((t.CsrOperation inside {csrrw, csrrwi}) || (t.Rs != zero))));
+            exp.TLBFlush     = t.Commit && !trap_taken && (t.SfenceVma || mode_change);
+            exp.TLBFlushAnyVA   = !t.SfenceVma || (t.CsrIn == '0);              // rs1 value
+            exp.TLBFlushAnyAsid = !t.SfenceVma || (t.SfenceAsid == '0);         // rs2 value, ASID bits
             exp.SatpMode     = m.satp_mode;
+            exp.SatpAsid     = m.satp_asid;
             exp.SatpPpn      = m.satp_ppn;
             exp.MStatusSUM   = m.mstatus_sum;
             exp.MStatusMXR   = m.mstatus_mxr;
@@ -333,6 +410,8 @@ package csr_predictor_pkg;
                     sret_cg.sample(m.mstatus_spp, m.mstatus_spie, m.mstatus_sie, m.mstatus_tsr, priv, illegal);
                 if(t.SfenceVma || (t.CsrAccess && t.CsrIndex == satp))
                     mmu_cg.sample(priv, m.mstatus_tvm, t.SfenceVma);
+                if(exp.TLBFlush)
+                    flush_cg.sample(t.SfenceVma, mode_change, exp.TLBFlushAnyVA, exp.TLBFlushAnyAsid);
                 fs_cg.sample(m.mstatus_fs, t.FpOp, t.CsrAccess && (t.CsrIndex inside {fflags, frm, fcsr}), illegal);
             end
 
@@ -351,22 +430,16 @@ package csr_predictor_pkg;
                     m.do_sret();
                 else if(t.Commit && t.CsrAccess)
                 begin
-                    src = (t.CsrOperation inside {csrrwi, csrrsi, csrrci}) ? x_t'(t.Rs) : t.CsrIn;
-                    wr  = (t.CsrOperation inside {csrrw, csrrwi}) || (t.Rs != zero);
-                    rmw = rv;
-                    if(t.CsrIndex == mip)
-                        rmw[9] = m.mip_seip_sw;   // RMW base: software SEIP, not the line
-                    case(t.CsrOperation)
-                        csrrw, csrrwi: wv = src;
-                        csrrs, csrrsi: wv = rmw | src;
-                        default:       wv = rmw & ~src;
-                    endcase
                     // Writes to the read-only space are trapped by decode, so the
                     // CSR file just ignores them (as the model's csr_write does).
                     if(wr && (t.CsrIndex[11:10] != 2'b11))
                         minstret_written = m.csr_write(t.CsrIndex, wv);
                     if(wr && (t.CsrIndex == mstatus))
                         mpp_cg.sample(wv[12:11], m.mstatus_mpp);
+                    if(wr && (t.CsrIndex == medeleg))
+                        medeleg_cg.sample(m.medeleg[12], m.medeleg[13], m.medeleg[15]);
+                    if(satp_wr)
+                        satp_cg.sample(wr_mode, asid_zero, asid_ones, mode_change);
                 end
                 if(t.Commit && !trap_taken && t.FpOp && t.FpRegWrite)
                     m.mstatus_fs = 2'b11;                           // an FPR write dirties FS

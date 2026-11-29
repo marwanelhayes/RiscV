@@ -47,11 +47,16 @@ interface memory_wr
     input FPURegWriteM,
     input AmoM,
     input amo_op_t AmoOpM,
-    input logic SatpMode,
-    input logic [21:0] SatpPpn,
+    input vm_mode_t SatpMode,
+    input logic [MMU_ASID_W-1:0] SatpAsid,
+    input logic [MMU_PPN_W-1:0] SatpPpn,
     input logic MStatusSUM,
     input logic MStatusMXR,
     input logic TLBFlush,
+    input logic TLBFlushAnyVA,
+    input logic TLBFlushAnyAsid,
+    input logic [MMU_VPN_W-1:0] TLBFlushVPN,
+    input logic [MMU_ASID_W-1:0] TLBFlushAsid,
     input logic FenceIM,
     input logic ITLBMissF,
     input logic [FINAL_DATA_WIDTH-1:0] VAddrI,
@@ -59,10 +64,13 @@ interface memory_wr
     input logic PTWBusy,
     input logic ITLBWaitF,
     input logic RefillI,
-    input logic [19:0] RefillVPN,
-    input logic [21:0] RefillPPN,
-    input logic RefillMega,
-    input logic [5:0] RefillFlags,
+    input logic [MMU_VPN_W-1:0] RefillVPN,
+    input logic [MMU_PPN_W-1:0] RefillPPN,
+    input logic [2:0] RefillLevel,
+    input logic [6:0] RefillFlags,
+    input logic [MMU_ASID_W-1:0] RefillAsid,
+    input logic DTLBHit,
+    input logic DTLBVAFault,
     input logic FaultI,
     input logic FaultAccI,
     
@@ -125,10 +133,15 @@ interface memory_wr
         mem_intf.AmoM = AmoM;
         mem_intf.AmoOpM = AmoOpM;
         mem_intf.SatpMode = SatpMode;
+        mem_intf.SatpAsid = SatpAsid;
         mem_intf.SatpPpn = SatpPpn;
         mem_intf.MStatusSUM = MStatusSUM;
         mem_intf.MStatusMXR = MStatusMXR;
         mem_intf.TLBFlush = TLBFlush;
+        mem_intf.TLBFlushAnyVA = TLBFlushAnyVA;
+        mem_intf.TLBFlushAnyAsid = TLBFlushAnyAsid;
+        mem_intf.TLBFlushVPN = TLBFlushVPN;
+        mem_intf.TLBFlushAsid = TLBFlushAsid;
         mem_intf.FenceIM = FenceIM;
         mem_intf.ITLBMissF = ITLBMissF;
         mem_intf.VAddrI = VAddrI;
@@ -138,7 +151,13 @@ interface memory_wr
         mem_intf.RefillI = RefillI;
         mem_intf.RefillVPN = RefillVPN;
         mem_intf.RefillPPN = RefillPPN;
-        mem_intf.RefillMega = RefillMega;
+        mem_intf.RefillLevel = RefillLevel;
+        mem_intf.RefillAsid = RefillAsid;
+        mem_intf.DTLBHit = DTLBHit;
+        mem_intf.DTLBVAFault = DTLBVAFault;
+        mem_intf.PtePmpFault = 1'b0;     // DTLB entry / PMP views are only tied in mem_top
+        mem_intf.HitLevel = '0;
+        mem_intf.HitClass = '0;
         mem_intf.RefillFlags = RefillFlags;
         mem_intf.FaultI = FaultI;
         mem_intf.FaultAccI = FaultAccI;

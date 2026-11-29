@@ -110,9 +110,26 @@ package csr_subscriber_pkg;
             // B5.3: SFENCE.VMA, the TLB flush, satp / SUM / MXR outputs and the MPRV-effective mode
             SfenceVma_cg: coverpoint sub_item.SfenceVma iff(sub_item.rst)   { bins no = {0}; bins yes = {1}; }
             TLBFlush_cg:  coverpoint sub_item.TLBFlush iff(sub_item.rst)    { bins no = {0}; bins yes = {1}; }
-            SatpMode_cg:  coverpoint sub_item.SatpMode iff(sub_item.rst)    { bins bare = {0}; bins sv32 = {[0:1]} with (item == 1 && FINAL_DATA_WIDTH == 32); }   // Bare only on RV64
-            MStatusSUM_cg: coverpoint sub_item.MStatusSUM iff(sub_item.rst) { bins no = {0}; bins yes = {[0:1]} with (item == 1 && FINAL_DATA_WIDTH == 32); }
-            MStatusMXR_cg: coverpoint sub_item.MStatusMXR iff(sub_item.rst) { bins no = {0}; bins yes = {[0:1]} with (item == 1 && FINAL_DATA_WIDTH == 32); }
+            TLBFlushAnyVA_cg:   coverpoint sub_item.TLBFlushAnyVA iff(sub_item.rst)   { bins no = {0}; bins yes = {1}; }
+            TLBFlushAnyAsid_cg: coverpoint sub_item.TLBFlushAnyAsid iff(sub_item.rst) { bins no = {0}; bins yes = {1}; }
+            // Sv32 on RV32; Sv39 / Sv48 / Sv57 on RV64 (the MODE is WARL, other values never reach the output)
+            SatpMode_cg:  coverpoint 4'(sub_item.SatpMode) iff(sub_item.rst)
+            {
+                bins bare = {0};
+                bins sv32 = {[0:15]} with (item == 1 && FINAL_DATA_WIDTH == 32);
+                bins sv39 = {[0:15]} with (item == 8 && FINAL_DATA_WIDTH == 64);
+                bins sv48 = {[0:15]} with (item == 9 && FINAL_DATA_WIDTH == 64);
+                bins sv57 = {[0:15]} with (item == 10 && FINAL_DATA_WIDTH == 64);
+            }
+            // ASID read back: zero, all ones, anything else
+            SatpAsid_cg:  coverpoint sub_item.SatpAsid iff(sub_item.rst)
+            {
+                bins zero = {0};
+                bins ones = {'1};
+                bins other = default;
+            }
+            MStatusSUM_cg: coverpoint sub_item.MStatusSUM iff(sub_item.rst) { bins no = {0}; bins yes = {1}; }
+            MStatusMXR_cg: coverpoint sub_item.MStatusMXR iff(sub_item.rst) { bins no = {0}; bins yes = {1}; }
             DataMode_cg:  coverpoint sub_item.DataMode iff(sub_item.rst)    { bins u = {UserMode}; bins s = {SupervisorMode}; bins m = {MachineMode}; }
 
             // Interrupt request lines.
@@ -168,6 +185,8 @@ package csr_subscriber_pkg;
             SExternal_x_Trap_cx: cross SExternalInterrupt_cg, TrapIsSet_cg;
             // SRET in each mode
             sret_x_mode_cx: cross sret_cg, PrivMode_cg;
+            // Flush and its shape: every (flush, any-VA, any-ASID) combination (a trapped SFENCE.VMA does not flush)
+            Flush_x_Any_cx: cross TLBFlush_cg, TLBFlushAnyVA_cg, TLBFlushAnyAsid_cg;
 
         endgroup:cvr_grp
 

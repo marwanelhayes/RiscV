@@ -35,9 +35,10 @@ module memory_sva
     input logic ResValid,
     input logic [PA_W-1:0] ResAddr, PAddrM,
 
-    // ── Sv32 ────────────────────────────────────────────────────────────────────
-    input logic DTLBMissM, DataPageM, PTWBusy, PtwReadEn, PtwAddrFault, ITLBMissF, ITLBWaitF, RefillI, FaultI, FaultAccI,
-    input logic [33:0] PtwAddr,
+    // ── Translation ─────────────────────────────────────────────────────────────
+    input vm_mode_t SatpMode,
+    input logic DTLBMissM, DataPageM, DTLBVAFault, MemAccM, TranslateM, PTWBusy, PtwReadEn, PtwAddrFault, ITLBMissF, ITLBWaitF, RefillI, FaultI, FaultAccI,
+    input logic [MMU_PA_W-1:0] PtwAddr,
 
     // ── amo_unit ────────────────────────────────────────────────────────────────
     input amo_op_t AmoOpM,
@@ -136,7 +137,7 @@ module memory_sva
         else uvm_report_error("SVA_MEMORY", "reservation set by something other than LR");
     a_res_only_lr_cover: cover property ($rose(ResValid) |-> $past(IsLrM && CacheHitC));
 
-    // ── Sv32: DTLB miss, walker port ownership ───────────────────────────────────
+    // ── Translation: DTLB miss, walker port ownership ───────────────────────────────────
     a_no_access_on_miss: assert property (DTLBMissM |-> !CacheReadEnM && !CacheWriteEnM)
         else uvm_report_error("SVA_MEMORY", "cache access during a DTLB miss");
     a_no_access_on_miss_cover: cover property (DTLBMissM && !CacheReadEnM && !CacheWriteEnM);
@@ -153,6 +154,25 @@ module memory_sva
     c_i_refill: cover property (RefillI);
     c_i_fault_page: cover property ($rose(FaultI) && !FaultAccI);
     c_i_fault_access: cover property ($rose(FaultI) && FaultAccI);
+    // PTE read: 4 B on RV32, 8 B on RV64, naturally aligned, and checked as an S-mode load of that size
+    a_pte_size: assert property (PTWBusy |-> DataPmp.Double == (FINAL_DATA_WIDTH == 64))
+        else uvm_report_error("SVA_MEMORY", "PTE read PMP check is not the PTE size (8 B on RV64)");
+    a_pte_size_cover: cover property (PTWBusy && DataPmp.Double == (FINAL_DATA_WIDTH == 64));
+    a_pte_aligned: assert property (PtwReadEn |-> PtwAddr[MMU_PTE_OFF_W-1:0] == '0)
+        else uvm_report_error("SVA_MEMORY", "PTE address not aligned to the PTE size");
+    a_pte_aligned_cover: cover property (PtwReadEn && PtwAddr[MMU_PTE_OFF_W-1:0] == '0);
+    // Non-canonical address (Priv §12.4): a page fault with priority, and never a walk
+    a_vafault_no_walk: assert property (MemAccM && TranslateM && DTLBVAFault |-> !DTLBMissM)
+        else uvm_report_error("SVA_MEMORY", "walk requested for a non-canonical address");
+    a_vafault_no_walk_cover: cover property (MemAccM && TranslateM && DTLBVAFault && !DTLBMissM);
+    a_vafault_page: assert property (MemAccM && TranslateM && DTLBVAFault |-> DataPageM && DataExcM)
+        else uvm_report_error("SVA_MEMORY", "non-canonical address is not a data page fault");
+    a_vafault_page_cover: cover property (MemAccM && TranslateM && DTLBVAFault && DataPageM && DataExcM);
+    a_vafault_mode: assert property (DTLBVAFault |-> SatpMode != Bare)
+        else uvm_report_error("SVA_MEMORY", "VAFault in Bare mode");
+    a_vafault_mode_cover: cover property (DTLBVAFault && SatpMode != Bare);     // never fires on RV32
+    c_vafault_load: cover property (MemAccM && TranslateM && DTLBVAFault && !MemWriteM);
+    c_vafault_store: cover property (MemAccM && TranslateM && DTLBVAFault && MemWriteM);
     c_data_page_load: cover property (DataPageM && !MemWriteM);
     c_data_page_store: cover property (DataPageM && MemWriteM);
 

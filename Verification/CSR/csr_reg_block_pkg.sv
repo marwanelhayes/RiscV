@@ -107,8 +107,18 @@ package csr_reg_block_pkg;
             r = add_csr(stval,    "stval");
             r.add_stored_field("value", 0, FINAL_DATA_WIDTH, "Stval");
             r = add_csr(satp,     "satp");
-            r.add_stored_field("mode", `SATP32_MODE, 1, "SatpMode");
-                                               r.add_stored_field("ppn", 0, 22, "SatpPpn");
+            // RV32 {MODE[31], ASID[30:22], PPN[21:0]}; RV64 {MODE[63:60], ASID[59:44], PPN[43:0]} (Priv 12.1.11)
+            if(FINAL_DATA_WIDTH == 64)
+            begin
+                r.add_stored_field("mode", 60, 4, "SatpMode");
+                r.add_stored_field("asid", 44, MMU_ASID_W, "SatpAsid");
+            end
+            else
+            begin
+                r.add_stored_field("mode", 31, 1, "SatpMode");   // Sv32 = 1, Bare = 0: the low bit of the 4-bit MODE
+                r.add_stored_field("asid", 22, MMU_ASID_W, "SatpAsid");
+            end
+            r.add_stored_field("ppn", 0, MMU_PPN_W, "SatpPpn");
             r = add_csr(menvcfg,  "menvcfg");
             r.add_stored_field("fiom", `FIOM, 1, "MenvcfgFIOM");
             r = add_csr(senvcfg,  "senvcfg");

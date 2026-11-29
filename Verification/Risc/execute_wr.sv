@@ -91,8 +91,11 @@ interface execute_wr
     input logic AmoM,
     input amo_op_t AmoOpM,
     input logic TrapIsSet, TrapTakenM, TrapPendingM, SerializeM,
-    input logic SatpMode, MStatusSUM, MStatusMXR, TLBFlush,
-    input logic [21:0] SatpPpn,
+    input vm_mode_t SatpMode,
+    input logic [MMU_ASID_W-1:0] SatpAsid, TLBFlushAsid,
+    input logic [MMU_PPN_W-1:0] SatpPpn,
+    input logic [MMU_VPN_W-1:0] TLBFlushVPN,
+    input logic MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid,
     input logic [FINAL_DATA_WIDTH-1:0] CsrOutPC,
     input fpr_t RdFM,
     input logic OverflowM,
@@ -199,10 +202,15 @@ interface execute_wr
         execute_intf.TrapPendingM = TrapPendingM;
         execute_intf.SerializeM = SerializeM;
         execute_intf.SatpMode = SatpMode;
+        execute_intf.SatpAsid = SatpAsid;
         execute_intf.SatpPpn = SatpPpn;
         execute_intf.MStatusSUM = MStatusSUM;
         execute_intf.MStatusMXR = MStatusMXR;
         execute_intf.TLBFlush = TLBFlush;
+        execute_intf.TLBFlushAnyVA = TLBFlushAnyVA;
+        execute_intf.TLBFlushAnyAsid = TLBFlushAnyAsid;
+        execute_intf.TLBFlushVPN = TLBFlushVPN;
+        execute_intf.TLBFlushAsid = TLBFlushAsid;
         execute_intf.CsrOutPC = CsrOutPC;
         execute_intf.RdFM = RdFM;
         execute_intf.OverflowM = OverflowM;

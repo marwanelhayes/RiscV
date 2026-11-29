@@ -36,8 +36,6 @@ MEM_BYTES = 131072                  # 2**FINAL_ADDR_WIDTH
 # rv32mi/rv64mi/rv32si/rv64si tests the core does not claim (Documentation/Notes/blocks/B3.md, B4.md, Compliance)
 OUT_OF_SCOPE = {
     "breakpoint": "out of scope: needs Sdtrig trigger CSRs (tselect traps)",
-    "rv64si-p-dirty": "out of scope: needs Sv39",
-    "icache-alias": "out of scope: needs Sv39 (B5.2)",
 }
 
 
@@ -90,8 +88,10 @@ def build(isa_dir, env_dir, name, source, xlen, out_dir, virt=False):
     nm = subprocess.run([PREFIX + "nm", elf], capture_output=True, text=True, check=True).stdout
     tohost = re.search(r"^([0-9a-f]+) \w tohost$", nm, re.M)
     with open(os.path.join(tdir, "tohost.txt"), "w") as f:
-        # -v: S-mode code stores through the kernel mapping (vm.c pa2kva: VA = PA - 4 MiB)
-        f.write(f"{int(tohost.group(1), 16) + (0xFFC00000 if virt else 0):x}\n")
+        # -v: S-mode code stores through the kernel mapping (vm.c pa2kva: VA = PA - one megapage,
+        # 4 MiB on Sv32, 2 MiB on Sv39), as an XLEN-bit address
+        mega = (1 << 22) if xlen == 32 else (1 << 21)
+        f.write(f"{(int(tohost.group(1), 16) - (mega if virt else 0)) % (1 << xlen):x}\n")
     return tdir, None
 
 
@@ -111,8 +111,8 @@ def main():
         sys.exit(f"riscv-tests not found at {args.riscv_tests} "
                  "(git clone --recursive https://github.com/riscv-software-src/riscv-tests)")
     envs = args.riscv_tests + "/env"
-    virt = args.xlen == 32 and not args.fence_i
-    if virt:    # RV32: build from an env copy with RAM at 0 (rv32si-p-dirty and env/v/vm.c use DRAM_BASE)
+    virt = not args.fence_i
+    if virt:    # build from an env copy with RAM at 0 (rv*si-p-dirty and env/v/vm.c use DRAM_BASE)
         envs = os.path.join(args.out, "env")
         shutil.rmtree(envs, ignore_errors=True)
         shutil.copytree(os.path.join(args.riscv_tests, "env"), envs)

@@ -16,8 +16,8 @@
 // Spike's own reading of the specs.
 //   - ISA rv<XLEN>imaf_zicsr_zicntr_zifencei, M, S and U modes (priv "MSU"),
 //     no mcountinhibit, WFI is a NOP (wfi_as_nop)
-//   - Sv32 on RV32 (ASIDLEN 0, Svade: A/D are never written), Bare only on
-//     RV64 (satp reads 0, SUM/MXR/TVM read 0, SFENCE.VMA is illegal). The
+//   - Sv32 on RV32, Sv39 / Sv48 / Sv57 on RV64 (max_vaddr_bits 32 / 57),
+//     ASID on both (ASIDLEN 9 / 16), Svade: A/D are never written. The
 //     walker reads PTEs through mmio_load on the RAM below, PMP-checked as S;
 //     with commit logging Spike caches no TLB entry, only PTEs (pte_cache),
 //     which SFENCE.VMA, satp, privilege and MPP/MPRV/SUM/MXR changes flush
@@ -154,12 +154,10 @@ int spike_init(int xlen_in, const char* image, unsigned int mvendorid_in, const 
     sim->cfg.wfi_as_nop = true;
     devnull = std::fopen("/dev/null", "w");
     proc = new processor_t(sim->cfg.isa, sim->cfg.priv, &sim->cfg, sim, 0, false, devnull, nullout);
-    if (xlen == 32) {
-        // Sv32, no ASID bits. Before the first spike_reset: csr_init (state_t::reset)
-        // builds mstatus/satp/menvcfg with has_mmu() then (csrs.cc:584, csr_init.cc:241)
-        proc->set_max_vaddr_bits(32);
-        proc->set_impl(IMPL_MMU_ASID, false);
-    }
+    // Sv32 (RV32) or up to Sv57 (RV64), ASID bits kept (IMPL_MMU_ASID default). Before
+    // the first spike_reset: csr_init (state_t::reset) builds mstatus/satp/menvcfg with
+    // has_mmu() then (csrs.cc:584, csr_init.cc:241)
+    proc->set_max_vaddr_bits(xlen == 32 ? 32 : 57);
     sim->harts[0] = proc;
     proc->enable_log_commits();   // rebuilds the opcode map; fills log_reg_write / log_mem_write
     return 0;

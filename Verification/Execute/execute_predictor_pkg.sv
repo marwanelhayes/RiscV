@@ -184,6 +184,9 @@ package execute_predictor_pkg;
             logic [31:0] fa, fb, fres;
             logic ov, un, nan, inf, zr, inv;
             round_mode_t rm;
+            logic [63:0] w64;
+            logic [3:0] wr_mode;
+            bit mode_ok, mode_change;
             bit taken, commit, exc, csr_legal, csr_illegal, csr_unpred, irq, wake, trap_taken, mret_taken, sret_taken, to_s, wr, minstret_written;
             int code, irq_code, trap_code;
             logic [1:0] priv;
@@ -322,7 +325,7 @@ package execute_predictor_pkg;
             endcase
             csr_unpred = (q.CsrIndexE inside {mcycle, cycle, mcycleh, cycleh});
             csr_illegal = (q.CsrAccessE && !csr_legal) || csr.sys_illegal(q.MRetE, q.SRetE, q.WfiE) ||
-                          (q.SFenceVmaE && (XL == 64 || (csr.priv == 2'b00) || ((csr.priv == 2'b01) && csr.mstatus_tvm))) ||
+                          (q.SFenceVmaE && ((csr.priv == 2'b00) || ((csr.priv == 2'b01) && csr.mstatus_tvm))) ||
                           (q.FPUValidE && csr.mstatus_fs == 2'b00);
 
             // ── M-stage interrupt arbitration, trap and return ─────────────────
@@ -336,6 +339,24 @@ package execute_predictor_pkg;
             trap_code = irq ? irq_code : (csr_illegal ? 2 : (exc_m ? code_m : int'(t.DataExcCauseM)));
             to_s = csr.trap_to_s(irq, trap_code);
 
+            // satp (Priv 12.1.11): a write with an unsupported MODE changes no field; a write of a supported MODE
+            // that differs from the current one flushes both TLBs (an unchanged MODE does not)
+            src = (q.CsrOperationE inside {csrrwi, csrrsi, csrrci}) ? x_t'(q.Rs1E) : csr_in_m;
+            wr  = (q.CsrOperationE inside {csrrw, csrrwi}) || (q.Rs1E != zero);
+            csr_base = csr_rv;
+            if(q.CsrIndexE == mip)
+                csr_base[9] = csr.mip_seip_sw;   // RMW base: software SEIP, not the line
+            case(q.CsrOperationE)
+                csrrw, csrrwi: wv = src;
+                csrrs, csrrsi: wv = csr_base | src;
+                default:       wv = csr_base & ~src;
+            endcase
+            w64         = 64'(wv);
+            wr_mode     = (XL == 64) ? w64[63:60] : {3'b000, w64[31]};
+            mode_ok     = (XL == 64) ? (wr_mode inside {4'd0, 4'd8, 4'd9, 4'd10}) : 1'b1;
+            mode_change = commit && !trap_taken && q.CsrAccessE && wr && (q.CsrIndexE == satp) && mode_ok &&
+                          (wr_mode != 4'(csr.satp_mode));
+
             // ── Emit the current EX and M outputs before either stage advances ──
             exp = execute_item::type_id::create("exp");
             exp.copy(q);
@@ -345,9 +366,14 @@ package execute_predictor_pkg;
             exp.TrapTakenM   = trap_taken;
             exp.TrapPendingM = irq || exc_m;
             exp.SerializeM   = commit && !exp.TrapIsSet && (q.CsrAccessE || q.WfiE || q.SFenceVmaE);
-            exp.TLBFlush     = commit && !trap_taken && (q.SFenceVmaE ||
-                               (q.CsrAccessE && (q.CsrIndexE == satp) && ((q.CsrOperationE inside {csrrw, csrrwi}) || (q.Rs1E != zero))));
+            exp.TLBFlush     = commit && !trap_taken && (q.SFenceVmaE || mode_change);
+            exp.TLBFlushAnyVA   = !q.SFenceVmaE || (csr_in_m == '0);                       // rs1 value
+            exp.TLBFlushAnyAsid = !q.SFenceVmaE || (q.WriteDataM[MMU_ASID_W-1:0] == '0);   // rs2 value, ASID bits
+            exp.TLBFlushVPN  = csr_in_m[MMU_VPN_W+11:12];
+            exp.TLBFlushAsid = q.WriteDataM[MMU_ASID_W-1:0];
+            exp.chk_flush_op = q.ValidM && q.SFenceVmaE;                                   // operands are only used by an SFENCE.VMA
             exp.SatpMode     = csr.satp_mode;
+            exp.SatpAsid     = csr.satp_asid;
             exp.SatpPpn      = csr.satp_ppn;
             exp.MStatusSUM   = csr.mstatus_sum;
             exp.MStatusMXR   = csr.mstatus_mxr;
@@ -380,16 +406,6 @@ package execute_predictor_pkg;
                     csr.do_sret();
                 else if(commit && q.CsrAccessE)
                 begin
-                    src = (q.CsrOperationE inside {csrrwi, csrrsi, csrrci}) ? x_t'(q.Rs1E) : csr_in_m;
-                    wr  = (q.CsrOperationE inside {csrrw, csrrwi}) || (q.Rs1E != zero);
-                    csr_base = csr_rv;
-                    if(q.CsrIndexE == mip)
-                        csr_base[9] = csr.mip_seip_sw;   // RMW base: software SEIP, not the line
-                    case(q.CsrOperationE)
-                        csrrw, csrrwi: wv = src;
-                        csrrs, csrrsi: wv = csr_base | src;
-                        default:       wv = csr_base & ~src;
-                    endcase
                     if(wr)
                         minstret_written = csr.csr_write(q.CsrIndexE, wv);
                 end

@@ -15,7 +15,7 @@ module flp_top;
 
     flp_interface intf (clk);
 
-    risc_fpu #(.PRECISION(FINAL_PRECISION)) DUT 
+    risc_fpu #(.PRECISION(FINAL_PRECISION), .STAGES(FINAL_FPU_STAGES)) DUT 
     (
         .clk(intf.clk),
         .rst(intf.rst),

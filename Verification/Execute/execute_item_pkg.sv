@@ -120,10 +120,14 @@ package execute_item_pkg;
         logic                                     FPUBusyE;
         logic                                     FPUDoneE;
         logic                                     WfiStallE;
-        logic                                     SatpMode, MStatusSUM, MStatusMXR, TLBFlush;
-        logic [21:0]                              SatpPpn;
+        vm_mode_t                                 SatpMode;
+        logic [MMU_ASID_W-1:0]                    SatpAsid, TLBFlushAsid;
+        logic [MMU_PPN_W-1:0]                     SatpPpn;
+        logic [MMU_VPN_W-1:0]                     TLBFlushVPN;
+        logic                                     MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid;
 
         // ── Compare masks (set by the predictor on the expected item) ───────
+        bit chk_flush_op = 1; // TLBFlushVPN / TLBFlushAsid are defined (an SFENCE.VMA is in M)
         bit chk_csrout = 1;   // CsrOutM is predictable (not a cycle-counter read)
 
         localparam bit IS_RV64 = (FINAL_DATA_WIDTH == 64);
@@ -198,9 +202,56 @@ package execute_item_pkg;
             raw_csr dist {0:=88, 1:=12};
             raw_index inside {12'hB03, 12'hB1F, 12'h323, 12'h320, 12'h7C0, 12'h180, 12'h100, 12'h200};
         }
+        // B5.4 operands: SFENCE.VMA with rs1 value zero (any address) and rs2 ASID bits zero (any ASID), and
+        // satp writes with every legal / unsupported MODE and an all-ones / zero ASID. Set after randomize
+        // (forwarding off, so RD1E / RD2E are the operand values the CSR file and the flush bundle see).
+        rand bit          sf_zero_va, sf_zero_asid, satp_shape;
+        rand int unsigned satp_mode_pick, satp_asid_pick;
+        constraint OperandPicks { satp_mode_pick < 100; satp_asid_pick < 100; }
         function void post_randomize();
+            logic [3:0] md;
+            logic [63:0] v64;
             if(raw_csr)
                 CsrIndexE = csr_index_t'(raw_index);
+            if(kind == K_SFENCE)
+            begin
+                // an operand is shaped only with forwarding off; otherwise it keeps its random forwarding
+                if(sf_zero_va)
+                begin
+                    ForwardAE = 3'b000;
+                    RD1E = '0;
+                end
+                if(sf_zero_asid)
+                begin
+                    ForwardBE = 3'b000;
+                    RD2E[MMU_ASID_W-1:0] = '0;
+                end
+            end
+            if(kind == K_CSR && CsrIndexE == satp && satp_shape)
+            begin
+                ForwardAE = 3'b000;
+                v64 = 64'(RD1E);
+                if(IS_RV64)
+                begin
+                    // 48 %: a legal MODE (Bare, Sv39, Sv48, Sv57), 24 %: 1..7, 28 %: 11..15
+                    md = (satp_mode_pick < 48) ? ((satp_mode_pick % 4 == 0) ? 4'd0 : (satp_mode_pick % 4 == 1) ? 4'd8 : (satp_mode_pick % 4 == 2) ? 4'd9 : 4'd10) :
+                         (satp_mode_pick < 72) ? 4'(1 + satp_mode_pick % 7) : 4'(11 + satp_mode_pick % 5);
+                    v64[63:60] = md;
+                    if(satp_asid_pick < 20)
+                        v64[59:44] = '0;
+                    else if(satp_asid_pick < 40)
+                        v64[59:44] = '1;
+                end
+                else
+                begin
+                    v64[31] = satp_mode_pick[0];
+                    if(satp_asid_pick < 20)
+                        v64[30:22] = '0;
+                    else if(satp_asid_pick < 40)
+                        v64[30:22] = '1;
+                end
+                RD1E = FINAL_DATA_WIDTH'(v64);
+            end
         endfunction
         // EX controls per kind, as the decoder produces them
         constraint Controls
@@ -288,7 +339,10 @@ package execute_item_pkg;
             ok &= chk("SerializeM", SerializeM, e.SerializeM);
             ok &= chk("WfiStallE", WfiStallE, e.WfiStallE);
             ok &= chk("TLBFlush", TLBFlush, e.TLBFlush);
-            ok &= chk("SatpMode", SatpMode, e.SatpMode) & chk("SatpPpn", SatpPpn, e.SatpPpn);
+            ok &= chk("TLBFlushAnyVA", TLBFlushAnyVA, e.TLBFlushAnyVA) & chk("TLBFlushAnyAsid", TLBFlushAnyAsid, e.TLBFlushAnyAsid);
+            if(e.chk_flush_op)
+                ok &= chk("TLBFlushVPN", TLBFlushVPN, e.TLBFlushVPN) & chk("TLBFlushAsid", TLBFlushAsid, e.TLBFlushAsid);
+            ok &= chk("SatpMode", SatpMode, e.SatpMode) & chk("SatpAsid", SatpAsid, e.SatpAsid) & chk("SatpPpn", SatpPpn, e.SatpPpn);
             ok &= chk("MStatusSUM", MStatusSUM, e.MStatusSUM) & chk("MStatusMXR", MStatusMXR, e.MStatusMXR);
             if(e.PCSrcE)
                 ok &= chk("PCTargetE", PCTargetE, e.PCTargetE);
@@ -349,7 +403,13 @@ package execute_item_pkg;
             this.TrapPendingM = o.TrapPendingM;
             this.SerializeM = o.SerializeM;
             this.TLBFlush = o.TLBFlush;
+            this.TLBFlushAnyVA = o.TLBFlushAnyVA;
+            this.TLBFlushAnyAsid = o.TLBFlushAnyAsid;
+            this.TLBFlushVPN = o.TLBFlushVPN;
+            this.TLBFlushAsid = o.TLBFlushAsid;
+            this.chk_flush_op = o.chk_flush_op;
             this.SatpMode = o.SatpMode;
+            this.SatpAsid = o.SatpAsid;
             this.SatpPpn = o.SatpPpn;
             this.MStatusSUM = o.MStatusSUM;
             this.MStatusMXR = o.MStatusMXR;

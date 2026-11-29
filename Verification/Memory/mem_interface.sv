@@ -57,11 +57,15 @@ interface mem_interface
     logic FPURegWriteM;
     logic AmoM;
     amo_op_t AmoOpM;
-    logic SatpMode;
-    logic [21:0] SatpPpn;
+    vm_mode_t SatpMode;
+    logic [MMU_ASID_W-1:0] SatpAsid;
+    logic [MMU_PPN_W-1:0] SatpPpn;
     logic MStatusSUM;
     logic MStatusMXR;
     logic TLBFlush;
+    logic TLBFlushAnyVA, TLBFlushAnyAsid;
+    logic [MMU_VPN_W-1:0] TLBFlushVPN;
+    logic [MMU_ASID_W-1:0] TLBFlushAsid;
     logic FenceIM;                   // driven by mem_top
     logic ITLBMissF;                 // ITLB stand-in (mem_top)
     logic [FINAL_DATA_WIDTH-1:0] VAddrI;
@@ -69,12 +73,16 @@ interface mem_interface
 
     // ─── Walker outputs (DUT) ────────────────────────────────────────────────
     logic PTWBusy;
+    // Coverage view of the DTLB / walker (tied by mem_top, never compared)
+    logic DTLBHit, DTLBVAFault, PtePmpFault;
+    logic [2:0] HitLevel, HitClass;
     logic ITLBWaitF;
     logic RefillI;
-    logic [19:0] RefillVPN;
-    logic [21:0] RefillPPN;
-    logic RefillMega;
-    logic [5:0] RefillFlags;
+    logic [MMU_VPN_W-1:0] RefillVPN;
+    logic [MMU_PPN_W-1:0] RefillPPN;
+    logic [2:0] RefillLevel;
+    logic [6:0] RefillFlags;          // {G, D, A, U, X, W, R}
+    logic [MMU_ASID_W-1:0] RefillAsid;
     logic FaultI;
     logic FaultAccI;
 
@@ -135,7 +143,7 @@ interface mem_interface
         output FPURegWriteM;
         output AmoM;
         output AmoOpM;
-        output SatpMode, MStatusSUM, MStatusMXR, TLBFlush;
+        output SatpMode, SatpAsid, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid, TLBFlushVPN, TLBFlushAsid;
 
         input CacheHitM;
         input DataExcM;
@@ -191,9 +199,9 @@ interface mem_interface
         input FPURegWriteM;
         input AmoM;
         input AmoOpM;
-        input SatpMode, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush, FenceIM;
+        input SatpMode, SatpAsid, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid, TLBFlushVPN, TLBFlushAsid, FenceIM;
         input ITLBMissF, VAddrI, FaultClearI;
-        input PTWBusy, ITLBWaitF, RefillI, RefillVPN, RefillPPN, RefillMega, RefillFlags, FaultI, FaultAccI;
+        input PTWBusy, DTLBHit, DTLBVAFault, PtePmpFault, HitLevel, HitClass, ITLBWaitF, RefillI, RefillVPN, RefillPPN, RefillLevel, RefillFlags, RefillAsid, FaultI, FaultAccI;
 
         input CacheHitM;
         input DataExcM;
@@ -248,8 +256,13 @@ interface mem_interface
         FPURegWriteM <= 0;
         AmoM <= 0;
         AmoOpM <= AMO_ADD;
-        SatpMode <= 0;
-        SatpPpn <= 22'(TABLE_PA >> 12);
+        SatpMode <= Bare;
+        SatpAsid <= 0;
+        SatpPpn <= table_ppn(0);
+        TLBFlushAnyVA <= 0;
+        TLBFlushAnyAsid <= 0;
+        TLBFlushVPN <= 0;
+        TLBFlushAsid <= 0;
         MStatusSUM <= 0;
         MStatusMXR <= 0;
         TLBFlush <= 0;
@@ -272,11 +285,16 @@ interface mem_interface
         begin
             mck.ValidM <= drv.ValidM;
             mck.DataMode <= drv.DataMode;
-            // RV32: a PMP write is followed by SFENCE.VMA (card B5.3 lock-step rule; the DTLB
-            // keeps a translation whose PTE reads passed the old PMP)
-            if ((FINAL_DATA_WIDTH == 64) || drv.TLBFlush)
+            // A PMP write and a satp MODE change come with a full flush (card B5.3 lock-step rule, card B5.4
+            // CSR rule): the DTLB keeps a translation whose PTE reads passed the old PMP, and the PTEs a
+            // walk reads depend on the mode
+            if (drv.TLBFlush && drv.TLBFlushAnyVA && drv.TLBFlushAnyAsid)
+            begin
                 mck.PmpCfg <= drv.PmpCfg;
-            mck.PmpAddr <= drv.PmpAddr;
+                mck.PmpAddr <= drv.PmpAddr;
+                mck.SatpMode <= drv.SatpMode;
+                mck.SatpPpn <= table_ppn((vm_levels(drv.SatpMode) > 0) ? vm_levels(drv.SatpMode) - 1 : 0);   // root of the mode
+            end
             mck.TrapPendingM <= drv.TrapPendingM;
             mck.MemReadM <= drv.MemReadM;
             mck.ALUOutM <= drv.ALUOutM;
@@ -300,10 +318,14 @@ interface mem_interface
             mck.FPURegWriteM <= drv.FPURegWriteM;
             mck.AmoM <= drv.AmoM;
             mck.AmoOpM <= drv.AmoOpM;
-            mck.SatpMode <= drv.SatpMode;
+            mck.SatpAsid <= drv.SatpAsid;
             mck.MStatusSUM <= drv.MStatusSUM;
             mck.MStatusMXR <= drv.MStatusMXR;
             mck.TLBFlush <= drv.TLBFlush;
+            mck.TLBFlushAnyVA <= drv.TLBFlushAnyVA;
+            mck.TLBFlushAnyAsid <= drv.TLBFlushAnyAsid;
+            mck.TLBFlushVPN <= drv.TLBFlushVPN;
+            mck.TLBFlushAsid <= drv.TLBFlushAsid;
         end
         else
         begin
@@ -345,10 +367,15 @@ interface mem_interface
         mon.AmoM = pck.AmoM;
         mon.AmoOpM = pck.AmoOpM;
         mon.SatpMode = pck.SatpMode;
+        mon.SatpAsid = pck.SatpAsid;
         mon.SatpPpn = pck.SatpPpn;
         mon.MStatusSUM = pck.MStatusSUM;
         mon.MStatusMXR = pck.MStatusMXR;
         mon.TLBFlush = pck.TLBFlush;
+        mon.TLBFlushAnyVA = pck.TLBFlushAnyVA;
+        mon.TLBFlushAnyAsid = pck.TLBFlushAnyAsid;
+        mon.TLBFlushVPN = pck.TLBFlushVPN;
+        mon.TLBFlushAsid = pck.TLBFlushAsid;
         mon.FenceIM = pck.FenceIM;
         mon.ITLBMissF = pck.ITLBMissF;
         mon.VAddrI = pck.VAddrI;
@@ -358,7 +385,13 @@ interface mem_interface
         mon.RefillI = pck.RefillI;
         mon.RefillVPN = pck.RefillVPN;
         mon.RefillPPN = pck.RefillPPN;
-        mon.RefillMega = pck.RefillMega;
+        mon.DTLBHit = pck.DTLBHit;
+        mon.DTLBVAFault = pck.DTLBVAFault;
+        mon.PtePmpFault = pck.PtePmpFault;
+        mon.HitLevel = pck.HitLevel;
+        mon.HitClass = pck.HitClass;
+        mon.RefillLevel = pck.RefillLevel;
+        mon.RefillAsid = pck.RefillAsid;
         mon.RefillFlags = pck.RefillFlags;
         mon.FaultI = pck.FaultI;
         mon.FaultAccI = pck.FaultAccI;

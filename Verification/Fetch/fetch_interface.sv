@@ -34,12 +34,18 @@ interface fetch_interface
     logic [FINAL_DATA_WIDTH-1:0] PCF;
     logic                        StallD;
     logic                        FlushD;
-    logic                        SatpMode, MStatusSUM, MStatusMXR, TLBFlush;
+    vm_mode_t                    SatpMode;
+    logic [MMU_ASID_W-1:0]       SatpAsid;
+    logic                        MStatusSUM, MStatusMXR, TLBFlush;
+    logic                        TLBFlushAnyVA, TLBFlushAnyAsid;
+    logic [MMU_VPN_W-1:0]        TLBFlushVPN;
+    logic [MMU_ASID_W-1:0]       TLBFlushAsid;
     logic                        RefillI;
-    logic [19:0]                 RefillVPN;
-    logic [21:0]                 RefillPPN;
-    logic                        RefillMega;
-    logic [5:0]                  RefillFlags;
+    logic [MMU_VPN_W-1:0]        RefillVPN;
+    logic [MMU_PPN_W-1:0]        RefillPPN;
+    logic [2:0]                  RefillLevel;
+    logic [6:0]                  RefillFlags;     // {G, D, A, U, X, W, R}
+    logic [MMU_ASID_W-1:0]       RefillAsid;
     logic                        FaultI, FaultAccI;
 
     // ─── DUT output signals ──────────────────────────────────────────────────
@@ -53,8 +59,15 @@ interface fetch_interface
     logic                        ITLBMissF, FaultClearI;
     logic [FINAL_DATA_WIDTH-1:0] PCF_delay; // also an output for monitoring
 
+    // Coverage view of the ITLB (fetch_top ties it from the DUT; zero in the core)
+    logic                        ITLBHit, ITLBVAFault;
+    logic [2:0]                  HitLevel, HitClass;
+
     logic StallBit, FlushBit;          // stall / flush requests (driven by the driver)
     logic TLBFlushBit;                 // TLB flush request; fetch_top drops it on a cache miss
+    logic TLBFlushAnyVABit, TLBFlushAnyAsidBit;
+    logic [MMU_VPN_W-1:0]  TLBFlushVPNBit;
+    logic [MMU_ASID_W-1:0] TLBFlushAsidBit;
 
     // ─── Master clocking block (driver view) ─────────────────────────────────
     // Outputs (DUT inputs) use #CLK; inputs (DUT outputs) use #1step.
@@ -62,7 +75,8 @@ interface fetch_interface
         default input #1step output #CLK;
         output rst;
         output PrivMode, PmpCfg, PmpAddr;
-        output SatpMode, MStatusSUM, MStatusMXR, TLBFlushBit;
+        output SatpMode, SatpAsid, MStatusSUM, MStatusMXR, TLBFlushBit;
+        output TLBFlushAnyVABit, TLBFlushAnyAsidBit, TLBFlushVPNBit, TLBFlushAsidBit;
         output PCF;
         output StallBit;
         output FlushBit;
@@ -81,8 +95,10 @@ interface fetch_interface
         default input #1ns;
         input rst;
         input PrivMode, PmpCfg, PmpAddr;
-        input SatpMode, MStatusSUM, MStatusMXR, TLBFlush;
-        input RefillI, RefillVPN, RefillPPN, RefillMega, RefillFlags, FaultI, FaultAccI;
+        input SatpMode, SatpAsid, MStatusSUM, MStatusMXR, TLBFlush;
+        input TLBFlushAnyVA, TLBFlushAnyAsid, TLBFlushVPN, TLBFlushAsid;
+        input RefillI, RefillVPN, RefillPPN, RefillLevel, RefillFlags, RefillAsid, FaultI, FaultAccI;
+        input ITLBHit, ITLBVAFault, HitLevel, HitClass;
         input ITLBMissF, FaultClearI;
         input PCF;
         input StallD;
@@ -104,10 +120,15 @@ interface fetch_interface
         PrivMode <= MachineMode;
         PmpCfg <= '{0:8'h1f, default:'0};
         PmpAddr <= '{0:'1, default:'0};
-        SatpMode <= 1'b0;
+        SatpMode <= Bare;
+        SatpAsid <= '0;
         MStatusSUM <= 1'b0;
         MStatusMXR <= 1'b0;
         TLBFlushBit <= 1'b0;
+        TLBFlushAnyVABit <= 1'b0;
+        TLBFlushAnyAsidBit <= 1'b0;
+        TLBFlushVPNBit <= '0;
+        TLBFlushAsidBit <= '0;
         PCF    <= '0;
         StallBit <= 1'b0;
         FlushBit <= 1'b0;
@@ -140,9 +161,14 @@ interface fetch_interface
             mck.PmpCfg <= drv.PmpCfg;
             mck.PmpAddr <= drv.PmpAddr;
             mck.SatpMode <= drv.SatpMode;
+            mck.SatpAsid <= drv.SatpAsid;
             mck.MStatusSUM <= drv.MStatusSUM;
             mck.MStatusMXR <= drv.MStatusMXR;
             mck.TLBFlushBit <= drv.TLBFlush;
+            mck.TLBFlushAnyVABit <= drv.TLBFlushAnyVA;
+            mck.TLBFlushAnyAsidBit <= drv.TLBFlushAnyAsid;
+            mck.TLBFlushVPNBit <= drv.TLBFlushVPN;
+            mck.TLBFlushAsidBit <= drv.TLBFlushAsid;
         end
     endtask:drv2intf
 
@@ -154,13 +180,23 @@ interface fetch_interface
         mon.PmpCfg = pck.PmpCfg;
         mon.PmpAddr = pck.PmpAddr;
         mon.SatpMode     = pck.SatpMode;
+        mon.SatpAsid     = pck.SatpAsid;
         mon.MStatusSUM   = pck.MStatusSUM;
         mon.MStatusMXR   = pck.MStatusMXR;
         mon.TLBFlush     = pck.TLBFlush;
+        mon.TLBFlushAnyVA   = pck.TLBFlushAnyVA;
+        mon.TLBFlushAnyAsid = pck.TLBFlushAnyAsid;
+        mon.TLBFlushVPN  = pck.TLBFlushVPN;
+        mon.TLBFlushAsid = pck.TLBFlushAsid;
         mon.RefillI      = pck.RefillI;
         mon.RefillVPN    = pck.RefillVPN;
         mon.RefillPPN    = pck.RefillPPN;
-        mon.RefillMega   = pck.RefillMega;
+        mon.RefillLevel  = pck.RefillLevel;
+        mon.RefillAsid   = pck.RefillAsid;
+        mon.ITLBHit      = pck.ITLBHit;
+        mon.ITLBVAFault  = pck.ITLBVAFault;
+        mon.HitLevel     = pck.HitLevel;
+        mon.HitClass     = pck.HitClass;
         mon.RefillFlags  = pck.RefillFlags;
         mon.FaultI       = pck.FaultI;
         mon.FaultAccI    = pck.FaultAccI;

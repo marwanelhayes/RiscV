@@ -37,6 +37,7 @@ package csr_item_pkg;
         rand logic                         Commit;
         rand logic                         Wfi;
         rand logic                         SfenceVma;
+        rand logic [MMU_ASID_W-1:0]        SfenceAsid;   // SFENCE.VMA rs2 value (ASID bits)
         rand logic                         FpOp;
         rand logic                         FpRegWrite;
         rand logic [63:0]                  MTime;
@@ -54,8 +55,10 @@ package csr_item_pkg;
         priv_mode_t                        PrivMode;
         priv_mode_t                        DataMode;
         logic                              WfiStall;
-        logic                              SatpMode, MStatusSUM, MStatusMXR, TLBFlush;
-        logic [21:0]                       SatpPpn;
+        vm_mode_t                          SatpMode;
+        logic [MMU_ASID_W-1:0]             SatpAsid;
+        logic [MMU_PPN_W-1:0]              SatpPpn;
+        logic                              MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid;
 
         bit chk_csrout = 1;     // CsrOut is predictable (not a cycle-counter read)
 
@@ -113,6 +116,7 @@ package csr_item_pkg;
         function void post_randomize();
             if(raw_csr)
                 CsrIndex = csr_index_t'(raw_index);
+            post_randomize_sfence();
         endfunction
         constraint InterruptDistribution
         {
@@ -122,6 +126,33 @@ package csr_item_pkg;
             SExternalInterrupt dist {0:=8,1:=1};
         }
         constraint Alignment { PC[1:0] == 2'b00; }
+        // satp write value (B5.4): every legal MODE, unsupported MODEs and the all-ones / zero ASID all
+        // occur, and the MODE repeats often enough for the same-MODE write (no flush) to be hit
+        constraint SatpWrite
+        {
+            if(CsrAccess && CsrIndex == satp)
+            {
+                if(FINAL_DATA_WIDTH == 64)
+                {
+                    CsrIn[63:60] dist {4'd0 := 12, 4'd8 := 12, 4'd9 := 12, 4'd10 := 12, [4'd1:4'd7] :/ 6, [4'd11:4'd15] :/ 6};
+                    CsrIn[59:44] dist {16'h0000 := 2, 16'hFFFF := 2, [16'h0001:16'hFFFE] :/ 1};
+                }
+                else
+                {
+                    CsrIn[31] dist {1'b0 := 1, 1'b1 := 1};
+                    CsrIn[30:22] dist {9'h000 := 2, 9'h1FF := 2, [9'h001:9'h1FE] :/ 1};
+                }
+            }
+        }
+        // SFENCE.VMA operands: rs1 value zero (all addresses) and rs2 ASID bits zero (all ASIDs) both occur.
+        // CsrIn is otherwise free here because an instruction is either a CSR access or an SFENCE.VMA.
+        rand bit SfenceZeroVa, SfenceZeroAsid;
+        function void post_randomize_sfence();
+            if(SfenceVma && SfenceZeroVa)
+                CsrIn = '0;
+            if(SfenceVma && SfenceZeroAsid)
+                SfenceAsid = '0;
+        endfunction
 
         virtual function string convert2str();
             return $sformatf("\tInputs: rst = %0d | Commit = %0d | CsrOp = %s | Rs = %s | ExcValid = %0d | ExcCause = %0d | mret = %0d | PC = %0h | Addr = %0h | CsrAccess = %0d | CsrIn = %0h | Wfi = %0d | MTime = %0h | TI = %0d | EI = %0d | SI = %0d | CsrIdx = %s
@@ -155,7 +186,8 @@ package csr_item_pkg;
             ok &= chk("PrivMode", PrivMode, e.PrivMode) & chk("WfiStall", WfiStall, e.WfiStall);
             ok &= chk("DataMode", DataMode, e.DataMode);
             ok &= chk("TLBFlush", TLBFlush, e.TLBFlush);
-            ok &= chk("SatpMode", SatpMode, e.SatpMode) & chk("SatpPpn", SatpPpn, e.SatpPpn);
+            ok &= chk("TLBFlushAnyVA", TLBFlushAnyVA, e.TLBFlushAnyVA) & chk("TLBFlushAnyAsid", TLBFlushAnyAsid, e.TLBFlushAnyAsid);
+            ok &= chk("SatpMode", SatpMode, e.SatpMode) & chk("SatpAsid", SatpAsid, e.SatpAsid) & chk("SatpPpn", SatpPpn, e.SatpPpn);
             ok &= chk("MStatusSUM", MStatusSUM, e.MStatusSUM) & chk("MStatusMXR", MStatusMXR, e.MStatusMXR);
             if(e.TrapIsSet)
                 ok &= chk("CsrOutPC", CsrOutPC, e.CsrOutPC);
@@ -183,7 +215,10 @@ package csr_item_pkg;
             this.DataMode = o.DataMode;
             this.WfiStall = o.WfiStall;
             this.TLBFlush = o.TLBFlush;
+            this.TLBFlushAnyVA = o.TLBFlushAnyVA;
+            this.TLBFlushAnyAsid = o.TLBFlushAnyAsid;
             this.SatpMode = o.SatpMode;
+            this.SatpAsid = o.SatpAsid;
             this.SatpPpn = o.SatpPpn;
             this.MStatusSUM = o.MStatusSUM;
             this.MStatusMXR = o.MStatusMXR;
@@ -211,6 +246,7 @@ package csr_item_pkg;
             this.Commit = o.Commit;
             this.Wfi = o.Wfi;
             this.SfenceVma = o.SfenceVma;
+            this.SfenceAsid = o.SfenceAsid;
             this.FpOp = o.FpOp;
             this.FpRegWrite = o.FpRegWrite;
             this.MTime = o.MTime;

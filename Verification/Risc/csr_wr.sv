@@ -28,6 +28,7 @@ interface csr_wr
     input logic Commit,
     input logic Wfi,
     input logic SfenceVma,
+    input logic [MMU_ASID_W-1:0] SfenceAsid,
     input logic FpOp,
     input logic FpRegWrite,
     input logic [63:0] MTime,
@@ -44,8 +45,10 @@ interface csr_wr
     input round_mode_t RoundingMode,
     input priv_mode_t PrivMode,
     input priv_mode_t DataMode,
-    input logic SatpMode, MStatusSUM, MStatusMXR, TLBFlush,
-    input logic [21:0] SatpPpn,
+    input vm_mode_t SatpMode,
+    input logic [MMU_ASID_W-1:0] SatpAsid,
+    input logic [MMU_PPN_W-1:0] SatpPpn,
+    input logic MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid,
     input logic WfiStall
 );
 
@@ -70,6 +73,7 @@ interface csr_wr
         csr_intf.Commit = Commit;
         csr_intf.Wfi = Wfi;
         csr_intf.SfenceVma = SfenceVma;
+        csr_intf.SfenceAsid = SfenceAsid;
         csr_intf.FpOp = FpOp;
         csr_intf.FpRegWrite = FpRegWrite;
         csr_intf.MTime = MTime;
@@ -88,10 +92,13 @@ interface csr_wr
         csr_intf.DataMode = DataMode;
         csr_intf.WfiStall = WfiStall;
         csr_intf.SatpMode = SatpMode;
+        csr_intf.SatpAsid = SatpAsid;
         csr_intf.SatpPpn = SatpPpn;
         csr_intf.MStatusSUM = MStatusSUM;
         csr_intf.MStatusMXR = MStatusMXR;
         csr_intf.TLBFlush = TLBFlush;
+        csr_intf.TLBFlushAnyVA = TLBFlushAnyVA;
+        csr_intf.TLBFlushAnyAsid = TLBFlushAnyAsid;
     end
 
     initial

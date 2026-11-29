@@ -42,18 +42,21 @@ interface csr_interface
     round_mode_t                  RoundingMode;
     priv_mode_t                   PrivMode, DataMode;
     logic                         WfiStall;
-    logic                         SatpMode, MStatusSUM, MStatusMXR, TLBFlush;
-    logic [21:0]                  SatpPpn;
+    logic [MMU_ASID_W-1:0]        SfenceAsid;
+    vm_mode_t                     SatpMode;
+    logic [MMU_ASID_W-1:0]        SatpAsid;
+    logic [MMU_PPN_W-1:0]         SatpPpn;
+    logic                         MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid;
 
     clocking mck @(posedge clk);
         default input #1step output #CLK;
-        output rst, CsrOperation, Rs, ExcValid, ExcCause, mret, sret, PC, Address, CsrAccess, CsrIn, Commit, Wfi, SfenceVma, FpOp, FpRegWrite, MTime, TimerInterrupt, ExternalInterrupt, SoftwareInterrupt, SExternalInterrupt, CsrIndex;
-        input  CsrOutPC, CsrOut, TrapIsSet, TrapTaken, InterruptPending, RoundingMode, PrivMode, DataMode, WfiStall, SatpMode, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush;
+        output rst, CsrOperation, Rs, ExcValid, ExcCause, mret, sret, PC, Address, CsrAccess, CsrIn, Commit, Wfi, SfenceVma, SfenceAsid, FpOp, FpRegWrite, MTime, TimerInterrupt, ExternalInterrupt, SoftwareInterrupt, SExternalInterrupt, CsrIndex;
+        input  CsrOutPC, CsrOut, TrapIsSet, TrapTaken, InterruptPending, RoundingMode, PrivMode, DataMode, WfiStall, SatpMode, SatpAsid, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid;
     endclocking:mck
 
     clocking pck @(posedge clk);
         default input #1step;
-        input rst, CsrOperation, Rs, ExcValid, ExcCause, mret, sret, PC, Address, CsrAccess, CsrIn, Commit, Wfi, SfenceVma, FpOp, FpRegWrite, MTime, TimerInterrupt, ExternalInterrupt, SoftwareInterrupt, SExternalInterrupt, CsrIndex, CsrOutPC, CsrOut, TrapIsSet, TrapTaken, InterruptPending, RoundingMode, PrivMode, DataMode, WfiStall, SatpMode, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush;
+        input rst, CsrOperation, Rs, ExcValid, ExcCause, mret, sret, PC, Address, CsrAccess, CsrIn, Commit, Wfi, SfenceVma, SfenceAsid, FpOp, FpRegWrite, MTime, TimerInterrupt, ExternalInterrupt, SoftwareInterrupt, SExternalInterrupt, CsrIndex, CsrOutPC, CsrOut, TrapIsSet, TrapTaken, InterruptPending, RoundingMode, PrivMode, DataMode, WfiStall, SatpMode, SatpAsid, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid;
     endclocking:pck
 
     task initialize ();
@@ -71,6 +74,7 @@ interface csr_interface
         Commit <= 1'b0;
         Wfi <= 1'b0;
         SfenceVma <= 1'b0;
+        SfenceAsid <= '0;
         FpOp <= 1'b0;
         FpRegWrite <= 1'b0;
         MTime <= '0;
@@ -99,6 +103,7 @@ interface csr_interface
         mck.Commit <= drv.Commit;
         mck.Wfi <= drv.Wfi;
         mck.SfenceVma <= drv.SfenceVma;
+        mck.SfenceAsid <= drv.SfenceAsid;
         mck.FpOp <= drv.FpOp;
         mck.FpRegWrite <= drv.FpRegWrite;
         mck.MTime <= drv.MTime;
@@ -125,6 +130,7 @@ interface csr_interface
         mon.Commit = pck.Commit;
         mon.Wfi = pck.Wfi;
         mon.SfenceVma = pck.SfenceVma;
+        mon.SfenceAsid = pck.SfenceAsid;
         mon.FpOp = pck.FpOp;
         mon.FpRegWrite = pck.FpRegWrite;
         mon.MTime = pck.MTime;
@@ -143,10 +149,13 @@ interface csr_interface
         mon.DataMode = pck.DataMode;
         mon.WfiStall = pck.WfiStall;
         mon.SatpMode = pck.SatpMode;
+        mon.SatpAsid = pck.SatpAsid;
         mon.SatpPpn = pck.SatpPpn;
         mon.MStatusSUM = pck.MStatusSUM;
         mon.MStatusMXR = pck.MStatusMXR;
         mon.TLBFlush = pck.TLBFlush;
+        mon.TLBFlushAnyVA = pck.TLBFlushAnyVA;
+        mon.TLBFlushAnyAsid = pck.TLBFlushAnyAsid;
     endtask:intf2mon
 
     modport TEST (clocking mck, clocking pck, output rst);

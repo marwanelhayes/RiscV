@@ -41,40 +41,69 @@ package mem_test_pkg;
 
         virtual task pre_main ();
             env.memory_checker.check_initial_image();
-            if (FINAL_DATA_WIDTH == 32)
-                write_page_tables();
+            write_page_tables();
         endtask:pre_main
 
-        // Sv32 tables for the translated accesses (mem_item Vpn1, mem_top ITLB stand-in):
-        // root[0-7] one case each, root[0] -> leaf table, whose entries 0-31 cover the
-        // pages of VA 0-0x1FFFF. Stores never reach the tables (mem_item Mmu), and no
-        // root entry points at a data page, so the tables never change.
-        // PTE = {PPN, RSW, D, A, G, U, X, W, R, V}
+        // Page tables for the translated accesses (mem_item: TgtLevel, CaseIdx; mem_top ITLB stand-in).
+        // One table page per level (mem_item_pkg), the table of level 0 being the leaf table:
+        //  - level >= 1: entry 0 points one level down, entries 1..CASES are one case each
+        //    (1 leaf, 2 misaligned leaf, 3 pointer with A, 4 pointer beyond RAM: PTE access fault,
+        //     5 V = 0, 6 R = 0 W = 1, 7 leaf beyond RAM, RV64: 8 N, 9 PBMT, 10 reserved bits set);
+        //  - level 0: entries 0-31 cover the pages of VA 0-0x1FFFF (random leaves), 24-27 and RV64 28-30
+        //    the same special cases.
+        // Stores never reach the tables (mem_item Mmu), and no entry points at a data page that
+        // holds one, so the tables never change.
+        // PTE = {N, PBMT, reserved, PPN, RSW, D, A, G, U, X, W, R, V}
         task write_page_tables ();
-            localparam logic [21:0] L0_PPN = 22'((TABLE_PA >> 12) + 1);
-            localparam logic [21:0] RAM_PPN = 22'((TABLE_PA >> 12) - 1);   // last data page
-            logic [31:0] root [8];
-            logic [31:0] leaf [32];
+            localparam int BEYOND_PPN = 1 << (FINAL_ADDR_WIDTH - 12);               // first page past RAM
+            localparam int RAM_PPN    = int'(TABLE_PA >> 12) - 1;                   // last data page
+            localparam int WORD_SHIFT = $clog2(PTE_BYTES);
+            logic [9:0]  fl;
             uvm_status_e status;
-            root[0] = {L0_PPN, 10'h001};                                    // pointer
-            root[1] = {22'h0, 2'b0, 2'($urandom), 1'b0, 3'($urandom), 2'b11}; // megapage at PA 0, R = V = 1
-            root[2] = {22'h1, 10'h0C3};                                     // misaligned megapage
-            root[3] = {L0_PPN, 10'h041};                                    // pointer with A (reserved)
-            root[4] = {22'h3FFFFF, 10'h001};                                // pointer beyond RAM: PTE access fault
-            root[5] = 32'h0;                                                // V = 0
-            root[6] = 32'h5;                                                // R = 0, W = 1
-            root[7] = {22'h400, 2'b0, 2'($urandom), 1'b0, 3'($urandom), 2'b11};  // megapage beyond RAM
-            foreach (leaf[i])
-                leaf[i] = {22'($urandom_range(0, RAM_PPN)), 2'b0, 2'($urandom), 1'b0, 4'($urandom), 1'b1};
-            leaf[0]  = {22'($urandom_range(0, RAM_PPN)), 2'b0, 2'b11, 1'b0, 1'($urandom), 1'($urandom), 3'b111};
-            leaf[24] = 32'h0;                                               // V = 0
-            leaf[25] = {22'h3, 10'h0C5};                                    // R = 0, W = 1
-            leaf[26] = {22'h3, 10'h001};                                    // pointer at level 0
-            leaf[27] = {22'(RAM_PPN + 3), 10'h0CF};                         // leaf beyond RAM (PPN 0x20)
-            foreach (root[i])
-                env.reg_block.data_memory.poke(status, int'(TABLE_PA >> 2) + i, root[i]);
-            foreach (leaf[i])
-                env.reg_block.data_memory.poke(status, int'(TABLE_PA >> 2) + 1024 + i, leaf[i]);
+            for (int lvl = 0; lvl < TABLE_LEVELS; lvl++)
+            begin
+                logic [63:0] ent [64];
+                foreach (ent[i])
+                    ent[i] = '0;
+                fl = {2'b0, 2'($urandom), 1'($urandom_range(0, 1)), 3'($urandom), 2'b11};   // D, A, G random; R = V = 1
+                if (lvl == 0)
+                begin
+                    foreach (ent[i])
+                        if (i < 32)
+                            ent[i] = {10'b0, 44'($urandom_range(0, RAM_PPN)), 2'b0, 2'($urandom), 1'($urandom_range(0, 1)), 4'($urandom), 1'b1};
+                    ent[0]  = {10'b0, 44'($urandom_range(0, RAM_PPN)), 2'b0, 2'b11, 1'($urandom_range(0, 1)), 1'($urandom), 1'($urandom), 3'b111};
+                    ent[24] = '0;                                                   // V = 0
+                    ent[25] = {10'b0, 44'h3, 10'h0C5};                              // R = 0, W = 1
+                    ent[26] = {10'b0, 44'h3, 10'h001};                              // pointer at level 0
+                    ent[27] = {10'b0, 44'(BEYOND_PPN), 10'h0CF};                    // leaf beyond RAM
+                    if (FINAL_DATA_WIDTH == 64)
+                    begin
+                        ent[28] = {1'b1, 9'b0, 44'($urandom_range(0, RAM_PPN)), 10'h0CF};   // N set
+                        ent[29] = {1'b0, 2'b01, 7'b0, 44'($urandom_range(0, RAM_PPN)), 10'h0CF};   // PBMT = 1
+                        ent[30] = {3'b0, 7'h01, 44'($urandom_range(0, RAM_PPN)), 10'h0CF};  // reserved bit 54 set
+                    end
+                end
+                else
+                begin
+                    ent[0] = {10'b0, 44'(table_ppn(lvl - 1)), 10'h001};             // pointer
+                    ent[1] = {10'b0, 44'h0, fl};                                    // leaf at PA 0, R = V = 1
+                    ent[2] = {10'b0, 44'h1, 10'h0C3};                               // misaligned superpage
+                    ent[3] = {10'b0, 44'(table_ppn(lvl - 1)), 10'h041};             // pointer with A (reserved)
+                    ent[4] = {10'b0, {MMU_PPN_W{1'b1}}, 10'h001};                   // pointer beyond RAM
+                    ent[5] = '0;                                                    // V = 0
+                    ent[6] = 64'h5;                                                 // R = 0, W = 1
+                    ent[7] = {10'b0, 44'(64'd1 << (lvl * MMU_IDX_W)), fl};          // aligned superpage beyond RAM
+                    if (FINAL_DATA_WIDTH == 64)
+                    begin
+                        ent[8]  = {1'b1, 9'b0, 44'h0, 10'h0CB};                     // N set
+                        ent[9]  = {1'b0, 2'b11, 7'b0, 44'h0, 10'h0CB};              // PBMT = 3
+                        ent[10] = {3'b0, 7'h40, 44'h0, 10'h0CB};                    // reserved bit 60 set
+                    end
+                end
+                foreach (ent[i])
+                    env.reg_block.data_memory.poke(status, int'((TABLE_PA + 34'((TABLE_LEVELS - 1 - lvl) * 4096)) >> WORD_SHIFT) + i,
+                                                   FINAL_DATA_WIDTH'(ent[i]));
+            end
             env.predictor.resync_from_memory();
         endtask:write_page_tables
 

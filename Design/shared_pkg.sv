@@ -407,6 +407,22 @@ package shared_pkg;
         FENCE_INVALIDATE    = 2'b10
     } fence_state_t;
 
+    typedef enum logic [1:0] {
+        OFF     = 2'b00,
+        TOR     = 2'b01,
+        NA4     = 2'b10,
+        NAPOT   = 2'b11
+    } pmp_address_matching_mode_t;
+
+    // satp.MODE encodings (Priv §12.1.11, Table "encoding of satp MODE field")
+    typedef enum logic [3:0] {
+        Bare    = 4'd0,
+        Sv32    = 4'd1,
+        Sv39    = 4'd8,
+        Sv48    = 4'd9,
+        Sv57    = 4'd10
+    } vm_mode_t;
+
 
     // Parameter declaration section for clean code and easy modification
     // You can modify these parameters to change the design specifications
@@ -415,8 +431,18 @@ package shared_pkg;
     parameter int   INSTR_WIDTH             = 32;       // Instructions are 32-bit at any XLEN
     parameter int   FINAL_DATA_WIDTH        = `XLEN;    // XLEN: 32 or 64
     parameter int   PMP_ENTRIES             = 16;
+    parameter int   TLB_ENTRIES             = 8;        // ITLB and DTLB entries each (fully associative)
+    parameter int   REG_ADDR_WIDTH          = 5;        // Register index width (32 integer / 32 FP registers)
+    parameter int   FINAL_ALU_SUB_CONTROL_WIDTH = 2;
+    parameter int   FINAL_FPU_STAGES        = 4;        // FPU mul/div/sqrt pipeline stages
     parameter int   PMP_ADDR_W              = FINAL_DATA_WIDTH == 64 ? 54 : 32;
     parameter int   PMP_PA_W                = PMP_ADDR_W + 2;
+    parameter int   MMU_IDX_W               = FINAL_DATA_WIDTH == 64 ? 9  : 10;   // VPN bits per level (Priv §12.3, §12.4)
+    parameter int   MMU_VPN_W               = FINAL_DATA_WIDTH == 64 ? 45 : 20;   // widest VPN: Sv57 / Sv32
+    parameter int   MMU_PPN_W               = FINAL_DATA_WIDTH == 64 ? 44 : 22;   // PTE and satp PPN
+    parameter int   MMU_PA_W                = MMU_PPN_W + 12;                     // translated PA: 56 / 34
+    parameter int   MMU_ASID_W              = FINAL_DATA_WIDTH == 64 ? 16 : 9;    // ASIDMAX (Priv §12.1.11)
+    parameter int   MMU_PTE_OFF_W           = FINAL_DATA_WIDTH == 64 ? 3  : 2;    // log2 of the PTE size in bytes
     parameter int   FINAL_ADDR_WIDTH        = 17;       // Physical address width (128 KiB per memory)
     parameter flp_t FINAL_PRECISION         = SINGLE;
     parameter int   FINAL_FLP_WIDTH         = (FINAL_PRECISION == SINGLE) ? 32 : 64;
@@ -425,7 +451,7 @@ package shared_pkg;
     parameter int   FINAL_FLP_BIAS          = (FINAL_PRECISION == SINGLE) ? 127: 1023;
     parameter int   CLK_PERIOD              = 10;
     parameter int   CACHE_TOTAL_LINES       = (2 ** 5);                          
-    parameter int   CACHE_WAY               = 16;
+    parameter int   CACHE_WAY               = 1;
     parameter int   CACHE_LINE_WORDS        = 4;                           
     parameter bit   ICACHE_READ_ONLY        = 1'b1;
     parameter bit   DCACHE_READ_ONLY        = 1'b0;                         
@@ -436,5 +462,21 @@ package shared_pkg;
     // they all load the same program image. Relative to the simulation
     // working directory (Scratch/syn, see Scripts/synth.sh).
     parameter string INSTR_MEM_PATH         = "../../Program/Dump/binary1.txt";
+
+    // Page-table levels of a satp mode (Priv §12.3-§12.6); Bare has none
+    function automatic int vm_levels(vm_mode_t mode);
+        case (mode)
+            Sv32:    return 2;
+            Sv39:    return 3;
+            Sv48:    return 4;
+            Sv57:    return 5;
+            default: return 0;
+        endcase
+    endfunction
+
+    // Virtual address width of a satp mode: 32 / 39 / 48 / 57
+    function automatic int vm_va_bits(vm_mode_t mode);
+        return 12 + vm_levels(mode) * MMU_IDX_W;
+    endfunction
 
 endpackage:shared_pkg

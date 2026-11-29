@@ -10,10 +10,12 @@
 //     store lanes and byte enables, load alignment and sign/zero extension
 //   - Access the D-cache only for real loads and stores
 //   - Translate the data address through the DTLB in S/U effective mode
-//     (MPRV) when satp.MODE = Sv32, and check the physical address against
-//     PMP and RAM (page fault beats access fault)
-//   - Own the Sv32 walker shared with the ITLB: while it is busy it owns the
-//     D-cache CPU port and the data PMP (PTE reads are S-mode loads); an I
+//     (MPRV) when satp.MODE != Bare, and check the physical address against
+//     PMP and RAM (page fault beats access fault; a non-canonical address is
+//     a page fault)
+//   - Own the walker shared with the ITLB: while it is busy it owns the
+//     D-cache CPU port and the data PMP (PTE reads are S-mode loads of 4 B on
+//     RV32, 8 B on RV64); an I
 //     walk starts only when MEM holds no memory instruction or FENCE.I
 //   - Execute the A extension: LR/SC with a one-entry reservation, and AMO*
 //     as a read-modify-write of the D-cache (read, then write, 2+ cycles)
@@ -33,7 +35,7 @@
 // Instantiates:
 //   - cache: L1 data cache (AXI4 master to the data memory)
 //   - tlb: data TLB
-//   - ptw: Sv32 page-table walker
+//   - ptw: Sv32 / Sv39 / Sv48 / Sv57 page-table walker
 //   - pmp: data / PTE PMP check
 //   - amo_unit: AMO* read-modify-write ALU
 // =============================================================================
@@ -41,14 +43,14 @@ import shared_pkg::*;
 
 module memory_stage
 #(
-    parameter int DATA_WIDTH = 32,                  // XLEN
-    parameter int ADDR_WIDTH = 32,                  // Physical address width
-    parameter int  CACHE_TOTAL_LINES  = 32,                          
-    parameter int  CACHE_WAY          = 1,                          
-    parameter int  CACHE_LINE_WORDS   = 4,                           
-    parameter bit  CACHE_READ_ONLY    = 0,                         
-    parameter int  CACHE_AXI_SIZE     = 4,
-    parameter int  FLP_WIDTH          = FINAL_FLP_WIDTH   // FLEN
+    parameter int   DATA_WIDTH = 32,                  // XLEN
+    parameter int   ADDR_WIDTH = 32,                  // Physical address width
+    parameter int   CACHE_TOTAL_LINES  = 32,                          
+    parameter int   CACHE_WAY          = 1,                          
+    parameter int   CACHE_LINE_WORDS   = 4,                           
+    parameter bit   CACHE_READ_ONLY    = 0,                         
+    parameter int   CACHE_AXI_SIZE     = 4,
+    parameter int   FLP_WIDTH          = FINAL_FLP_WIDTH   // FLEN
 ) 
 (
     // ─── Clock and reset ───────────────────────────────────────────────────────
@@ -64,22 +66,28 @@ module memory_stage
     output logic DataExcM,                          // Data page or access fault at commit
     output exc_cause_t DataExcCauseM,               // Load/store page or access fault
 
-    // ── Translation (Sv32) ────────────────────────────────────────────────────
-    input logic SatpMode,                           // satp.MODE = Sv32
-    input logic [21:0] SatpPpn,                     // Root page table
+    // ── Translation (Sv32 / Sv39 / Sv48 / Sv57) ───────────────────────────────
+    input vm_mode_t SatpMode,                       // satp.MODE
+    input logic [MMU_ASID_W-1:0] SatpAsid,          // satp.ASID
+    input logic [MMU_PPN_W-1:0] SatpPpn,            // Root page table
     input logic MStatusSUM,                         // mstatus.SUM
     input logic MStatusMXR,                         // mstatus.MXR
-    input logic TLBFlush,                           // SFENCE.VMA or satp write
+    input logic TLBFlush,                           // SFENCE.VMA or satp MODE change
+    input logic TLBFlushAnyVA,                      // ... every address
+    input logic TLBFlushAnyAsid,                    // ... every ASID, global pages too
+    input logic [MMU_VPN_W-1:0] TLBFlushVPN,         // ... else this page (rs1 >> 12)
+    input logic [MMU_ASID_W-1:0] TLBFlushAsid,      // ... else this ASID
     input logic ITLBMissF,                          // Fetch needs a walk
     input logic [DATA_WIDTH-1:0] VAddrI,            // Its address (PCF)
     input logic FaultClearI,                        // Fetch side consumed FaultI
     output logic PTWBusy,                           // Walk in progress or starting: freeze
     output logic ITLBWaitF,                         // ITLB miss waits for MEM to drain
     output logic RefillI,                           // Refill the ITLB
-    output logic [19:0] RefillVPN,
-    output logic [21:0] RefillPPN,
-    output logic RefillMega,
-    output logic [5:0] RefillFlags,                 // {D, A, U, X, W, R}
+    output logic [MMU_VPN_W-1:0] RefillVPN,
+    output logic [MMU_PPN_W-1:0] RefillPPN,
+    output logic [2:0] RefillLevel,                 // Page level (0 = 4 KiB)
+    output logic [6:0] RefillFlags,                 // {G, D, A, U, X, W, R}
+    output logic [MMU_ASID_W-1:0] RefillAsid,       // ASID of the walk
     output logic FaultI,                            // Held fetch-side walk fault
     output logic FaultAccI,                         // ... is an access fault
     input FenceIM,                                  // Instruction-fetch fence in MEM
@@ -181,7 +189,7 @@ module memory_stage
 
     localparam int DATA_BYTES = DATA_WIDTH / 8;
     localparam int BYTE_OFF_W = $clog2(DATA_BYTES);
-    localparam int PA_W = (DATA_WIDTH == 64) ? 64 : 34;     // Physical address (Sv32: 34 bits)
+    localparam int PA_W = (DATA_WIDTH == 64) ? 64 : 34;     // Bare keeps the full XLEN address on RV64
 
     // ─── Internal wires – data memory interface ──────────────────────────────
     logic [DATA_WIDTH-1:0] ReadDataM;           // Word returned by the cache
@@ -199,13 +207,13 @@ module memory_stage
     // ─── Internal wires – translation ────────────────────────────────────────
     logic MemAccM;                              // Real load/store/AMO that may access memory
     logic TranslateM;                           // ALUOutM is a virtual address
-    logic DTLBHit, DTLBPageFault, DTLBMissM;
-    logic [33:0] DTLBPAddr;
+    logic DTLBHit, DTLBPageFault, DTLBVAFault, DTLBMissM;
+    logic [MMU_PA_W-1:0] DTLBPAddr;
     logic [PA_W-1:0] PAddrM;                    // Physical data address
     logic DataPageM;                            // Data page fault
     logic PtwFreeM;                             // No memory instruction or FENCE.I in MEM
     logic PtwReadEn, PtwAddrFault;
-    logic [33:0] PtwAddr;
+    logic [MMU_PA_W-1:0] PtwAddr;
     logic RefillD, FaultD, FaultAccD;
     logic IsLrM, IsScM, IsRmwM;                 // Which atomic is in MEM
     logic ScOkM;                                // SC holds a matching reservation
@@ -226,11 +234,13 @@ module memory_stage
     logic CPUFlushAll, CPUFlushDone;
 
     // ─── Data translation (DTLB) ──────────────────────────────────────────────
-    tlb #(.DATA_WIDTH(DATA_WIDTH)) DTLB
+    tlb #(.DATA_WIDTH(DATA_WIDTH), .ENTRIES(TLB_ENTRIES)) DTLB
     (
         .clk(clk),
         .rst(rst),
         .VAddr(ALUOutM),
+        .SatpMode(SatpMode),
+        .SatpAsid(SatpAsid),
         .IsFetch(1'b0),
         .IsStore(MemWriteM),
         .Mode(DataMode),
@@ -239,19 +249,25 @@ module memory_stage
         .TLBHit(DTLBHit),
         .PAddr(DTLBPAddr),
         .PageFault(DTLBPageFault),
+        .VAFault(DTLBVAFault),
         .RefillEn(RefillD),
         .RefillVPN(RefillVPN),
         .RefillPPN(RefillPPN),
-        .RefillMega(RefillMega),
+        .RefillLevel(RefillLevel),
         .RefillFlags(RefillFlags),
-        .FlushAll(TLBFlush)
+        .RefillAsid(RefillAsid),
+        .FlushEn(TLBFlush),
+        .FlushAnyVA(TLBFlushAnyVA),
+        .FlushAnyAsid(TLBFlushAnyAsid),
+        .FlushVPN(TLBFlushVPN),
+        .FlushAsid(TLBFlushAsid)
     );
 
     assign AccessM    = !TrapPendingM;
     assign MemAccM    = ValidM && (MemReadM || MemWriteM) && AccessM;
-    assign TranslateM = SatpMode && (DataMode != MachineMode);
+    assign TranslateM = (SatpMode != Bare) && (DataMode != MachineMode);
     assign PAddrM     = TranslateM ? PA_W'(DTLBPAddr) : PA_W'($unsigned(ALUOutM));
-    assign DTLBMissM  = MemAccM && TranslateM && !DTLBHit && !FaultD;
+    assign DTLBMissM  = MemAccM && TranslateM && !DTLBHit && !DTLBVAFault && !FaultD;
     assign PtwFreeM   = !(ValidM && (MemReadM || MemWriteM || FenceIM));
     assign ITLBWaitF  = ITLBMissF && !PtwFreeM;
 
@@ -264,18 +280,21 @@ module memory_stage
         .ReqD(DTLBMissM),
         .VAddrI(VAddrI),
         .VAddrD(ALUOutM),
+        .SatpMode(SatpMode),
         .SatpPpn(SatpPpn),
+        .SatpAsid(SatpAsid),
         .PtwReadEn(PtwReadEn),
         .PtwAddr(PtwAddr),
         .PtwAddrFault(PtwAddrFault),
         .PtwReadDone(CacheHitC),
-        .PtwReadData(ReadDataM[31:0]),             // Sv32 PTE (RV64 never walks)
+        .PtwReadData(ReadDataM),                   // Whole PTE: 4 B on RV32, 8 B on RV64
         .RefillI(RefillI),
         .RefillD(RefillD),
         .RefillVPN(RefillVPN),
         .RefillPPN(RefillPPN),
-        .RefillMega(RefillMega),
+        .RefillLevel(RefillLevel),
         .RefillFlags(RefillFlags),
+        .RefillAsid(RefillAsid),
         .FaultI(FaultI),
         .FaultAccI(FaultAccI),
         .FaultD(FaultD),
@@ -285,11 +304,11 @@ module memory_stage
         .PTWBusy(PTWBusy)
     );
 
-    // ─── Data PMP: the M access, or a PTE read (S-mode 4-byte load) ──────────
-    pmp #(.DATA_WIDTH(DATA_WIDTH)) DataPmp
+    // ─── Data PMP: the M access, or a PTE read (S-mode load of the PTE size) ─
+    pmp #(.DATA_WIDTH(DATA_WIDTH), .ENTRIES(PMP_ENTRIES)) DataPmp
     (
         .PAddr(PTWBusy ? PMP_PA_W'(PtwAddr) : PMP_PA_W'(PAddrM)),
-        .Double(!PTWBusy && (load_store_t'(funct3M) == D)),
+        .Double(PTWBusy ? (DATA_WIDTH == 64) : (load_store_t'(funct3M) == D)),   // RV64 PTE: 8 B (Priv §12.4)
         .IsFetch(1'b0),
         .IsStore(!PTWBusy && MemWriteM),
         .Mode(PTWBusy ? SupervisorMode : DataMode),
@@ -299,8 +318,10 @@ module memory_stage
     );
     assign PtwAddrFault = !DataPmpAllow || (PtwAddr >> ADDR_WIDTH) != 0;
 
-    // A walk fault or a page fault beats the PMP/RAM check of the final address (Spike order)
-    assign DataPageM     = MemAccM && ((TranslateM && DTLBHit && DTLBPageFault) || (FaultD && !FaultAccD));
+    // A non-canonical address, a walk fault or a page fault beats the PMP/RAM check of
+    // the final address (Priv §12.4 / §12.3.2; Spike mmu.cc:736-741 checks the VA before the walk)
+    assign DataPageM     = MemAccM && ((TranslateM && DTLBVAFault) || (TranslateM && DTLBHit && DTLBPageFault) ||
+                                       (FaultD && !FaultAccD));
     assign DataExcM      = DataPageM ||
                            (MemAccM && ((FaultD && FaultAccD) ||
                                         ((!TranslateM || DTLBHit) && (!DataPmpAllow || (PAddrM >> ADDR_WIDTH) != 0))));
@@ -459,7 +480,7 @@ module memory_stage
         .TOTAL_LINES(CACHE_TOTAL_LINES),
         .WAY(CACHE_WAY),
         .LINE_WORDS(CACHE_LINE_WORDS),
-        .READ_ONLY(0),
+        .READ_ONLY(CACHE_READ_ONLY),
         .AXI_SIZE(CACHE_AXI_SIZE)
     ) DCache (
                     

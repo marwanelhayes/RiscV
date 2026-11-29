@@ -19,6 +19,12 @@ package mem_subscriber_pkg;
 
         mem_item sub_item;
 
+        localparam int MAX_LEVEL = (FINAL_DATA_WIDTH == 64) ? 4 : 1;      // Sv57 leaf / Sv32 megapage
+
+        int ml_bins [];        // {SatpMode, level} pairs a translated hit can have
+        int va_bins [];        // {SatpMode, store, VAFault} pairs reachable at this XLEN
+
+
         // ── Functional coverage model ────────────────────────────────────────
         // Samples while out of reset. Covers the cache-hit response, access
         // controls, selectors, FP status pass-through and the data busses
@@ -130,45 +136,106 @@ package mem_subscriber_pkg;
                 bins positive = {0};
             }
 
-            // ── Sv32 (RV32 only: the RV64 bins are removed) ─────────────────
-            // Translation mode of a serviced access: {satp.MODE, DataMode}
-            Xlate_cg: coverpoint {sub_item.SatpMode, sub_item.DataMode}
+            // ── Translation: Sv32 on RV32, Sv39 / Sv48 / Sv57 on RV64 ───────
+            // Mode and privilege of a serviced access
+            Mode_cg: coverpoint sub_item.SatpMode
                 iff(sub_item.rst && !sub_item.StallW && sub_item.ValidM && (sub_item.MemReadM || sub_item.MemWriteM) && !sub_item.TrapPendingM)
             {
-                bins bare[] = {3'b000, 3'b001, 3'b011};
-                bins sv32[] = {3'b100, 3'b101, 3'b111} with (FINAL_DATA_WIDTH == 32);
+                bins bare = {Bare};
+                bins sv32 = {Sv32} with (FINAL_DATA_WIDTH == 32);
+                bins sv39 = {Sv39} with (FINAL_DATA_WIDTH == 64);
+                bins sv48 = {Sv48} with (FINAL_DATA_WIDTH == 64);
+                bins sv57 = {Sv57} with (FINAL_DATA_WIDTH == 64);
             }
-            // Fault of a serviced access (PMP/RAM access faults on both widths)
+            Priv_cg: coverpoint sub_item.DataMode
+                iff(sub_item.rst && !sub_item.StallW && sub_item.ValidM && (sub_item.MemReadM || sub_item.MemWriteM) && !sub_item.TrapPendingM)
+            {
+                bins user       = {UserMode};
+                bins supervisor = {SupervisorMode};
+                bins machine    = {MachineMode};
+            }
+            Mode_x_Priv_cx: cross Mode_cg, Priv_cg;
+            // Fault of a serviced access
             DataExc_cg: coverpoint sub_item.DataExcCauseM iff(sub_item.rst && !sub_item.StallW && sub_item.DataExcM)
             {
                 bins load_access  = {LoadAccessFault};
                 bins store_access = {StoreAccessFault};
-                bins load_page    = {LoadPageFault} with (FINAL_DATA_WIDTH == 32);
-                bins store_page   = {StorePageFault} with (FINAL_DATA_WIDTH == 32);
+                bins load_page    = {LoadPageFault};
+                bins store_page   = {StorePageFault};
             }
             PTWBusy_cg: coverpoint sub_item.PTWBusy iff(sub_item.rst)
             {
                 bins lo = {0};
-                bins hi = {1} with (FINAL_DATA_WIDTH == 32);
+                bins hi = {1};
             }
             ITLBWaitF_cg: coverpoint sub_item.ITLBWaitF iff(sub_item.rst)
             {
                 bins lo = {0};
-                bins hi = {1} with (FINAL_DATA_WIDTH == 32);
+                bins hi = {1};
             }
             TLBFlush_cg: coverpoint sub_item.TLBFlush iff(sub_item.rst)
             {
                 bins lo = {0};
-                bins hi = {1} with (FINAL_DATA_WIDTH == 32);
+                bins hi = {1};
             }
-            // Walker answer to the ITLB: none, 4 KiB / 4 MiB refill, new page / access fault
-            IWalk_cg: coverpoint {sub_item.RefillI, sub_item.RefillMega, sub_item.FaultI, sub_item.FaultAccI} iff(sub_item.rst)
+            // SFENCE.VMA kind = {rs1 value == 0, rs2 value == 0}: all, ASID, VA, VA + ASID
+            FlushKind_cg: coverpoint {sub_item.TLBFlushAnyVA, sub_item.TLBFlushAnyAsid} iff(sub_item.rst && sub_item.TLBFlush)
             {
-                bins none   = {4'b0000, 4'b0100};
-                bins page   = {4'b1000} with (FINAL_DATA_WIDTH == 32);
-                bins mega   = {4'b1100} with (FINAL_DATA_WIDTH == 32);
-                bins pfault = {4'b0010, 4'b0110} with (FINAL_DATA_WIDTH == 32);
-                bins afault = {4'b0011, 4'b0111} with (FINAL_DATA_WIDTH == 32);
+                bins all     = {2'b11};
+                bins asid    = {2'b10};
+                bins va      = {2'b01};
+                bins va_asid = {2'b00};
+            }
+            // Walker answer to the ITLB: none, refill, new page / access fault
+            IWalk_cg: coverpoint {sub_item.RefillI, sub_item.FaultI, sub_item.FaultAccI} iff(sub_item.rst)
+            {
+                bins none   = {3'b000};
+                bins refill = {3'b100};
+                bins pfault = {3'b010};
+                bins afault = {3'b011};
+            }
+            RefillLevel_cg: coverpoint sub_item.RefillLevel iff(sub_item.rst && sub_item.RefillI)
+            {
+                bins lvl[] = {[0:MAX_LEVEL]};
+            }
+            RefillG_cg: coverpoint sub_item.RefillFlags[6] iff(sub_item.rst && sub_item.RefillI)
+            {
+                bins non_g = {0};
+                bins g     = {1};
+            }
+            // Translated DTLB hit of a serviced access: {mode, entry page level}, the levels the mode has
+            HitModeLevel_cg: coverpoint {sub_item.SatpMode, sub_item.HitLevel}
+                iff(sub_item.rst && !sub_item.StallW && sub_item.ValidM && (sub_item.MemReadM || sub_item.MemWriteM) && !sub_item.TrapPendingM &&
+                    sub_item.DataMode != MachineMode && sub_item.SatpMode != Bare && sub_item.DTLBHit)
+            {
+                bins pair[] = ml_bins;
+            }
+            // VAFault per mode x access type: {mode, store, VAFault} reachable at this XLEN (constant 0 on RV32)
+            VaFault_cg: coverpoint {sub_item.SatpMode, sub_item.MemWriteM, sub_item.DTLBVAFault}
+                iff(sub_item.rst && !sub_item.StallW && sub_item.ValidM && (sub_item.MemReadM || sub_item.MemWriteM) && !sub_item.TrapPendingM &&
+                    sub_item.DataMode != MachineMode)
+            {
+                bins pair[] = va_bins;
+            }
+            // ASID / G class of the hit (or of the VPN-only match that missed)
+            // (a VPN-only match under another ASID is a miss: the walk stalls, so StallW is not required)
+            HitClass_cg: coverpoint sub_item.HitClass
+                iff(sub_item.rst && sub_item.ValidM && (sub_item.MemReadM || sub_item.MemWriteM) && !sub_item.TrapPendingM &&
+                    sub_item.DataMode != MachineMode && sub_item.SatpMode != Bare)
+            {
+                bins g_other_asid  = {3'd1};
+                bins g_same_asid   = {3'd2};
+                bins asid_match    = {3'd3};
+                bins asid_mismatch = {3'd4};
+            }
+            // A PTE read against PMP entry 0: {NA4 region, R, denied}. An NA4 region with R on one
+            // PTE word passes a 4-byte read but an 8-byte read straddles it (RV64)
+            PtePmp_cg: coverpoint {sub_item.PmpCfg[0][4:3] == 2'b10, sub_item.PmpCfg[0][0], sub_item.PtePmpFault} iff(sub_item.rst && sub_item.PTWBusy)
+            {
+                bins pass          = {3'b000, 3'b010, 3'b100, 3'b110};
+                bins region_deny   = {3'b001, 3'b011};
+                bins na4_noperm    = {3'b101};
+                bins na4_straddle  = {3'b111} with (FINAL_DATA_WIDTH == 64);
             }
 
             // ── Crosses ──────────────────────────────────────────────────────
@@ -190,8 +257,42 @@ package mem_subscriber_pkg;
 
         endgroup:cvr_grp
 
+        // One {mode, level} bin per page level the mode has (level 0 = 4 KiB)
+        function void add_levels (vm_mode_t mode);
+            for (int l = 0; l < vm_levels(mode); l++)
+            begin
+                ml_bins = new[ml_bins.size() + 1](ml_bins);
+                ml_bins[ml_bins.size() - 1] = int'({mode, 3'(l)});
+            end
+        endfunction:add_levels
+
+        // {mode, store, VAFault}: VAFault only exists on RV64 in a translating mode
+        function void add_va (vm_mode_t mode, bit can_fault);
+            for (int st = 0; st < 2; st++)
+                for (int vf = 0; vf <= int'(can_fault); vf++)
+                begin
+                    va_bins = new[va_bins.size() + 1](va_bins);
+                    va_bins[va_bins.size() - 1] = int'({mode, 1'(st), 1'(vf)});
+                end
+        endfunction:add_va
+
         function new (string name = "mem_subscriber", uvm_component parent = null);
             super.new(name,parent);
+            add_va(Bare, 0);
+            if (FINAL_DATA_WIDTH == 64)
+            begin
+                add_levels(Sv39);
+                add_levels(Sv48);
+                add_levels(Sv57);
+                add_va(Sv39, 1);
+                add_va(Sv48, 1);
+                add_va(Sv57, 1);
+            end
+            else
+            begin
+                add_levels(Sv32);
+                add_va(Sv32, 0);
+            end
             cvr_grp = new();
         endfunction
 

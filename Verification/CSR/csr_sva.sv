@@ -32,7 +32,13 @@ module csr_sva (
     input logic [2:0] Mcounteren,
     input logic [63:0] Mcycle, Minstret,
     input logic [4:0]  Fflags,
-    input logic [2:0]  Frm
+    input logic [2:0]  Frm,
+    // B5.4 satp / SFENCE.VMA
+    input vm_mode_t SatpMode,
+    input logic [MMU_ASID_W-1:0] SatpAsid, SfenceAsid,
+    input logic [MMU_PPN_W-1:0] SatpPpn,
+    input logic SfenceVma, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid,
+    input logic [FINAL_DATA_WIDTH-1:0] CsrIn
 );
     default clocking @(posedge clk);
     endclocking
@@ -168,4 +174,39 @@ module csr_sva (
     a_wfi_wake: assert property (WfiWait && (|(MipValue & MieValue)) && !(Commit && Wfi && !TrapTaken) |=> !WfiWait)
         else uvm_report_error("SVA_CSR", "pending enabled line did not end the WFI wait");
     a_wfi_wake_cover: cover property (WfiStall ##1 WfiWait && (|(MipValue & MieValue)) && !MStatusMIE ##1 !WfiWait);
+
+    // ── satp and the TLB flush (B5.4, Priv 12.1.11 / 12.2.1) ───────────────────
+    // Written from the spec: RV64 MODE is supported iff Bare / Sv39 / Sv48 / Sv57 (RV32: always); an
+    // unsupported MODE write changes no field; only a supported MODE that differs from the current one flushes.
+    logic [63:0] wr64;
+    logic [3:0]  wr_mode;
+    logic        wr_ok, satp_wr, mode_change;
+    always_comb
+    begin
+        wr64        = 64'(CsrWriteData);
+        wr_mode     = (FINAL_DATA_WIDTH == 64) ? wr64[63:60] : {3'b000, wr64[31]};
+        wr_ok       = (FINAL_DATA_WIDTH == 64) ? (wr_mode inside {4'd0, 4'd8, 4'd9, 4'd10}) : 1'b1;
+        satp_wr     = Commit && !TrapTaken && !mret && CsrAccess && CsrWrite && CsrIndex == satp;
+        mode_change = satp_wr && wr_ok && (wr_mode != 4'(SatpMode));
+    end
+    a_satp_hold: assert property (!satp_wr |=> $stable({SatpMode, SatpAsid, SatpPpn}))
+        else uvm_report_error("SVA_CSR", "satp changed without a committed write");
+    a_satp_hold_cover: cover property (!satp_wr |=> $stable({SatpMode, SatpAsid, SatpPpn}));
+    a_satp_warl: assert property (satp_wr && !wr_ok |=> $stable({SatpMode, SatpAsid, SatpPpn}))
+        else uvm_report_error("SVA_CSR", "satp write with an unsupported MODE changed a field");
+    a_satp_warl_cover: cover property (satp_wr && !wr_ok);
+    a_satp_write: assert property (satp_wr && wr_ok |=> 4'(SatpMode) == $past(wr_mode) &&
+                                   SatpAsid == $past((FINAL_DATA_WIDTH == 64) ? wr64[59:44] : wr64[30:22]) &&
+                                   SatpPpn == $past(wr64[MMU_PPN_W-1:0]))
+        else uvm_report_error("SVA_CSR", "satp write with a supported MODE did not update MODE/ASID/PPN");
+    a_satp_write_cover: cover property (satp_wr && wr_ok);
+    a_flush: assert property (TLBFlush == (Commit && !TrapTaken && (SfenceVma || mode_change)))
+        else uvm_report_error("SVA_CSR", "TLBFlush is not (committed SFENCE.VMA or satp MODE change)");
+    a_flush_cover: cover property (TLBFlush && SfenceVma);
+    a_flush_mode_cover: cover property (TLBFlush && !SfenceVma);
+    a_no_flush_same_mode_cover: cover property (satp_wr && wr_ok && !mode_change && !TLBFlush);
+    a_flush_any: assert property (TLBFlushAnyVA == (!SfenceVma || CsrIn == '0) &&
+                                  TLBFlushAnyAsid == (!SfenceVma || SfenceAsid == '0))
+        else uvm_report_error("SVA_CSR", "TLBFlushAny* is not (!SFENCE.VMA || rs value == 0)");
+    a_flush_any_cover: cover property (SfenceVma && !TLBFlushAnyVA && !TLBFlushAnyAsid);
 endmodule

@@ -29,11 +29,27 @@ module pmp
     logic [PMP_ADDR_W-1:0] First, Last;
     logic [ENTRIES-1:0] Lo, Hi;
 
+    // pmpcfg fields of every entry (Priv §3.7.1)
+    logic [ENTRIES-1:0] CfgLock, CfgExec, CfgWrite, CfgRead;
+    pmp_address_matching_mode_t CfgMatch [ENTRIES];
+
+    always_comb
+    begin
+        for (int i = 0; i < ENTRIES; i++)
+        begin
+            CfgLock[i]  = PmpCfg[i][`PMP_L];
+            CfgMatch[i] = pmp_address_matching_mode_t'(PmpCfg[i][`PMP_AE:`PMP_AS]);
+            CfgExec[i]  = PmpCfg[i][`PMP_X];
+            CfgWrite[i] = PmpCfg[i][`PMP_W];
+            CfgRead[i]  = PmpCfg[i][`PMP_R];
+        end
+    end
+
     function automatic logic matches_granule(int i, logic [PMP_ADDR_W-1:0] g);
-        case (PmpCfg[i][`PMP_AE:`PMP_AS])
-            `PMP_TOR:   return ((i == 0 ? '0 : PmpAddr[i-1]) <= g) && (g < PmpAddr[i]);
-            `PMP_NA4:   return g == PmpAddr[i];
-            `PMP_NAPOT: return ((g ^ PmpAddr[i]) & ~(PmpAddr[i] ^ (PmpAddr[i] + 1'b1))) == '0;
+        case (CfgMatch[i])
+            TOR:   return ((i == 0 ? '0 : PmpAddr[i-1]) <= g) && (g < PmpAddr[i]);
+            NA4:   return g == PmpAddr[i];
+            NAPOT: return ((g ^ PmpAddr[i]) & ~(PmpAddr[i] ^ (PmpAddr[i] + 1'b1))) == '0;
             default:    return 1'b0;
         endcase
     endfunction
@@ -41,7 +57,7 @@ module pmp
     always_comb
     begin
         Allow = (Mode == MachineMode);
-        First = PAddr[PMP_PA_W-1:2];
+        First = PMP_ADDR_W'(PAddr >> 2);    // granule index; the access is naturally aligned
         Last = First | PMP_ADDR_W'(DATA_WIDTH == 64 && Double);
         for (int i = ENTRIES-1; i >= 0; i--)
         begin
@@ -49,8 +65,8 @@ module pmp
             Hi[i] = matches_granule(i, Last);
             if (Lo[i] || Hi[i])
                 Allow = Lo[i] && Hi[i] &&
-                        ((Mode == MachineMode && !PmpCfg[i][`PMP_L]) ||
-                         (IsFetch ? PmpCfg[i][`PMP_X] : IsStore ? PmpCfg[i][`PMP_W] : PmpCfg[i][`PMP_R]));
+                        ((Mode == MachineMode && !CfgLock[i]) ||
+                         (IsFetch ? CfgExec[i] : IsStore ? CfgWrite[i] : CfgRead[i]));
         end
     end
 

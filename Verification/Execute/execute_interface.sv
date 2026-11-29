@@ -115,8 +115,11 @@ interface execute_interface
     logic                                    FPUBusyE;
     logic                                    FPUDoneE;
     logic                                    WfiStallE;
-    logic                                    SatpMode, MStatusSUM, MStatusMXR, TLBFlush;
-    logic [21:0]                             SatpPpn;
+    vm_mode_t                                SatpMode;
+    logic [MMU_ASID_W-1:0]                   SatpAsid, TLBFlushAsid;
+    logic [MMU_PPN_W-1:0]                    SatpPpn;
+    logic [MMU_VPN_W-1:0]                    TLBFlushVPN;
+    logic                                    MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid;
 
     clocking mck @(posedge clk);
         default input #1step output #CLK;
@@ -133,7 +136,7 @@ interface execute_interface
         input  PCTargetE, RegWriteM, PCPlus4M, SelectorM, funct3M, CsrOutM, MemWriteM, MemReadM;
         input  TrapIsSet, TrapTakenM, TrapPendingM, SerializeM, CsrOutPC, RdFM, OverflowM, UnderflowM, NaNM, InfM, ZeroM;
         input  InvalidDivM, FPUOutM, FPURegWriteM, MoveOperationM, FPUBusyE, FPUDoneE, WfiStallE;
-        input  SatpMode, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush;
+        input  SatpMode, SatpAsid, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid, TLBFlushVPN, TLBFlushAsid;
         input  AmoM, AmoOpM;
     endclocking:mck
 
@@ -152,7 +155,7 @@ interface execute_interface
         input RegWriteM, PCPlus4M, SelectorM, funct3M, CsrOutM, MemWriteM, MemReadM, TrapIsSet, TrapTakenM, TrapPendingM, SerializeM;
         input CsrOutPC, RdFM, OverflowM, UnderflowM, NaNM, InfM, ZeroM, InvalidDivM;
         input FPUOutM, FPURegWriteM, MoveOperationM, FPUBusyE, FPUDoneE, WfiStallE;
-        input SatpMode, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush;
+        input SatpMode, SatpAsid, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid, TLBFlushVPN, TLBFlushAsid;
         input AmoM, AmoOpM;
     endclocking:pck
 
@@ -386,10 +389,15 @@ interface execute_interface
         mon.FPUDoneE = pck.FPUDoneE;
         mon.WfiStallE = pck.WfiStallE;
         mon.SatpMode = pck.SatpMode;
+        mon.SatpAsid = pck.SatpAsid;
         mon.SatpPpn = pck.SatpPpn;
         mon.MStatusSUM = pck.MStatusSUM;
         mon.MStatusMXR = pck.MStatusMXR;
         mon.TLBFlush = pck.TLBFlush;
+        mon.TLBFlushAnyVA = pck.TLBFlushAnyVA;
+        mon.TLBFlushAnyAsid = pck.TLBFlushAnyAsid;
+        mon.TLBFlushVPN = pck.TLBFlushVPN;
+        mon.TLBFlushAsid = pck.TLBFlushAsid;
     endtask:intf2mon
 
     modport RISC (clocking pck);

@@ -158,11 +158,16 @@ module execute_stage
     output priv_mode_t DataMode,
     output logic [7:0] PmpCfg [PMP_ENTRIES],
     output logic [PMP_ADDR_W-1:0] PmpAddr [PMP_ENTRIES],
-    output logic SatpMode,                          // satp.MODE (Sv32)
-    output logic [21:0] SatpPpn,                    // satp.PPN
+    output vm_mode_t SatpMode,                      // satp.MODE
+    output logic [MMU_ASID_W-1:0] SatpAsid,         // satp.ASID
+    output logic [MMU_PPN_W-1:0] SatpPpn,           // satp.PPN
     output logic MStatusSUM,                        // mstatus.SUM
     output logic MStatusMXR,                        // mstatus.MXR
-    output logic TLBFlush,                          // Flush both TLBs
+    output logic TLBFlush,                          // Flush both TLBs (SFENCE.VMA or satp MODE change)
+    output logic TLBFlushAnyVA,                     // ... every address
+    output logic TLBFlushAnyAsid,                   // ... every ASID, global pages too
+    output logic [MMU_VPN_W-1:0] TLBFlushVPN,       // ... else this page (SFENCE.VMA rs1 >> 12)
+    output logic [MMU_ASID_W-1:0] TLBFlushAsid,     // ... else this ASID (SFENCE.VMA rs2)
     output logic WfiStallE                          // Hold EX after WFI until an interrupt is pending
 );
 
@@ -214,7 +219,7 @@ module execute_stage
 
     // The FPU is a blocking EX-stage unit: an FP instruction stays in EX
     // (the hazard unit stalls it) until done, then moves on with its result.
-    risc_fpu #(.PRECISION(SINGLE),.STAGES(STAGES)) FPU
+    risc_fpu #(.PRECISION(FINAL_PRECISION),.STAGES(STAGES)) FPU
     (
         .clk(clk),
         .rst(rst),
@@ -329,6 +334,7 @@ module execute_stage
         .sret(SRetM),
         .Wfi(WfiM),
         .SfenceVma(SFenceVmaM),
+        .SfenceAsid(TLBFlushAsid),
         .FpOp(FpOpM),
         .FpRegWrite(FpOpM && FPURegWriteM),
         .MTime(MTime),
@@ -353,14 +359,19 @@ module execute_stage
         .PmpCfg(PmpCfg),
         .PmpAddr(PmpAddr),
         .SatpMode(SatpMode),
+        .SatpAsid(SatpAsid),
         .SatpPpn(SatpPpn),
         .MStatusSUM(MStatusSUM),
         .MStatusMXR(MStatusMXR),
         .TLBFlush(TLBFlush),
+        .TLBFlushAnyVA(TLBFlushAnyVA),
+        .TLBFlushAnyAsid(TLBFlushAnyAsid),
         .WfiStall(WfiStallE)
     );
 
     assign TrapPendingM = ExcValidM || IrqPendingM;
+    assign TLBFlushVPN  = CsrInM[MMU_VPN_W+11:12];          // SFENCE.VMA rs1 value (forwarded), its VPN
+    assign TLBFlushAsid = WriteDataM[MMU_ASID_W-1:0];       // SFENCE.VMA rs2 value (forwarded)
     assign SerializeM = ValidM && !StallM && !TrapIsSet && (CsrAccessM || WfiM || SFenceVmaM);
 
     // Sample before any D-cache request. Bubbles still sample the lines to wake WFI.

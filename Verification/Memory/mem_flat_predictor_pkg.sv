@@ -25,14 +25,16 @@
 //     its address (else 1, no store), and always clears it; AMO* return the
 //     old value and store f(old, rs2). Each commits once, when MEM advances,
 //     however long the DUT holds it in MEM.
-//   - Sv32 (card B5.3), from Priv §12.3.2 over mem_ref: the walk (PTE reads
-//     are S-mode 4-byte loads, PMP- and RAM-checked), sv32_ref_pkg::pte_check
-//     on the leaf, then PMP/RAM of the PA; loads, stores and the reservation
-//     use the PA. Page tables only change with an SFENCE.VMA in between
-//     (mem_test: never), so a TLB hit equals this walk and the DTLB needs no
-//     model. While PTWBusy no fault is visible yet (the walk decides it).
+//   - Translation (cards B5.3, B5.4), from Priv §12.3.2 over mem_ref: on RV64 a
+//     non-canonical VA (bits 63:va_bits-1 not all equal, §12.4) is a page fault with
+//     priority over everything else, no walk; else the walk (vm_levels(mode) levels,
+//     PTE reads are S-mode loads of the PTE size, 4 B / 8 B, PMP- and RAM-checked),
+//     vm_ref_pkg::pte_eval / pte_check on the leaf, a superpage keeps the low VPN
+//     bits, then PMP/RAM of the PA; loads, stores and the reservation use the PA.
+//     Page tables never change (mem_test), so a TLB hit equals this walk whatever
+//     its ASID / G tag, flush or page level, and the DTLB needs no model. While PTWBusy no fault is visible yet (the walk decides it).
 //   - Walker I side: a refill or a new held fault must answer the ITLB miss
-//     (ITLBMissF, VAddrI) with this walk's raw leaf or fault kind; a held fault
+//     (ITLBMissF, VAddrI) with this walk's raw leaf (VPN, PPN, level, {G, D, A, U, X, W, R}, the walk's ASID) or fault kind; a held fault
 //     stays until FaultClearI; ITLBWaitF = ITLBMissF && MEM holds a memory
 //     instruction or FENCE.I.
 //
@@ -54,7 +56,7 @@ package mem_flat_predictor_pkg;
     `include "uvm_macros.svh"
     import shared_pkg::*;
     import riscv_iss_pkg::riscv_iss;
-    import sv32_ref_pkg::*;
+    import vm_ref_pkg::*;
     import mem_item_pkg::*;
 
     typedef enum {WALK_LEAF, WALK_PAGE, WALK_ACCESS} walk_t;
@@ -72,6 +74,7 @@ package mem_flat_predictor_pkg;
         mem_item exp, exp_clone, shadow_inputs;
 
         localparam int DATA_BYTES = FINAL_DATA_WIDTH / 8;
+        localparam int PTE_BYTES  = FINAL_DATA_WIDTH / 8;              // 4 B on RV32, 8 B on RV64
         localparam int BYTE_OFF_W = $clog2(DATA_BYTES);
         localparam int DEPTH      = 2**(FINAL_ADDR_WIDTH - BYTE_OFF_W);
         typedef logic [FINAL_DATA_WIDTH-1:0] x_t;
@@ -166,24 +169,42 @@ package mem_flat_predictor_pkg;
             end
         endfunction:resync_from_memory
 
-        // Sv32 walk of va over mem_ref (§12.3.2 steps 2-5): the raw leaf and its level, or the fault
-        function automatic walk_t walk (mem_item t, logic [31:0] va, output logic [31:0] pte, output bit mega);
-            logic [33:0] a;
-            logic [21:0] base;
+        // Priv §12.4: VA[63:va_bits-1] must all equal bit va_bits-1; only RV64 can break it
+        function automatic bit non_canonical (mem_item t, logic [63:0] va);
+            int top;
+            if (FINAL_DATA_WIDTH == 32 || t.SatpMode == Bare)
+                return 0;
+            top = vm_va_bits(t.SatpMode) - 1;
+            for (int b = top + 1; b < FINAL_DATA_WIDTH; b++)
+                if (va[b] != va[top])
+                    return 1;
+            return 0;
+        endfunction:non_canonical
+
+        // Walk of va over mem_ref (Priv §12.3.2 steps 2-5, vm_levels(mode) levels, PTE size 4 / 8 B):
+        // the raw leaf PTE and its level, or the fault kind. A PTE read is an S-mode load of the PTE
+        // size, PMP- and RAM-checked.
+        function automatic walk_t walk (mem_item t, logic [63:0] va, output logic [63:0] pte, output int leaf_level);
+            logic [MMU_PA_W-1:0]  a;
+            logic [MMU_PPN_W-1:0] base;
+            logic [MMU_IDX_W-1:0] seg;
             base = t.SatpPpn;
             pte  = '0;
-            mega = 0;
+            leaf_level = 0;
             pmp_ref.pmpcfg  = t.PmpCfg;
             pmp_ref.pmpaddr = t.PmpAddr;
-            for(int level = 1; level >= 0; level--)
+            for(int level = vm_levels(t.SatpMode) - 1; level >= 0; level--)
             begin
-                a = {base, (level ? va[31:22] : va[21:12]), 2'b00};
-                if(((a >> FINAL_ADDR_WIDTH) != 0) || !pmp_ref.pmp_ok(PMP_PA_W'(a), 4, 0, SupervisorMode))
+                seg = MMU_IDX_W'(va >> (12 + level * MMU_IDX_W));
+                a = {base, seg, MMU_PTE_OFF_W'(0)};
+                if(((a >> FINAL_ADDR_WIDTH) != 0) || !pmp_ref.pmp_ok(PMP_PA_W'(a), PTE_BYTES, 0, SupervisorMode))
                     return WALK_ACCESS;
-                pte  = 32'(x_t'(mem_ref[a >> BYTE_OFF_W]) >> (8 * (a % DATA_BYTES)));
-                mega = (level == 1);
+                pte  = 64'(x_t'(mem_ref[a >> BYTE_OFF_W]) >> (8 * (a % DATA_BYTES)));
+                if (PTE_BYTES == 4)
+                    pte = pte & 64'hFFFF_FFFF;
+                leaf_level = level;
                 case(pte_eval(pte, level))
-                    PTE_POINTER: base = pte[31:10];
+                    PTE_POINTER: base = pte[MMU_PPN_W+9:10];
                     PTE_LEAF:    return WALK_LEAF;
                     default:     return WALK_PAGE;
                 endcase
@@ -191,19 +212,25 @@ package mem_flat_predictor_pkg;
             return WALK_PAGE;
         endfunction:walk
 
-        // Fault and PA of the M access (Spike order: walk, leaf check, then PMP/RAM of the PA).
+        // Fault and PA of the M access (Spike order: canonical VA, walk, leaf check, then PMP/RAM of the PA).
         // A faulting access touches nothing.
         function automatic bit data_exc (mem_item t, output bit page, output logic [63:0] pa);
-            logic [31:0] pte;
-            bit          mega;
+            logic [63:0] pte;
+            int          level;
             walk_t       k;
+            logic [MMU_PPN_W-1:0] ppn;
             page = 0;
             pa   = $unsigned(t.ALUOutM);
             if(!(t.ValidM && (t.MemReadM || t.MemWriteM) && !t.TrapPendingM) || t.PTWBusy)
                 return 0;
-            if(t.SatpMode && (t.DataMode != MachineMode))
+            if((t.SatpMode != Bare) && (t.DataMode != MachineMode))
             begin
-                k = walk(t, t.ALUOutM[31:0], pte, mega);
+                if(non_canonical(t, $unsigned(t.ALUOutM)))
+                begin
+                    page = 1;
+                    return 1;
+                end
+                k = walk(t, $unsigned(t.ALUOutM), pte, level);
                 if(k == WALK_ACCESS)
                     return 1;
                 page = (k == WALK_PAGE) ||
@@ -211,7 +238,10 @@ package mem_flat_predictor_pkg;
                                  t.DataMode, t.MStatusSUM, t.MStatusMXR);
                 if(page)
                     return 1;
-                pa = mega ? {pte[31:20], t.ALUOutM[21:0]} : {pte[31:10], t.ALUOutM[11:0]};
+                ppn = pte[MMU_PPN_W+9:10];
+                for(int b = 0; b < level * MMU_IDX_W; b++)
+                    ppn[b] = t.ALUOutM[12 + b];
+                pa = {ppn, t.ALUOutM[11:0]};
             end
             pmp_ref.pmpcfg  = t.PmpCfg;
             pmp_ref.pmpaddr = t.PmpAddr;
@@ -327,8 +357,8 @@ package mem_flat_predictor_pkg;
         virtual function void write (mem_item t);
             bit          exc, page;
             logic [63:0] pa;
-            logic [31:0] ipte;
-            bit          imega;
+            logic [63:0] ipte;
+            int          ilevel;
             walk_t       ik;
             // Async active-low rst clears the registered *W immediately and the
             // DUT cache loses any dirty lines; realign the flat image to the
@@ -351,13 +381,14 @@ package mem_flat_predictor_pkg;
                                              : (page ? LoadPageFault : LoadAccessFault);
 
             // Walker I side (refill and fault are combinational / held in the DUT)
-            ik = walk(t, t.VAddrI[31:0], ipte, imega);
+            ik = walk(t, $unsigned(t.VAddrI), ipte, ilevel);
             exp.ITLBWaitF      = t.ITLBMissF && t.ValidM && (t.MemReadM || t.MemWriteM || t.FenceIM);
             exp.RefillI        = t.RefillI && t.ITLBMissF && (ik == WALK_LEAF);
-            exp.RefillVPN      = t.VAddrI[31:12];
-            exp.RefillPPN      = ipte[31:10];
-            exp.RefillMega     = imega;
-            exp.RefillFlags    = {ipte[7], ipte[6], ipte[4], ipte[3], ipte[2], ipte[1]};
+            exp.RefillVPN      = t.VAddrI[MMU_VPN_W+11:12];
+            exp.RefillPPN      = ipte[MMU_PPN_W+9:10];
+            exp.RefillLevel    = 3'(ilevel);
+            exp.RefillFlags    = {ipte[5], ipte[7], ipte[6], ipte[4], ipte[3], ipte[2], ipte[1]};     // {G, D, A, U, X, W, R}
+            exp.RefillAsid     = t.SatpAsid;                   // held for the whole walk (the driver keeps satp while StallW)
             exp.FaultI         = t.rst && (q_FaultI || (t.FaultI && q_ifault));
             exp.FaultAccI      = q_FaultI ? q_FaultAccI : q_iacc;
             q_FaultI           = t.rst && t.FaultI && !t.FaultClearI;

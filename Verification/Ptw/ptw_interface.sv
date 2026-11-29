@@ -27,28 +27,31 @@ interface ptw_interface
     logic ReqIh, ReqDh;
     logic ReqI, ReqD;
     logic [FINAL_DATA_WIDTH-1:0] VAddrI, VAddrD;
-    logic [21:0] SatpPpn;
+    vm_mode_t SatpMode;
+    logic [MMU_PPN_W-1:0] SatpPpn;
+    logic [MMU_ASID_W-1:0] SatpAsid;
     logic FaultClearI, FaultClearD;
 
     // D-cache port (memory side)
     logic PtwReadEn;
-    logic [33:0] PtwAddr;
+    logic [MMU_PA_W-1:0] PtwAddr;
     logic PtwAddrFault;
     logic PtwReadDone;
-    logic [31:0] PtwReadData;
+    logic [FINAL_DATA_WIDTH-1:0] PtwReadData;
 
     // Walker outputs
     logic RefillI, RefillD;
-    logic [19:0] RefillVPN;
-    logic [21:0] RefillPPN;
-    logic RefillMega;
-    logic [5:0] RefillFlags;
+    logic [MMU_VPN_W-1:0] RefillVPN;
+    logic [MMU_PPN_W-1:0] RefillPPN;
+    logic [2:0] RefillLevel;
+    logic [6:0] RefillFlags;
+    logic [MMU_ASID_W-1:0] RefillAsid;
     logic FaultI, FaultAccI, FaultD, FaultAccD;
     logic PTWBusy;
 
     // Memory image, current item, latency and walk counter
-    logic [31:0] mem [bit [31:0]];
-    bit fault_at [bit [33:0]];
+    pte_mem_t mem;
+    pa_set_t fault_at;
     bit img_tick;
     ptw_item cur;
     int unsigned max_lat;
@@ -69,7 +72,7 @@ interface ptw_interface
     always @(PtwAddr or img_tick)
     begin
         PtwAddrFault = fault_at.exists(PtwAddr);
-        PtwReadData  = mem.exists(PtwAddr[33:2]) ? mem[PtwAddr[33:2]] : 32'hx;
+        PtwReadData  = mem.exists(PtwAddr[MMU_PA_W-1:MMU_PTE_OFF_W]) ? mem[PtwAddr[MMU_PA_W-1:MMU_PTE_OFF_W]] : 'x;
     end
 
     // Memory responder: PtwReadDone one cycle after a read has waited its latency
@@ -97,7 +100,7 @@ interface ptw_interface
     // A PTE read must hit the image
     always @(posedge clk)
     begin
-        if (rst && PtwReadEn && PtwReadDone && !mem.exists(PtwAddr[33:2]))
+        if (rst && PtwReadEn && PtwReadDone && !mem.exists(PtwAddr[MMU_PA_W-1:MMU_PTE_OFF_W]))
             `uvm_error("ptw_interface", $sformatf("PTE read of unmapped address %0h", PtwAddr))
     end
 
@@ -109,7 +112,9 @@ interface ptw_interface
         output ReqDh;
         output VAddrI;
         output VAddrD;
+        output SatpMode;
         output SatpPpn;
+        output SatpAsid;
         output FaultClearI;
         output FaultClearD;
         input RefillI;
@@ -126,8 +131,9 @@ interface ptw_interface
         input RefillD;
         input RefillVPN;
         input RefillPPN;
-        input RefillMega;
+        input RefillLevel;
         input RefillFlags;
+        input RefillAsid;
         input FaultI;
         input FaultAccI;
         input FaultD;
@@ -140,7 +146,9 @@ interface ptw_interface
         ReqDh <= 0;
         VAddrI <= 0;
         VAddrD <= 0;
+        SatpMode <= Bare;
         SatpPpn <= 0;
+        SatpAsid <= 0;
         FaultClearI <= 0;
         FaultClearD <= 0;
         max_lat = 0;
@@ -167,7 +175,9 @@ interface ptw_interface
         img_tick = !img_tick;
         max_lat = drv.Lat;
         walks_seen = 0;
+        mck.SatpMode <= drv.SatpMode;
         mck.SatpPpn <= drv.SatpPpn;
+        mck.SatpAsid <= drv.SatpAsid;
         mck.VAddrI <= drv.VAddr[0];
         mck.VAddrD <= drv.VAddr[1];
         mck.ReqIh <= drv.ReqI;
@@ -177,6 +187,14 @@ interface ptw_interface
         holdI = -1;
         holdD = -1;
         watchdog = 0;
+        // A single walk sees a different satp once it has started: the walker must have latched its own
+        if (drv.ReqI != drv.ReqD)
+        begin
+            @(mck);
+            mck.SatpMode <= drv.LateMode;
+            mck.SatpPpn  <= drv.LatePpn;
+            mck.SatpAsid <= drv.LateAsid;
+        end
         while (!(doneI && doneD && holdI < 0 && holdD < 0 && !mck.FaultI && !mck.FaultD))
         begin
             @(mck);
@@ -243,8 +261,9 @@ interface ptw_interface
         walks_seen++;
         mon.RefillVPN   = pck.RefillVPN;
         mon.RefillPPN   = pck.RefillPPN;
-        mon.RefillMega  = pck.RefillMega;
+        mon.RefillLevel = pck.RefillLevel;
         mon.RefillFlags = pck.RefillFlags;
+        mon.RefillAsid  = pck.RefillAsid;
         if (endD ? pck.RefillD : pck.RefillI)
             mon.Kind = K_REFILL;
         else if (endD ? pck.FaultAccD : pck.FaultAccI)

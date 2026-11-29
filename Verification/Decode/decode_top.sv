@@ -16,7 +16,7 @@ module decode_top;
 
     decode_interface intf (clk);
 
-    decode_stage #(.DATA_WIDTH(FINAL_DATA_WIDTH),.ADDR_WIDTH(FINAL_ADDR_WIDTH),.ALU_SUB_CONTROL_WIDTH(2)) DUT 
+    decode_stage #(.DATA_WIDTH(FINAL_DATA_WIDTH),.ADDR_WIDTH(FINAL_ADDR_WIDTH),.ALU_SUB_CONTROL_WIDTH(FINAL_ALU_SUB_CONTROL_WIDTH),.FLP_WIDTH(FINAL_FLP_WIDTH)) DUT 
     (
         .clk(intf.clk),
         .rst(intf.rst),
