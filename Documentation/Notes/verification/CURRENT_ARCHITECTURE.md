@@ -34,10 +34,10 @@ Every env follows the same 13-file layout (`*_interface.sv`, `*_item_pkg.sv`,
 `*_seq_pkg.sv`, `*_driver_pkg.sv`, `*_monitor_pkg.sv`, `*_agent_pkg.sv`,
 `*_predictor_pkg.sv`, `*_scoreboard_pkg.sv`, `*_subscriber_pkg.sv`,
 `*_config_pkg.sv`, `*_env_pkg.sv`, `*_test_pkg.sv`, `*_top.sv`; README "Verification
-Structure"). Representative wiring, from `Verification/Execute/execute_env_pkg.sv:65-69`:
+Structure"). Representative wiring, from `Verification/Core/Execute/execute_env_pkg.sv:65-69`:
 monitor → subscriber, predictor and the scoreboard's actual FIFO; predictor →
 expected FIFO. The scoreboard is the Verification Academy "in-order comparator"
-(`Verification/Execute/execute_scoreboard_pkg.sv:1-60`, two `uvm_tlm_analysis_fifo`s,
+(`Verification/Core/Execute/execute_scoreboard_pkg.sv:1-60`, two `uvm_tlm_analysis_fifo`s,
 `compare()` per pair).
 
 | Env | DUT | Stimulus (items per run) | Reference model | Extra checkers | Func. cov. (COVERAGE_README) |
@@ -55,8 +55,8 @@ Structure facts across all envs:
 
 - One test class per env (`grep "extends uvm_test"` → 9 tests total, one in each
   `*_test_pkg.sv`), one main sequence per env (10 sequence classes total), each a
-  `repeat(N) randomize()` loop (e.g. `Verification/Execute/execute_seq_pkg.sv:20-31`).
-- Constraints live on the item (e.g. `Verification/Execute/execute_item_pkg.sv:115-157`:
+  `repeat(N) randomize()` loop (e.g. `Verification/Core/Execute/execute_seq_pkg.sv:20-31`).
+- Constraints live on the item (e.g. `Verification/Core/Execute/execute_item_pkg.sv:115-157`:
   reset probability, freeze probability, IRQ, kind distribution, forwarding, alignment).
 - No virtual sequencer/sequences, no factory overrides, no `uvm_report_catcher`
   (`grep` for `p_sequencer`, `set_type_override`, `uvm_virtual_sequence`: none).
@@ -69,8 +69,8 @@ Structure facts across all envs:
 ## 3. RAL usage
 
 Four RAL models — fetch ROM, decode GPR/FPR, CSR, data RAM — all **mirror +
-backdoor** via `uvm_hdl_read` and `add_hdl_path` (`Verification/CSR/csr_reg_block_pkg.sv:30,69`;
-`Verification/Decode/decode_gpr_reg_pkg.sv:52`; `Verification/Memory/mem_reg_block_pkg.sv:26`).
+backdoor** via `uvm_hdl_read` and `add_hdl_path` (`Verification/Core/CSR/csr_reg_block_pkg.sv:30,69`;
+`Verification/Core/Decode/decode_gpr_reg_pkg.sv:52`; `Verification/Core/Memory/mem_reg_block_pkg.sv:26`).
 There is **no frontdoor adapter and no bus-mapped register map**, because none of
 these storages sits behind a register bus (README "UVM RAL"). In `risc_top` the
 same models are re-rooted with `set_hdl_path_root()` (README). No RAL built-in
@@ -78,17 +78,17 @@ sequences are used (`grep uvm_reg_hw_reset_seq\|bit_bash` → none). This is RAL
 as a *scoreboard for internal state*, which is legitimate but not what RAL is
 primarily for in industry (see INDUSTRY_FLOWS §4).
 
-## 4. Full-core environment (`Verification/Risc/`)
+## 4. Full-core environment (`Verification/Core/Risc/`)
 
 | Element | What it does | Evidence |
 |---|---|---|
-| `risc_top` | core + two AXI slave memories; binds a passive wrapper into every stage and the FPU/CSR, plus `commit_checker` | `Verification/Risc/risc_top.sv:152-199` |
-| `risc_test` | builds the six stage envs, all `UVM_PASSIVE`, re-roots RAL | `Verification/Risc/risc_test_pkg.sv:96-101` |
-| Program | read from `Program/Dump/binary1.txt` via `INSTR_MEM_PATH`; length from `program_info.txt`; cycle budget `words × 16 + 64` | `Design/shared_pkg.sv:383`; `risc_test_pkg.sv:35-39,60-92` |
+| `risc_top` | core + two AXI slave memories; binds a passive wrapper into every stage and the FPU/CSR, plus `commit_checker` | `Verification/Core/Risc/risc_top.sv:152-199` |
+| `risc_test` | builds the six stage envs, all `UVM_PASSIVE`, re-roots RAL | `Verification/Core/Risc/risc_test_pkg.sv:96-101` |
+| Program | read from `Program/Dump/binary1.txt` via `INSTR_MEM_PATH`; length from `program_info.txt`; cycle budget `words × 16 + 64` | `Design/Common/shared_pkg.sv:383`; `risc_test_pkg.sv:35-39,60-92` |
 | Interrupts | random pulses on the three IRQ pins, 40–200 cycles apart | `risc_test_pkg.sv:179-186`; DESIGN_VERIFICATION_CHANGES §6 |
 | End of test | `commit_checker` raises `ISS_DONE` when the ISS commits the `JAL x0,0` self-loop; test drains 64 cycles, raises `ISS_FINAL`; timeout is an error | `commit_checker.sv:234-240`; `risc_test_pkg.sv:190-209` |
-| **ISS** | `riscv_iss_pkg`: RV32I/RV64I + M + Zicsr + F-subset + M-mode traps, "written from the RISC-V specifications, NOT from the RTL" | `Verification/Risc/riscv_iss_pkg.sv:1-23` |
-| **Commit checker** | on every EX commit (`ValidE && !StallE`) steps the ISS once; compares PC, trap/no-trap, next PC or vector; one cycle later `mepc/mcause/mtval`; queues expected GPR/FPR writes and stores and matches them in order at WB/MEM; prints the last 10 commits on mismatch | `Verification/Risc/commit_checker.sv:120-245` |
+| **ISS** | `riscv_iss_pkg`: RV32I/RV64I + M + Zicsr + F-subset + M-mode traps, "written from the RISC-V specifications, NOT from the RTL" | `Verification/Reference/riscv_iss_pkg.sv:1-23` |
+| **Commit checker** | on every EX commit (`ValidE && !StallE`) steps the ISS once; compares PC, trap/no-trap, next PC or vector; one cycle later `mepc/mcause/mtval`; queues expected GPR/FPR writes and stores and matches them in order at WB/MEM; prints the last 10 commits on mismatch | `Verification/Core/Risc/commit_checker.sv:120-245` |
 | Non-determinism | `mcycle`/`cycle` reads: the ISS takes the DUT's value | `riscv_iss_pkg.sv:186-187`; `commit_checker.sv:205` |
 | Interrupt sync | ISS is told the IRQ line state at each commit and takes the same interrupt | `commit_checker.sv:205` |
 
@@ -110,7 +110,7 @@ run by hand (no script in the repo does it).
 ## 6. Assertions
 
 34 `assert property`/`cover property` occurrences in the whole tree, in two files:
-`Verification/Memory/cache_sva.sv` (white-box cache invariants + independent
+`Verification/Core/Memory/cache_sva.sv` (white-box cache invariants + independent
 true-LRU reference) and `Verification/Protocol/AXI_Assertions.sv` (17 protocol
 asserts). `Verification/Protocol/axi_random_stall.sv` (random AXI back-pressure)
 exists but is instantiated nowhere. No assertions on the pipeline contract (PLAN_B
@@ -134,7 +134,7 @@ exists but is instantiated nowhere. No assertions on the pipeline contract (PLAN
   (`Scripts/README.md`).
 - No regression runner, no seed sweep (`grep sv_seed Scripts/*.do` → none), no
   pass/fail table, no CI. XLEN is chosen by `+define+XLEN=64` but no script runs
-  the 64-bit build (`Design/shared_pkg.sv:15-18`; `compile.do`).
+  the 64-bit build (`Design/Common/shared_pkg.sv:15-18`; `compile.do`).
 - Mutation testing has been used **manually** to prove checkers can fail
   (e.g. WB-first forwarding → 675 ISS errors; LB zero-extend → 70 478 mismatches;
   DESIGN_VERIFICATION_CHANGES §3.5–3.7). Good practice, but it is not automated or

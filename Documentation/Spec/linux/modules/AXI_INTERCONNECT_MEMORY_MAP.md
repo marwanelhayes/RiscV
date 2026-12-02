@@ -9,8 +9,8 @@ Plan blocks B7.1, B7.2. Back to [index](../README.md).
 ## 1. Purpose
 
 Today the core has **two private AXI masters wired straight to two private 4 KiB
-memories** (`Design/riscv_processor.sv:46-114`; `FINAL_ADDR_WIDTH = 12`,
-`Design/shared_pkg.sv:365`; `InstrMem`/`DataMem` in `Verification/Risc/risc_top.sv`).
+memories** (`Design/Core/riscv_processor.sv:46-114`; `FINAL_ADDR_WIDTH = 12`,
+`Design/Common/shared_pkg.sv:365`; `InstrMem`/`DataMem` in `Verification/Core/Risc/risc_top.sv`).
 Linux needs one physical address space where:
 
 - code and data live in the **same** RAM (the kernel loads user programs with stores
@@ -47,7 +47,7 @@ the implemented PA (PLAN_B §2.2 already decided this).
 | Decode | combinational on `AWADDR`/`ARADDR`, one-hot select per §2 |
 | Ordering | one outstanding transaction per master (the caches never issue more), so no ID remapping/reorder buffer is needed |
 | Port names | `MAW*/MW*/MB*/MAR*/MR*` on the master side, the same names on slave ports (PLAN_B §3.1) |
-| Slave template | every slave has the port list of `Design/risc_data_memory.sv` so the interconnect instantiates them uniformly |
+| Slave template | every slave has the port list of `Design/Models/risc_data_memory.sv` so the interconnect instantiates them uniformly |
 
 `ponytail:` single-outstanding, fixed priority — adequate for one in-order hart;
 add per-ID routing and round-robin only if a DMA master or a second hart is added.
@@ -69,22 +69,22 @@ One `always_comb` lookup of the §2 table. Used by:
 
 ## 5. DRAM model
 
-`Design/risc_data_memory.sv` is a flat array with `DEPTH = 2**(ADDR_WIDTH-BYTE_OFF_W)`
+`Design/Models/risc_data_memory.sv` is a flat array with `DEPTH = 2**(ADDR_WIDTH-BYTE_OFF_W)`
 (`:55-58`); at 64 MiB that is 16 M words — fine for Verilator, heavy for Questa.
 PLAN_B B7.7 recommends a sparse associative array in the **testbench**; keep the
 synthesizable model in `Design/` and swap the RAM in the SoC TB top, so `Design/`
 stays free of sim-only constructs.
 
 Image loading: the I-memory model loads `$readmemb` of one 32-bit word per line
-(`Design/risc_instruction_memory.sv:82`). For Linux, load one `fw_payload.bin`
+(`Design/Models/risc_instruction_memory.sv:82`). For Linux, load one `fw_payload.bin`
 (OpenSBI + kernel + DTB) at `0x8000_0000` with `$readmemh` from an ELF→hex script
 (PLAN_B B0.1 `elf2hex.py`), or via a DPI loader.
 
 ## 6. Verification hooks
 
 - `Verification/Protocol/AXI_Assertions.sv` (17 `assert property`) is bound only in
-  `fetch_top` and `mem_top` (`Verification/Fetch/fetch_top.sv:96`,
-  `Verification/Memory/mem_top.sv:140`). Bind it on every master **and** slave port
+  `fetch_top` and `mem_top` (`Verification/Core/Fetch/fetch_top.sv:96`,
+  `Verification/Core/Memory/mem_top.sv:140`). Bind it on every master **and** slave port
   of the interconnect.
 - Bind `axi_random_stall.sv` on slave ports (currently unused anywhere).
 - Directed: access to each hole → DECERR → correct access-fault cause; D and I miss

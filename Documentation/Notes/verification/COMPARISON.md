@@ -113,10 +113,10 @@ written and enabled".
 
 ### 3.7 No error injection
 
-The memory models always answer `OKAY` for data (`Design/risc_data_memory.sv:69,84`);
+The memory models always answer `OKAY` for data (`Design/Models/risc_data_memory.sv:69,84`);
 the only non-OKAY response is the ROM rejecting writes
-(`Design/risc_instruction_memory.sv:76`). Combined with the cache's retry-forever
-behaviour on errors (`Design/cache.sv:600-630`), access faults cannot be tested.
+(`Design/Models/risc_instruction_memory.sv:76`). Combined with the cache's retry-forever
+behaviour on errors (`Design/Core/Cache/cache.sv:600-630`), access faults cannot be tested.
 Ibex cosim explicitly forwards memory errors to the ISS.
 
 ### 3.8 Things you do better than the typical public example

@@ -81,6 +81,7 @@ Scripts/regress.sh -x 64 -s 1234 -t mem_top # reproduce one failing row
 Scripts/regress.sh -c                       # also run the riscv-tests compliance suite on risc_top
 Scripts/regress.sh -t "" -c                 # compliance suite only
 Scripts/regress.sh -t "" -f                 # upstream and directed FENCE.I tests only
+Scripts/regress.sh -t "" -S                 # SoC directed tests only (soc_top, Verification/Soc/tests)
 JOBS=4 Scripts/regress.sh                   # fewer parallel simulations (default 12, ~250 MB RAM each)
 ```
 
@@ -90,11 +91,11 @@ JOBS=4 Scripts/regress.sh                   # fewer parallel simulations (defaul
 
 `-c` also runs the local self-modifying-code test `rv<XLEN>ui-p-fence_i_smc`. Use `-f` to select that test and the upstream `rv<XLEN>ui-p-fence_i` for each requested XLEN.
 
-**Spike lock-step (risc_top):** when `Verification/Risc/spike/libspike_dpi.so` exists, `regress.sh` and `sim_risc.do` load it with `+SPIKE`, and the commit checker steps Spike next to the in-house ISS on every commit (`SPIKE_CHK` messages). The directed `rv<XLEN>mi-p-priv_pmp` test runs with Spike at both widths. Build the DPI library with `cd Verification/Risc/spike && make` once Spike is installed (steps in that Makefile). The core profile Spike runs with is listed at the top of `spike_dpi.cc`.
+**Spike lock-step (risc_top):** when `Verification/Reference/spike/libspike_dpi.so` exists, `regress.sh` and `sim_risc.do` load it with `+SPIKE`, and the commit checker steps Spike next to the in-house ISS on every commit (`SPIKE_CHK` messages). The directed `rv<XLEN>mi-p-priv_pmp` test runs with Spike at both widths. Build the DPI library with `cd Verification/Reference/spike && make` once Spike is installed (steps in that Makefile). The core profile Spike runs with is listed at the top of `spike_dpi.cc`.
 
 `-voptargs=+acc` is required: the UVM RAL checkers (Fetch, Decode, CSR, Memory) read DUT storage through backdoor HDL paths.
 
-**FPU DPI golden:** `sim_fpu.do` loads `Verification/FPU/dpi/libfpu_ref.so` when present. The library embeds Python, so it must be rebuilt (`cd Verification/FPU/dpi && make`) against the host's `libpython` (it is currently built for Python 3.14; a library built for another Python version fails to load and the run aborts). If the file is absent, the FPU env uses the SystemVerilog reference model.
+**FPU DPI golden:** `sim_fpu.do` loads `Verification/Reference/fpu_dpi/libfpu_ref.so` when present. The library embeds Python, so it must be rebuilt (`cd Verification/Reference/fpu_dpi && make`) against the host's `libpython` (it is currently built for Python 3.14; a library built for another Python version fails to load and the run aborts). If the file is absent, the FPU env uses the SystemVerilog reference model.
 
 ## Simulation Flow
 

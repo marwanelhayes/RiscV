@@ -10,8 +10,8 @@ Plan blocks B7.3, B7.4. Back to [index](../README.md).
 Provide the machine timer (`mtime`, `mtimecmp` → `MTIP`) and the machine software
 interrupt (`msip` → `MSIP`), and feed `mtime` to the `time` CSR. Today the three
 interrupt causes are raw top-level pins driven by the testbench
-(`Design/riscv_processor.sv:42-44`; random pulses in
-`Verification/Risc/risc_test_pkg.sv:179-186`).
+(`Design/Core/riscv_processor.sv:42-44`; random pulses in
+`Verification/Core/Risc/risc_test_pkg.sv:179-186`).
 
 ## 2. Register map (SiFive CLINT layout = ACLINT MSWI at +0x0000 + MTIMER at +0x4000)
 
@@ -28,7 +28,7 @@ Other offsets read 0, writes ignored (or `SLVERR` — pick one and document it; 
 
 ## 3. Ports
 
-AXI4 slave with the same port list as `Design/risc_data_memory.sv` (PLAN_B §3.5),
+AXI4 slave with the same port list as `Design/Models/risc_data_memory.sv` (PLAN_B §3.5),
 plus:
 
 ```
@@ -47,7 +47,7 @@ Linux-in-sim flow.
 ## 4. Integration
 
 - `MTime` → `csr_file` (`time`, `timeh`, and `stimecmp` comparison with Sstc).
-- `MTimerIrq` → `mip.MTIP`, `MSoftIrq` → `mip.MSIP` (`Design/csr_file.sv:132-135`
+- `MTimerIrq` → `mip.MTIP`, `MSoftIrq` → `mip.MSIP` (`Design/Core/Csr/csr_file.sv:132-135`
   today reads the raw pins).
 - Uncached region in `pma.sv`; AMOs not allowed.
 - DT: `compatible = "riscv,clint0"` (or `"sifive,clint0"`), `interrupts-extended =

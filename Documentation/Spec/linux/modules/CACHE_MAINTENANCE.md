@@ -7,14 +7,14 @@ Plan blocks B2.0, B7.2. Back to [index](../README.md).
 ## 1. Purpose
 
 `cache.sv` is a solid L1 (set-associative, true LRU, write-back/write-allocate, AXI4
-burst master, byte enables — `Design/cache.sv:1-41`). The Linux plan tracks four cache features.
+burst master, byte enables — `Design/Core/Cache/cache.sv:1-41`). The Linux plan tracks four cache features.
 
 | Need | Why | Today |
 |---|---|---|
 | D-cache **flush all** (write back dirty lines) | FENCE.I must make stores visible to fetch | Implemented with `CPUFlushAll` and `CPUFlushDone` |
 | I-cache **invalidate all** | FENCE.I | Implemented with `CPUInvalidateAll` and `CPUInvalidateDone` |
-| **Uncached** single-beat access | CLINT/PLIC/UART registers must never be cached, read twice, or burst-filled; a UART RBR read pops a byte | every access is cacheable; a miss always fetches a full line (`Design/cache.sv:535-544`, `MARLen = LINE_WORDS-1`) |
-| **Bus-error → access fault** | holes in the address map, ROM writes, PMA violations | write-back (`BRESP`) error: completed as written back, line clean, nothing raised; `cache_sva` reports `SVA_CACHE_BERR` (`Design/cache.sv` `AXI_WR_RESP`). Refill (`RRESP`) error, B7.2: the line is left invalid, the FSM returns to IDLE and the CPU re-requests, so it retries forever and nothing reaches the pipeline (`Design/cache.sv` `AXI_RD_DATA`) |
+| **Uncached** single-beat access | CLINT/PLIC/UART registers must never be cached, read twice, or burst-filled; a UART RBR read pops a byte | every access is cacheable; a miss always fetches a full line (`Design/Core/Cache/cache.sv:535-544`, `MARLen = LINE_WORDS-1`) |
+| **Bus-error → access fault** | holes in the address map, ROM writes, PMA violations | write-back (`BRESP`) error: completed as written back, line clean, nothing raised; `cache_sva` reports `SVA_CACHE_BERR` (`Design/Core/Cache/cache.sv` `AXI_WR_RESP`). Refill (`RRESP`) error, B7.2: the line is left invalid, the FSM returns to IDLE and the CPU re-requests, so it retries forever and nothing reaches the pipeline (`Design/Core/Cache/cache.sv` `AXI_RD_DATA`) |
 
 ## 2. Ports added (PLAN_B §3.5 names)
 
@@ -34,7 +34,7 @@ invalidation.
 ## 3. Behaviour
 
 **Flush (D-cache).** New FSM state(s) in the existing `axi_state_t` style
-(`Design/shared_pkg.sv:332-339`): walk `set = 0..SETS-1`, `way = 0..WAY-1`; for each
+(`Design/Common/shared_pkg.sv:332-339`): walk `set = 0..SETS-1`, `way = 0..WAY-1`; for each
 valid+dirty line issue the existing write-back burst, clear dirty. 32 lines today,
 so the walk is short. A simpler legal alternative: invalidate after write-back
 (costs refills afterwards, not correctness).
@@ -44,7 +44,7 @@ so the walk is short. A simpler legal alternative: invalidate after write-back
 **Uncached read/write.** Bypass tag lookup and allocation: one AXI beat, `xLen = 0`,
 `xSize` = access size, write strobe = `CPUByteEn`. Read data returned directly with
 a one-cycle `CacheHit` pulse (same "read-through" mechanism already used for refills,
-`Design/cache.sv:21-27`).
+`Design/Core/Cache/cache.sv:21-27`).
 
 **Bus error.** On `RRESP`/`BRESP` ∉ {OKAY, EXOKAY}: complete the access (don't retry),
 do not validate the line, pulse `CPUBusError`. The stage converts it into an
@@ -69,7 +69,7 @@ MMIO accesses in program order, so `FENCE` with I/O bits can stay a NOP.
 
 ## 5. Verification hooks
 
-- `Verification/Memory/cache_sva.sv` checks every set and way for a clean
+- `Verification/Core/Memory/cache_sva.sv` checks every set and way for a clean
   D-cache at flush completion and an empty I-cache at invalidate completion.
 - Planned B7.2 checks cover single-beat uncached accesses without allocation
   and a single `CPUBusError` pulse on a failed access.

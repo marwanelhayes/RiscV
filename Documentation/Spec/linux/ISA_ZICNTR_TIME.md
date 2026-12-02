@@ -49,24 +49,24 @@ frequency; Linux reads it from the DT `timebase-frequency` property.
 
 | Item | Status | Evidence |
 |---|---|---|
-| 64-bit `mcycle`, `minstret`; `cycle`/`instret` (+`h` on RV32) | present | `Design/csr_file.sv:77-78,158-176,276-282` |
-| "write replaces that cycle's increment" | present | `Design/csr_file.sv:276-282` |
-| `mhpmcounter3–31`, `mhpmevent3–31` read 0 | present | `Design/csr_file.sv:177-182` |
-| `time` / `timeh` | **missing** → illegal | `Design/shared_pkg.sv:126-155` (no `0xC01`) |
+| 64-bit `mcycle`, `minstret`; `cycle`/`instret` (+`h` on RV32) | present | `Design/Core/Csr/csr_file.sv:77-78,158-176,276-282` |
+| "write replaces that cycle's increment" | present | `Design/Core/Csr/csr_file.sv:276-282` |
+| `mhpmcounter3–31`, `mhpmevent3–31` read 0 | present | `Design/Core/Csr/csr_file.sv:177-182` |
+| `time` / `timeh` | **missing** → illegal | `Design/Common/shared_pkg.sv:126-155` (no `0xC01`) |
 | `mcounteren`, `scounteren`, `menvcfg`, `mcountinhibit` | **missing** | same |
-| `mtime` source | **missing** — the timer interrupt is a raw input pin | `Design/riscv_processor.sv:42-44` |
+| `mtime` source | **missing** — the timer interrupt is a raw input pin | `Design/Core/riscv_processor.sv:42-44` |
 | Sstc | missing | — |
-| ISS | cycle reads taken from the DUT (not predicted) | `Verification/Risc/riscv_iss_pkg.sv:186-187` |
+| ISS | cycle reads taken from the DUT (not predicted) | `Verification/Reference/riscv_iss_pkg.sv:186-187` |
 
 ## 4. What must change
 
 | # | Change | Where |
 |---|---|---|
-| 1 | Input `MTime[63:0]` from the CLINT; `time`/`timeh` read it (`timeh` RV32 only) | `Design/csr_file.sv`, `Design/riscv_processor.sv` |
-| 2 | `mcounteren` (CY/TM/IR writable, HPM bits may be read-only 0), `scounteren`; gating: access from S needs `mcounteren.x`, from U needs both | `Design/csr_file.sv` |
-| 3 | `menvcfg`/`menvcfgh` (FIOM, CBIE… read-only 0; STCE writable if Sstc) | `Design/csr_file.sv` |
-| 4 | Without Sstc: `mip.STIP` writable by M (OpenSBI injects the S timer) | `Design/csr_file.sv:132-135` |
-| 5 | Sstc (recommended): `stimecmp` 64-bit, compare against `MTime` every cycle, `STIP` read-only when `STCE = 1`; S access illegal when `STCE = 0` or `mcounteren.TM = 0` | `Design/csr_file.sv` |
+| 1 | Input `MTime[63:0]` from the CLINT; `time`/`timeh` read it (`timeh` RV32 only) | `Design/Core/Csr/csr_file.sv`, `Design/Core/riscv_processor.sv` |
+| 2 | `mcounteren` (CY/TM/IR writable, HPM bits may be read-only 0), `scounteren`; gating: access from S needs `mcounteren.x`, from U needs both | `Design/Core/Csr/csr_file.sv` |
+| 3 | `menvcfg`/`menvcfgh` (FIOM, CBIE… read-only 0; STCE writable if Sstc) | `Design/Core/Csr/csr_file.sv` |
+| 4 | Without Sstc: `mip.STIP` writable by M (OpenSBI injects the S timer) | `Design/Core/Csr/csr_file.sv:132-135` |
+| 5 | Sstc (recommended): `stimecmp` 64-bit, compare against `MTime` every cycle, `STIP` read-only when `STCE = 1`; S access illegal when `STCE = 0` or `mcounteren.TM = 0` | `Design/Core/Csr/csr_file.sv` |
 | 6 | Optional: `mcountinhibit` (not needed; omit = behaves as 0) | — |
 
 Recommendation: Sstc. Without it each kernel timer tick is S→M `ecall` (set timer) +

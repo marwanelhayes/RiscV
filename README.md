@@ -16,7 +16,7 @@ The goal of this README is fast orientation: if you return later to modify, debu
 
 ## Design Summary
 
-The top-level RTL is [`Design/riscv_processor.sv`](/home/marwan-ahmed/Work/RiscV/Design/riscv_processor.sv). It instantiates a classic pipelined integer core plus CSR and floating-point support:
+The top-level RTL is [`Design/Core/riscv_processor.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/riscv_processor.sv). It instantiates a classic pipelined integer core plus CSR and floating-point support:
 
 - `fetch_stage`
 - `decode_stage`
@@ -25,7 +25,7 @@ The top-level RTL is [`Design/riscv_processor.sv`](/home/marwan-ahmed/Work/RiscV
 - `wb_stage`
 - `hazard_unit`
 
-Key shared types and global parameters live in [`Design/shared_pkg.sv`](/home/marwan-ahmed/Work/RiscV/Design/shared_pkg.sv). This is the first file to read before making design or verification changes because it defines:
+Key shared types and global parameters live in [`Design/Common/shared_pkg.sv`](/home/marwan-ahmed/Work/RiscV/Design/Common/shared_pkg.sv). This is the first file to read before making design or verification changes because it defines:
 
 - ISA enums such as `opcode_t`, `alu_operation_t`, `csr_t`, `fpu_operation_t`
 - register enums (`gpr_t`, `fpr_t`)
@@ -60,44 +60,44 @@ Architectural behaviour worth knowing:
 
 The floating-point path includes modules such as:
 
-- [`Design/risc_fpu.sv`](/home/marwan-ahmed/Work/RiscV/Design/risc_fpu.sv)
-- [`Design/flp_add_sub.sv`](/home/marwan-ahmed/Work/RiscV/Design/flp_add_sub.sv)
-- [`Design/flp_mul.sv`](/home/marwan-ahmed/Work/RiscV/Design/flp_mul.sv)
-- [`Design/flp_div.sv`](/home/marwan-ahmed/Work/RiscV/Design/flp_div.sv)
-- [`Design/flp_sqrt.sv`](/home/marwan-ahmed/Work/RiscV/Design/flp_sqrt.sv)
-- [`Design/fpu_decoder.sv`](/home/marwan-ahmed/Work/RiscV/Design/fpu_decoder.sv)
+- [`Design/Core/Fpu/risc_fpu.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Fpu/risc_fpu.sv)
+- [`Design/Core/Fpu/flp_add_sub.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Fpu/flp_add_sub.sv)
+- [`Design/Core/Fpu/flp_mul.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Fpu/flp_mul.sv)
+- [`Design/Core/Fpu/flp_div.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Fpu/flp_div.sv)
+- [`Design/Core/Fpu/flp_sqrt.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Fpu/flp_sqrt.sv)
+- [`Design/Core/Fpu/fpu_decoder.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Fpu/fpu_decoder.sv)
 
 The execute stage is the main integration point for ALU, CSR, forwarding, branch decision, trap generation, and FPU handoff:
 
-- [`Design/execute_stage.sv`](/home/marwan-ahmed/Work/RiscV/Design/execute_stage.sv)
+- [`Design/Core/Pipeline/execute_stage.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Pipeline/execute_stage.sv)
 
 ## Fast File Map
 
 If you need to work on a specific topic, start here:
 
-- Core integration: [`Design/riscv_processor.sv`](/home/marwan-ahmed/Work/RiscV/Design/riscv_processor.sv)
-- Global types/constants: [`Design/shared_pkg.sv`](/home/marwan-ahmed/Work/RiscV/Design/shared_pkg.sv)
-- Fetch logic: [`Design/fetch_stage.sv`](/home/marwan-ahmed/Work/RiscV/Design/fetch_stage.sv)
-- Decode/control path: [`Design/decode_stage.sv`](/home/marwan-ahmed/Work/RiscV/Design/decode_stage.sv), [`Design/opcode_decoder.sv`](/home/marwan-ahmed/Work/RiscV/Design/opcode_decoder.sv), [`Design/alu_decoder.sv`](/home/marwan-ahmed/Work/RiscV/Design/alu_decoder.sv), [`Design/fpu_decoder.sv`](/home/marwan-ahmed/Work/RiscV/Design/fpu_decoder.sv), [`Design/risc_control_unit.sv`](/home/marwan-ahmed/Work/RiscV/Design/risc_control_unit.sv)
-- Execute path: [`Design/execute_stage.sv`](/home/marwan-ahmed/Work/RiscV/Design/execute_stage.sv), [`Design/risc_alu.sv`](/home/marwan-ahmed/Work/RiscV/Design/risc_alu.sv), [`Design/csr_file.sv`](/home/marwan-ahmed/Work/RiscV/Design/csr_file.sv)
-- Memory/writeback: [`Design/memory_stage.sv`](/home/marwan-ahmed/Work/RiscV/Design/memory_stage.sv), [`Design/wb_stage.sv`](/home/marwan-ahmed/Work/RiscV/Design/wb_stage.sv), [`Design/risc_data_memory.sv`](/home/marwan-ahmed/Work/RiscV/Design/risc_data_memory.sv), [`Design/risc_instruction_memory.sv`](/home/marwan-ahmed/Work/RiscV/Design/risc_instruction_memory.sv)
-- Hazard/forwarding: [`Design/hazard_unit.sv`](/home/marwan-ahmed/Work/RiscV/Design/hazard_unit.sv)
-- Cache: [`Design/cache.sv`](/home/marwan-ahmed/Work/RiscV/Design/cache.sv) (L1 instruction/data cache)
-- Integer register files: [`Design/risc_reg_file.sv`](/home/marwan-ahmed/Work/RiscV/Design/risc_reg_file.sv), [`Design/fp_reg_file.sv`](/home/marwan-ahmed/Work/RiscV/Design/fp_reg_file.sv)
+- Core integration: [`Design/Core/riscv_processor.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/riscv_processor.sv)
+- Global types/constants: [`Design/Common/shared_pkg.sv`](/home/marwan-ahmed/Work/RiscV/Design/Common/shared_pkg.sv)
+- Fetch logic: [`Design/Core/Pipeline/fetch_stage.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Pipeline/fetch_stage.sv)
+- Decode/control path: [`Design/Core/Pipeline/decode_stage.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Pipeline/decode_stage.sv), [`Design/Core/Pipeline/opcode_decoder.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Pipeline/opcode_decoder.sv), [`Design/Core/Pipeline/alu_decoder.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Pipeline/alu_decoder.sv), [`Design/Core/Fpu/fpu_decoder.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Fpu/fpu_decoder.sv), [`Design/Core/Pipeline/risc_control_unit.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Pipeline/risc_control_unit.sv)
+- Execute path: [`Design/Core/Pipeline/execute_stage.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Pipeline/execute_stage.sv), [`Design/Core/Pipeline/risc_alu.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Pipeline/risc_alu.sv), [`Design/Core/Csr/csr_file.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Csr/csr_file.sv)
+- Memory/writeback: [`Design/Core/Pipeline/memory_stage.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Pipeline/memory_stage.sv), [`Design/Core/Pipeline/wb_stage.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Pipeline/wb_stage.sv), [`Design/Models/risc_data_memory.sv`](/home/marwan-ahmed/Work/RiscV/Design/Models/risc_data_memory.sv), [`Design/Models/risc_instruction_memory.sv`](/home/marwan-ahmed/Work/RiscV/Design/Models/risc_instruction_memory.sv)
+- Hazard/forwarding: [`Design/Core/Pipeline/hazard_unit.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Pipeline/hazard_unit.sv)
+- Cache: [`Design/Core/Cache/cache.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Cache/cache.sv) (L1 instruction/data cache)
+- Integer register files: [`Design/Core/Pipeline/risc_reg_file.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Pipeline/risc_reg_file.sv), [`Design/Core/Fpu/fp_reg_file.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Fpu/fp_reg_file.sv)
 
 ## Verification Structure
 
 `Verification/` is organized by block:
 
-- `Fetch/`
-- `Decode/`
-- `Execute/`
-- `Memory/`
-- `WriteBack/`
-- `Hazard/`
-- `CSR/`
-- `FPU/`
-- `Risc/` for full-processor verification
+- `Core/Fetch/`
+- `Core/Decode/`
+- `Core/Execute/`
+- `Core/Memory/`
+- `Core/WriteBack/`
+- `Core/Hazard/`
+- `Core/CSR/`
+- `Core/FPU/`
+- `Core/Risc/` for full-processor verification
 
 Each block directory follows a repeated UVM structure:
 
@@ -118,19 +118,19 @@ Each block directory follows a repeated UVM structure:
 
 Main simulation entry points:
 
-- Full core: [`Verification/Risc/risc_top.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Risc/risc_top.sv)
-- Execute stage: [`Verification/Execute/execute_top.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Execute/execute_top.sv)
-- Fetch stage: [`Verification/Fetch/fetch_top.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Fetch/fetch_top.sv)
-- Memory stage: [`Verification/Memory/mem_top.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Memory/mem_top.sv)
+- Full core: [`Verification/Core/Risc/risc_top.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Core/Risc/risc_top.sv)
+- Execute stage: [`Verification/Core/Execute/execute_top.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Core/Execute/execute_top.sv)
+- Fetch stage: [`Verification/Core/Fetch/fetch_top.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Core/Fetch/fetch_top.sv)
+- Memory stage: [`Verification/Core/Memory/mem_top.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Core/Memory/mem_top.sv)
 
 The full-core UVM test binds internal wrappers into the DUT so individual pipeline stage activity can be observed from one top-level run:
 
-- [`Verification/Risc/fetch_wr.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Risc/fetch_wr.sv)
-- [`Verification/Risc/decode_wr.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Risc/decode_wr.sv)
-- [`Verification/Risc/execute_wr.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Risc/execute_wr.sv)
-- [`Verification/Risc/memory_wr.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Risc/memory_wr.sv)
-- [`Verification/Risc/wb_wr.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Risc/wb_wr.sv)
-- [`Verification/Risc/hazard_wr.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Risc/hazard_wr.sv)
+- [`Verification/Core/Risc/fetch_wr.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Core/Risc/fetch_wr.sv)
+- [`Verification/Core/Risc/decode_wr.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Core/Risc/decode_wr.sv)
+- [`Verification/Core/Risc/execute_wr.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Core/Risc/execute_wr.sv)
+- [`Verification/Core/Risc/memory_wr.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Core/Risc/memory_wr.sv)
+- [`Verification/Core/Risc/wb_wr.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Core/Risc/wb_wr.sv)
+- [`Verification/Core/Risc/hazard_wr.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Core/Risc/hazard_wr.sv)
 
 ## UVM RAL (Register Abstraction Layer)
 
@@ -143,7 +143,7 @@ Every storage element a stand-alone stage environment can see is modelled with U
 | CSR | `csr_reg_block_pkg.sv`: the 17 implemented CSRs, per-bit RW/RO from the `csr_defs.sv` write masks, reset values from `ResetCsrFile` | `csr_top.DUT.CsrFile[index]` | predictor updates the mirror; `csr_reg_checker_pkg.sv` compares every CSR each cycle plus a final sweep |
 | Memory | `mem_reg_block_pkg.sv`: `uvm_mem data_memory` (RW) | `mem_top.DataMem.mem` | `mem_ral_checker_pkg.sv`: reset image is all zero; every AXI write beat (strobe-merged) lands in the RAM |
 
-Caches are not RAL-modelled (tag/data arrays are not architecturally addressable). They are covered by the Fetch/Memory scoreboards (end-to-end against the flat golden model), by `Verification/Memory/cache_sva.sv` (bound into `DUT.ICache` and `DUT.DCache`; it keeps an independent true-LRU reference built from observed hits and refills and checks the victim on every miss into a full set), by `Verification/Protocol/AXI_Assertions.sv`, and, for the D-cache, by the RAL check of every write-back burst into the backing RAM.
+Caches are not RAL-modelled (tag/data arrays are not architecturally addressable). They are covered by the Fetch/Memory scoreboards (end-to-end against the flat golden model), by `Verification/Core/Memory/cache_sva.sv` (bound into `DUT.ICache` and `DUT.DCache`; it keeps an independent true-LRU reference built from observed hits and refills and checks the victim on every miss into a full set), by `Verification/Protocol/AXI_Assertions.sv`, and, for the D-cache, by the RAL check of every write-back burst into the backing RAM.
 
 Execute, WriteBack, Hazard and FPU hold no addressable storage, so they have no RAL model. RAL HDL roots default to the stand-alone `*_top` modules. The full-core `risc_test` re-roots them with `uvm_reg_block::set_hdl_path_root()` (`risc_top.InstrMem`, `risc_top.DUT.Decode`, `risc_top.DataMem`), so the same RAL checkers run inside the full core. `risc_top` instantiates the instruction/data memory AXI slaves on the core's I/D AXI master ports.
 
@@ -180,10 +180,10 @@ Related files:
 
 When working on this repo later, the quickest path is usually:
 
-1. Read [`Design/shared_pkg.sv`](/home/marwan-ahmed/Work/RiscV/Design/shared_pkg.sv).
+1. Read [`Design/Common/shared_pkg.sv`](/home/marwan-ahmed/Work/RiscV/Design/Common/shared_pkg.sv).
 2. Read the relevant stage RTL in `Design/`.
 3. Read the matching scoreboard in `Verification/<Block>/`.
-4. If debugging full-core behavior, start from [`Verification/Risc/risc_top.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Risc/risc_top.sv) and [`Verification/Risc/risc_test_pkg.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Risc/risc_test_pkg.sv).
+4. If debugging full-core behavior, start from [`Verification/Core/Risc/risc_top.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Core/Risc/risc_top.sv) and [`Verification/Core/Risc/risc_test_pkg.sv`](/home/marwan-ahmed/Work/RiscV/Verification/Core/Risc/risc_test_pkg.sv).
 5. If the failure depends on program contents, inspect the files in `Program/Dump/`.
 
 ## Suggested Next Improvements

@@ -4,8 +4,11 @@
 // AXI protocol assertions for one master port (AW/W/B/AR/R channels):
 // VALID held until READY, payload stable while stalled, burst/last rules.
 //
-// Bound into the DUT by fetch_top and mem_top.
+// Bound into the DUT by fetch_top and mem_top, and on the core master port
+// (axi_arbiter) by risc_top. Failures are UVM errors (ID SVA_AXI), so the
+// regression's UVM_ERROR count sees them.
 // =============================================================================
+import uvm_pkg::*;
 import shared_pkg::*;
 
 module AXI_Assertions #(
@@ -166,59 +169,59 @@ module AXI_Assertions #(
     endproperty
 
     a_aw_payload_stable: assert property (p_aw_payload_stable)
-        else $error("AXI AW payload changed before AWREADY");
+        else uvm_report_error("SVA_AXI", "AXI AW payload changed before AWREADY");
     a_aw_payload_stable_cover: cover property (p_aw_payload_stable);
 
     a_w_payload_stable: assert property (p_w_payload_stable)
-        else $error("AXI W payload changed before WREADY");
+        else uvm_report_error("SVA_AXI", "AXI W payload changed before WREADY");
     a_w_payload_stable_cover: cover property (p_w_payload_stable);
 
     a_b_payload_stable: assert property (p_b_payload_stable)
-        else $error("AXI B payload changed before BREADY");
+        else uvm_report_error("SVA_AXI", "AXI B payload changed before BREADY");
     a_b_payload_stable_cover: cover property (p_b_payload_stable);
 
     a_ar_payload_stable: assert property (p_ar_payload_stable)
-        else $error("AXI AR payload changed before ARREADY");
+        else uvm_report_error("SVA_AXI", "AXI AR payload changed before ARREADY");
     a_ar_payload_stable_cover: cover property (p_ar_payload_stable);
 
     a_r_payload_stable: assert property (p_r_payload_stable)
-        else $error("AXI R payload changed before RREADY");
+        else uvm_report_error("SVA_AXI", "AXI R payload changed before RREADY");
     a_r_payload_stable_cover: cover property (p_r_payload_stable);
 
     // ── Known, legal channel values when VALID is asserted ───────────────────
     a_aw_known: assert property (@(posedge clk) disable iff (!rst)
         MAWValid |-> !$isunknown({MAWAddr, MAWLen, MAWSize, MAWBurst}))
-        else $error("AXI AW channel contains X/Z while AWVALID is high");
+        else uvm_report_error("SVA_AXI", "AXI AW channel contains X/Z while AWVALID is high");
     a_aw_known_cover: cover property (@(posedge clk) disable iff (!rst)
         MAWValid |-> !$isunknown({MAWAddr, MAWLen, MAWSize, MAWBurst}));
 
     a_w_known: assert property (@(posedge clk) disable iff (!rst)
         MWValid |-> !$isunknown({MWData, MWStrb, MWLast}))
-        else $error("AXI W channel contains X/Z while WVALID is high");
+        else uvm_report_error("SVA_AXI", "AXI W channel contains X/Z while WVALID is high");
     a_w_known_cover: cover property (@(posedge clk) disable iff (!rst)
         MWValid |-> !$isunknown({MWData, MWStrb, MWLast}));
 
     a_b_known: assert property (@(posedge clk) disable iff (!rst)
         MBValid |-> !$isunknown(MBResp))
-        else $error("AXI B channel contains X/Z while BVALID is high");
+        else uvm_report_error("SVA_AXI", "AXI B channel contains X/Z while BVALID is high");
     a_b_known_cover: cover property (@(posedge clk) disable iff (!rst)
         MBValid |-> !$isunknown(MBResp));
 
     a_ar_known: assert property (@(posedge clk) disable iff (!rst)
         MARValid |-> !$isunknown({MARAddr, MARLen, MARSize, MARBurst}))
-        else $error("AXI AR channel contains X/Z while ARVALID is high");
+        else uvm_report_error("SVA_AXI", "AXI AR channel contains X/Z while ARVALID is high");
     a_ar_known_cover: cover property (@(posedge clk) disable iff (!rst)
         MARValid |-> !$isunknown({MARAddr, MARLen, MARSize, MARBurst}));
 
     a_r_known: assert property (@(posedge clk) disable iff (!rst)
         MRRValid |-> !$isunknown({MRRData, MRRResp, MRRLast}))
-        else $error("AXI R channel contains X/Z while RVALID is high");
+        else uvm_report_error("SVA_AXI", "AXI R channel contains X/Z while RVALID is high");
     a_r_known_cover: cover property (@(posedge clk) disable iff (!rst)
         MRRValid |-> !$isunknown({MRRData, MRRResp, MRRLast}));
 
     a_ready_known: assert property (@(posedge clk) disable iff (!rst)
         !$isunknown({MAWReady, MWReady, MBReady, MARReady, MRReady}))
-        else $error("AXI READY signal contains X/Z");
+        else uvm_report_error("SVA_AXI", "AXI READY signal contains X/Z");
     a_ready_known_cover: cover property (@(posedge clk) disable iff (!rst)
         !$isunknown({MAWReady, MWReady, MBReady, MARReady, MRReady}));
 
@@ -230,7 +233,7 @@ module AXI_Assertions #(
                      ((MAWBurst != WRAP) ||
                         (valid_wrap_len(MAWLen) &&
                          aligned_to_transfer(MAWAddr, MAWSize))))
-        else $error("AXI AW channel has illegal size, burst, length, alignment, or 4KB crossing");
+        else uvm_report_error("SVA_AXI", "AXI AW channel has illegal size, burst, length, alignment, or 4KB crossing");
     a_aw_legal_cover: cover property (@(posedge clk) disable iff (!rst)
         MAWValid |-> valid_size(MAWSize) &&
                      valid_burst(MAWBurst) &&
@@ -248,7 +251,7 @@ module AXI_Assertions #(
                      ((MARBurst != WRAP) ||
                         (valid_wrap_len(MARLen) &&
                          aligned_to_transfer(MARAddr, MARSize))))
-        else $error("AXI AR channel has illegal size, burst, length, alignment, or 4KB crossing");
+        else uvm_report_error("SVA_AXI", "AXI AR channel has illegal size, burst, length, alignment, or 4KB crossing");
     a_ar_legal_cover: cover property (@(posedge clk) disable iff (!rst)
         MARValid |-> valid_size(MARSize) &&
                      valid_burst(MARBurst) &&
@@ -260,23 +263,23 @@ module AXI_Assertions #(
 
     a_b_resp_legal: assert property (@(posedge clk) disable iff (!rst)
         MBValid |-> valid_resp(MBResp))
-        else $error("AXI B channel has an illegal response encoding");
+        else uvm_report_error("SVA_AXI", "AXI B channel has an illegal response encoding");
     a_b_resp_legal_cover: cover property (@(posedge clk) disable iff (!rst)
         MBValid |-> valid_resp(MBResp));
 
     a_r_resp_legal: assert property (@(posedge clk) disable iff (!rst)
         MRRValid |-> valid_resp(MRRResp))
-        else $error("AXI R channel has an illegal response encoding");
+        else uvm_report_error("SVA_AXI", "AXI R channel has an illegal response encoding");
     a_r_resp_legal_cover: cover property (@(posedge clk) disable iff (!rst)
         MRRValid |-> valid_resp(MRRResp));
 
     a_b_after_write: assert property (@(posedge clk) disable iff (!rst)
         MBValid |-> wr_addr_seen && wr_data_done)
-        else $error("AXI BVALID asserted before both AW and the complete W burst were accepted");
+        else uvm_report_error("SVA_AXI", "AXI BVALID asserted before both AW and the complete W burst were accepted");
 
     a_r_after_ar: assert property (@(posedge clk) disable iff (!rst)
         MRRValid |-> rd_data_active)
-        else $error("AXI RVALID asserted before an AR transaction was accepted");
+        else uvm_report_error("SVA_AXI", "AXI RVALID asserted before an AR transaction was accepted");
 
     // ── Single-ID, single-outstanding ordering and burst beat accounting ─────
     always_ff @(posedge clk or negedge rst)
@@ -306,34 +309,34 @@ module AXI_Assertions #(
             if (MAWValid && MAWReady)
             begin
                 assert (!wr_addr_seen || (MBValid && MBReady))
-                    else $error("AXI AW handshake occurred while a write transaction is still outstanding");
+                    else uvm_report_error("SVA_AXI", "AXI AW handshake occurred while a write transaction is still outstanding");
                 wr_beats_expected <= {1'b0, MAWLen} + 9'd1;
                 wr_addr_seen      <= 1'b1;
                 if (!(MBValid && MBReady))
                 begin
                     assert (wr_beats_seen <= ({1'b0, MAWLen} + 9'd1))
-                        else $error("AXI W beats accepted before AW exceed AWLEN");
+                        else uvm_report_error("SVA_AXI", "AXI W beats accepted before AW exceed AWLEN");
                     assert (wr_data_done ==
                             (wr_beats_seen == ({1'b0, MAWLen} + 9'd1)))
-                        else $error("AXI WLAST accepted before AW does not match AWLEN");
+                        else uvm_report_error("SVA_AXI", "AXI WLAST accepted before AW does not match AWLEN");
                 end
             end
 
             if (MWValid && MWReady)
             begin
                 assert (!wr_data_done || (MBValid && MBReady))
-                    else $error("AXI W beat accepted after WLAST and before the prior B response");
+                    else uvm_report_error("SVA_AXI", "AXI W beat accepted after WLAST and before the prior B response");
                 assert (!REQUIRE_NONZERO_WSTRB || (MWStrb != '0))
-                    else $error("AXI W beat accepted with all write strobes low");
+                    else uvm_report_error("SVA_AXI", "AXI W beat accepted with all write strobes low");
                 if ((MAWValid && MAWReady) || (wr_addr_seen && !(MBValid && MBReady)))
                 begin
                     assert (((MBValid && MBReady) ? 9'd0 : wr_beats_seen) <
                             ((MAWValid && MAWReady) ? ({1'b0, MAWLen} + 9'd1) : wr_beats_expected))
-                        else $error("AXI W burst contains more beats than AWLEN");
+                        else uvm_report_error("SVA_AXI", "AXI W burst contains more beats than AWLEN");
                     assert (MWLast ==
                             ((((MBValid && MBReady) ? 9'd0 : wr_beats_seen) + 9'd1) ==
                              ((MAWValid && MAWReady) ? ({1'b0, MAWLen} + 9'd1) : wr_beats_expected)))
-                        else $error("AXI WLAST does not match AWLEN beat count");
+                        else uvm_report_error("SVA_AXI", "AXI WLAST does not match AWLEN beat count");
                 end
                 wr_beats_seen <= ((MBValid && MBReady) ? 9'd0 : wr_beats_seen) + 9'd1;
                 wr_data_done  <= MWLast;
@@ -342,9 +345,9 @@ module AXI_Assertions #(
             if (MRRValid && MRReady)
             begin
                 assert (rd_data_active)
-                    else $error("AXI R beat accepted without an outstanding AR transaction");
+                    else uvm_report_error("SVA_AXI", "AXI R beat accepted without an outstanding AR transaction");
                 assert (MRRLast == (rd_beats_seen == (rd_beats_expected - 9'd1)))
-                    else $error("AXI RLAST does not match ARLEN beat count");
+                    else uvm_report_error("SVA_AXI", "AXI RLAST does not match ARLEN beat count");
 
                 if (rd_data_active)
                 begin
@@ -362,7 +365,7 @@ module AXI_Assertions #(
             if (MARValid && MARReady)
             begin
                 assert (!rd_data_active || (MRRValid && MRReady && MRRLast))
-                    else $error("AXI AR handshake occurred while a read transaction is still outstanding");
+                    else uvm_report_error("SVA_AXI", "AXI AR handshake occurred while a read transaction is still outstanding");
                 rd_beats_expected <= {1'b0, MARLen} + 9'd1;
                 rd_beats_seen     <= '0;
                 rd_data_active    <= 1'b1;

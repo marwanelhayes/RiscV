@@ -47,10 +47,10 @@ Option A has fewer moving parts for a first boot.
 
 | Change | Where |
 |---|---|
-| `parameter RESET_VECTOR = 32'h0000_1000` (today reset PC = 0) | `Design/wb_stage.sv:70-73`, `Design/riscv_processor.sv` |
-| `mhartid` = 0 (already) | `Design/csr_file.sv:163-165` |
-| Interrupt inputs renamed/re-sourced from CLINT/PLIC | `Design/riscv_processor.sv:42-44` |
-| `MTime[63:0]` input | `Design/riscv_processor.sv` |
+| `parameter RESET_VECTOR = 32'h0000_1000` (today reset PC = 0) | `Design/Core/Pipeline/wb_stage.sv:70-73`, `Design/Core/riscv_processor.sv` |
+| `mhartid` = 0 (already) | `Design/Core/Csr/csr_file.sv:163-165` |
+| Interrupt inputs renamed/re-sourced from CLINT/PLIC | `Design/Core/riscv_processor.sv:42-44` |
+| `MTime[63:0]` input | `Design/Core/riscv_processor.sv` |
 
 ## 4. `riscv_soc.sv`
 

@@ -1,7 +1,7 @@
 #   ======================= A RISCV RANDOM TEST CASES GENERATOR ======================    #
 #   Generates a random RISC-V program in the standard encoding (RV32 or RV64: I, M, A,   #
 #   the implemented F subset, Zicsr, M/S/U-mode traps). The full-core testbench runs it    #
-#   against the ISA golden model (Verification/Risc/riscv_iss_pkg.sv), so the program    #
+#   against the ISA golden model (Verification/Reference/riscv_iss_pkg.sv), so the program    #
 #   needs no expected values of its own.                                                 #
 #                           Authored by Amr Mohamed                                       #
 #

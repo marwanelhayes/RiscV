@@ -15,88 +15,37 @@ This is a complete RISC-V 5-stage pipeline processor implementation with:
 
 ```
 RiscV/
-├── Design/                          # RTL Design Files (SystemVerilog)
-│   ├── shared_pkg.sv               # Shared types, enums, parameters
-│   ├── csr_defs.sv                 # CSR register definitions and masks
-│   │
-│   ├── fetch_stage.sv             # Instruction Fetch stage
-│   ├── decode_stage.sv            # Instruction Decode stage
-│   ├── execute_stage.sv           # Execute stage (ALU + FPU)
-│   ├── memory_stage.sv            # Memory access stage
-│   ├── wb_stage.sv                # Write-back stage
-│   │
-│   ├── riscv_processor.sv         # Top-level processor integration
-│   ├── hazard_unit.sv             # Hazard detection and forwarding
-│   │
-│   ├── risc_control_unit.sv       # Control unit (decoders)
-│   ├── opcode_decoder.sv          # Opcode decoding
-│   ├── alu_decoder.sv             # ALU function decoding
-│   ├── fpu_decoder.sv            # FPU instruction decoding
-│   │
-│   ├── risc_alu.sv                # Arithmetic Logic Unit
-│   ├── risc_reg_file.sv           # Integer register file (32x32)
-│   ├── fp_reg_file.sv             # Floating-point register file
-│   ├── risc_instruction_memory.sv # Instruction ROM
-│   ├── risc_data_memory.sv        # Data memory (RAM)
-│   ├── risc_mem.sv                # Single-port memory cell
-│   │
-│   ├── cache.sv                   # Configurable L1 cache (I-cache and D-cache)
-│   │
-│   ├── csr_file.sv                # Control and Status Registers
-│   │
-│   ├── risc_fpu.sv               # Floating-Point Unit wrapper
-│   ├── flp_add_sub.sv            # FPU addition/subtraction
-│   ├── flp_mul.sv                # FPU multiplication
-│   ├── flp_div.sv                # FPU division
-│   ├── flp_sqrt.sv               # FPU square root
-│   │
-│   ├── wallace_tree.sv           # Wallace tree multiplier
-│   ├── non_restoring_divider.sv  # Non-restoring divider
-│   ├── lzc_wr.sv                # Leading zero counter
-│   │
-│   ├── risc_mux2.sv              # 2-to-1 multiplexer
-│   ├── risc_mux3.sv              # 4-to-1 multiplexer
-│   ├── risc_mux4.sv              # 8-to-1 multiplexer
-│   └── pc_adder.sv               # PC+4 adder
+├── Design/                          # RTL Design Files (SystemVerilog), files.f per folder
+│   ├── Common/                     # shared_pkg.sv (types, enums, parameters), risc_mux2/3/4.sv
+│   ├── Core/
+│   │   ├── riscv_processor.sv      # Top-level processor integration
+│   │   ├── Pipeline/               # fetch/decode/execute/memory/wb stages, hazard_unit, control unit,
+│   │   │                           #   opcode/alu decoders, ALU, reg file, pc_adder, divider
+│   │   ├── Csr/                    # csr_file.sv, csr_defs.sv (CSR register definitions and masks)
+│   │   ├── Mmu/                    # tlb.sv, ptw.sv, pmp.sv
+│   │   ├── Cache/                  # cache.sv (L1 I/D cache), amo_unit.sv
+│   │   └── Fpu/                    # risc_fpu, flp_add_sub/mul/div/sqrt, fpu_decoder, fp_reg_file,
+│   │                               #   lzc_wr, wallace_tree
+│   └── Models/                     # risc_instruction_memory, risc_data_memory, risc_mem (bench memories)
 │
-├── Verification/                   # UVM Verification Environment
-│   │
-│   ├── Risc/                     # Full processor verification
-│   │   ├── risc_top.sv           # Top-level testbench
-│   │   ├── risc_interface.sv     # Processor interface
-│   │   ├── risc_test_pkg.sv      # Test package
-│   │   └── *.sv                  # Verification components
-│   │
-│   ├── Fetch/                    # Fetch stage verification
-│   │   ├── fetch_top.sv          # Top-level testbench
-│   │   ├── fetch_interface.sv    # Stage interface
-│   │   ├── fetch_item_pkg.sv     # Sequence item
-│   │   ├── fetch_driver_pkg.sv   # Driver
-│   │   ├── fetch_monitor_pkg.sv  # Monitor
-│   │   ├── fetch_seq_pkg.sv      # Sequences
-│   │   ├── fetch_agent_pkg.sv    # Agent
-│   │   ├── fetch_env_pkg.sv      # Environment
-│   │   ├── fetch_scoreboard_pkg.sv  # Scoreboard
-│   │   ├── fetch_subscriber_pkg.sv   # Subscriber
-│   │   ├── fetch_config_pkg.sv   # Configuration
-│   │   ├── fetch_predictor_pkg.sv  # Reference model
-│   │   ├── fetch_reg_block_pkg.sv  # RAL model of the instruction ROM
-│   │   ├── fetch_mem_checker_pkg.sv  # RAL backdoor ROM-image check
-│   │   └── fetch_test_pkg.sv     # Test package
-│   │
-│   ├── Decode/                   # Decode stage verification (+ GPR/FPR RAL)
-│   │
-│   ├── Execute/                  # Execute stage verification
-│   │
-│   ├── Memory/                  # Memory stage verification (+ data RAM RAL, cache SVA)
-│   │
-│   ├── WriteBack/               # Write-back stage verification
-│   │
-│   ├── FPU/                    # FPU verification
-│   │
-│   ├── CSR/                    # CSR verification (+ CSR RAL)
-│   │
-│   └── Hazard/                 # Hazard unit verification
+├── Verification/                   # UVM Verification Environment, files.f per folder
+│   ├── Common/                     # tb_base_pkg.sv
+│   ├── Protocol/                   # AXI assertions, AXI interface, random stall
+│   ├── Reference/                  # riscv_iss_pkg, vm_ref_pkg, flp_ref_pkg, spike/ (DPI), fpu_dpi/ (DPI)
+│   └── Core/
+│       ├── Risc/                   # Full processor verification (risc_top, risc_interface, risc_test_pkg, ...)
+│       ├── Fetch/                  # Fetch stage verification (top, interface, item, driver, monitor,
+│       │                           #   seq, agent, env, scoreboard, subscriber, config, predictor,
+│       │                           #   reg_block RAL of the instruction ROM, mem_checker, test)
+│       ├── Decode/                 # Decode stage verification (+ GPR/FPR RAL)
+│       ├── Execute/                # Execute stage verification
+│       ├── Memory/                 # Memory stage verification (+ data RAM RAL, cache SVA)
+│       ├── WriteBack/              # Write-back stage verification
+│       ├── FPU/                    # FPU verification
+│       ├── CSR/                    # CSR verification (+ CSR RAL)
+│       ├── Hazard/                 # Hazard unit verification
+│       ├── Tlb/  Ptw/  Pmp/        # MMU unit environments
+│       └── Compliance/             # riscv-tests style directed programs and linker scripts
 │
 ├── Program/                     # Test program generation and builders
 │   ├── riscv_testcase_generator.py  # Python test generator

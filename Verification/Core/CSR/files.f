@@ -1,0 +1,17 @@
++incdir+../../../Design/Core/Csr
+csr_sva.sv
+csr_item_pkg.sv
+csr_interface.sv
+csr_config_pkg.sv
+csr_driver_pkg.sv
+csr_monitor_pkg.sv
+csr_seq_pkg.sv
+csr_agent_pkg.sv
+csr_scoreboard_pkg.sv
+csr_subscriber_pkg.sv
+csr_reg_block_pkg.sv
+csr_predictor_pkg.sv
+csr_reg_checker_pkg.sv
+csr_env_pkg.sv
+csr_test_pkg.sv
+csr_top.sv

@@ -16,8 +16,8 @@ Make every trap precise once faults can be discovered **after** EX:
 | Load/store page fault, access fault, bus error | M (D-TLB/PMP/bus) |
 
 Today the commit point is EX: the CSR file takes the trap when
-`Commit = ValidE && !StallE` (`Design/execute_stage.sv:412`;
-`Design/csr_file.sv:239-243`). If the older instruction in M later faults, the
+`Commit = ValidE && !StallE` (`Design/Core/Pipeline/execute_stage.sv:412`;
+`Design/Core/Csr/csr_file.sv:239-243`). If the older instruction in M later faults, the
 EX instruction has already committed its CSR write, branch redirect or trap.
 That is the definition of an imprecise exception.
 
@@ -62,7 +62,7 @@ ToS   = (PrivMode != M) & (Interrupt ? mideleg[code] : medeleg[code])
 
 Outputs: `TrapTakenM`, `TrapToS`, `CsrOutPC` (`mtvec`/`stvec`/`mepc`/`sepc`),
 `PrivModeNext`, plus the CSR read data. `mcause`/`scause` interrupt bit is
-`XLEN-1` (already correct for both widths: `Design/csr_file.sv:287`).
+`XLEN-1` (already correct for both widths: `Design/Core/Csr/csr_file.sv:287`).
 
 ## 4. Ports added (Unison naming)
 
@@ -83,7 +83,7 @@ Outputs: `TrapTakenM`, `TrapToS`, `CsrOutPC` (`mtvec`/`stvec`/`mepc`/`sepc`),
 3. Only then add new fault sources (TLB, PMP, bus).
 
 `commit_checker` currently samples the commit at EX
-(`Verification/Risc/commit_checker.sv:199-241`); it must move to the M commit at
+(`Verification/Core/Risc/commit_checker.sv:199-241`); it must move to the M commit at
 step 2. Better: drive it from an RVFI-style retirement port (PLAN_B B0.2), so the
 checker never depends on which stage commits.
 

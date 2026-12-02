@@ -1,0 +1,15 @@
+plic_sva.sv
+plic_item_pkg.sv
+plic_config_pkg.sv
+plic_driver_pkg.sv
+plic_monitor_pkg.sv
+plic_seq_pkg.sv
+plic_agent_pkg.sv
+plic_scoreboard_pkg.sv
+plic_subscriber_pkg.sv
+plic_predictor_pkg.sv
+plic_reg_block_pkg.sv
+plic_env_pkg.sv
+plic_test_pkg.sv
+plic_interface.sv
+plic_top.sv

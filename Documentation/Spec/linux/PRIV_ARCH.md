@@ -35,7 +35,7 @@ must match.
 
 ### 2.2 `mstatus` fields (RV32 layout; RV64 identical in bits 0–22, see note)
 
-| Bit(s) | Field | Today (`Design/csr_file.sv:118-126`) | Required behaviour |
+| Bit(s) | Field | Today (`Design/Core/Csr/csr_file.sv:118-126`) | Required behaviour |
 |---|---|---|---|
 | 1 | SIE | absent | S global interrupt enable |
 | 3 | MIE | present | — |
@@ -56,7 +56,7 @@ must match.
 | XLEN−1 | SD | constant 1 (`:125`) | `FS==11 \|\| XS==11 \|\| VS==11` |
 
 RV32 `mstatush` (`0x310`): MBE/SBE read-only 0 (exists today, reads 0,
-`Design/csr_file.sv:166`). RV64: `UXL[33:32]` and `SXL[35:34]` read-only `10`
+`Design/Core/Csr/csr_file.sv:166`). RV64: `UXL[33:32]` and `SXL[35:34]` read-only `10`
 (64-bit) once S/U exist — today they read 0, which is correct only while S/U are absent.
 
 `sstatus` (`0x100`) is a **view** of `mstatus` (same flops), exposing SIE, SPIE,
@@ -101,7 +101,7 @@ interrupts: **MEI, MSI, MTI, SEI, SSI, STI** (machine.adoc).
 
 | Code | Cause | Can this core raise it today? |
 |---|---|---|
-| 0 | Instruction address misaligned | yes (`Design/execute_stage.sv:426-430`) |
+| 0 | Instruction address misaligned | yes (`Design/Core/Pipeline/execute_stage.sv:426-430`) |
 | 1 | Instruction access fault | **no** (needs PMP / bus error) |
 | 2 | Illegal instruction | yes |
 | 3 | Breakpoint | yes |
@@ -153,12 +153,12 @@ See [MMU_SV32_SV39](MMU_SV32_SV39.md).
 
 | Item | Evidence |
 |---|---|
-| Trap decision in EX, same cycle, on `Commit = ValidE && !StallE` | `Design/execute_stage.sv:412`; `Design/csr_file.sv:221-252` |
-| Interrupts MEI > MSI > MTI gated by `MIE`; vectored `mtvec` | `Design/csr_file.sv:228-251` |
-| MRET: `MIE ← MPIE`, `MPIE ← 1` | `Design/csr_file.sv:293-297` |
-| SYSTEM decode: MRET, ECALL, EBREAK, WFI (NOP); everything else illegal | `Design/decode_stage.sv:398-419` |
-| `medeleg`/`mideleg` read 0, writes ignored | `Design/csr_file.sv:149-150,322-325` |
-| No privilege register; `MPP` constant `11` | `Design/csr_file.sv:123` |
+| Trap decision in EX, same cycle, on `Commit = ValidE && !StallE` | `Design/Core/Pipeline/execute_stage.sv:412`; `Design/Core/Csr/csr_file.sv:221-252` |
+| Interrupts MEI > MSI > MTI gated by `MIE`; vectored `mtvec` | `Design/Core/Csr/csr_file.sv:228-251` |
+| MRET: `MIE ← MPIE`, `MPIE ← 1` | `Design/Core/Csr/csr_file.sv:293-297` |
+| SYSTEM decode: MRET, ECALL, EBREAK, WFI (NOP); everything else illegal | `Design/Core/Pipeline/decode_stage.sv:398-419` |
+| `medeleg`/`mideleg` read 0, writes ignored | `Design/Core/Csr/csr_file.sv:149-150,322-325` |
+| No privilege register; `MPP` constant `11` | `Design/Core/Csr/csr_file.sv:123` |
 
 ## 5. MPRV/SUM/MXR — easy to forget, fatal for OpenSBI
 
@@ -180,15 +180,15 @@ Requirements:
 
 | # | Change | Where | Plan |
 |---|---|---|---|
-| 1 | `PrivMode` register; `priv_mode_t` enum | `Design/shared_pkg.sv`, `Design/csr_file.sv` | B3.2 |
-| 2 | `mstatus` fields of §2.2, `sstatus` view, writable MPP (WARL: legalise reserved `10` to a supported value) | `Design/csr_file.sv`, `Design/csr_defs.sv` | B3.2, B4.1 |
-| 3 | S CSRs of §2.4; CSR privilege check `csr[9:8] ≤ mode` | `Design/csr_file.sv`, `Design/shared_pkg.sv:126-155` | B4.1 |
-| 4 | Writable `medeleg`/`mideleg`, routing logic, S trap entry | `Design/csr_file.sv` | B4.1 |
-| 5 | Interrupt arbitration across modes (§3), six sources | `Design/csr_file.sv:228-237` | B4.2 |
-| 6 | Decode SRET, SFENCE.VMA (rs1/rs2 allowed non-zero), with mode/TSR/TVM legality | `Design/decode_stage.sv:398-419` | B4.1, B5.3 |
-| 7 | ECALL cause = 8/9/11 from `PrivMode` | `Design/execute_stage.sv:435-438` | B3.2 |
+| 1 | `PrivMode` register; `priv_mode_t` enum | `Design/Common/shared_pkg.sv`, `Design/Core/Csr/csr_file.sv` | B3.2 |
+| 2 | `mstatus` fields of §2.2, `sstatus` view, writable MPP (WARL: legalise reserved `10` to a supported value) | `Design/Core/Csr/csr_file.sv`, `Design/Core/Csr/csr_defs.sv` | B3.2, B4.1 |
+| 3 | S CSRs of §2.4; CSR privilege check `csr[9:8] ≤ mode` | `Design/Core/Csr/csr_file.sv`, `Design/Common/shared_pkg.sv:126-155` | B4.1 |
+| 4 | Writable `medeleg`/`mideleg`, routing logic, S trap entry | `Design/Core/Csr/csr_file.sv` | B4.1 |
+| 5 | Interrupt arbitration across modes (§3), six sources | `Design/Core/Csr/csr_file.sv:228-237` | B4.2 |
+| 6 | Decode SRET, SFENCE.VMA (rs1/rs2 allowed non-zero), with mode/TSR/TVM legality | `Design/Core/Pipeline/decode_stage.sv:398-419` | B4.1, B5.3 |
+| 7 | ECALL cause = 8/9/11 from `PrivMode` | `Design/Core/Pipeline/execute_stage.sv:435-438` | B3.2 |
 | 8 | MPRV/SUM/MXR plumbed to the D-side MMU/PMP | `memory_stage` | B5.3 |
-| 9 | Interrupt lines: `MTimerIrq`, `MSoftIrq`, `MExtIrq`, `SExtIrq` (PLIC ctx 1) | `Design/riscv_processor.sv:42-44` | B7.x |
+| 9 | Interrupt lines: `MTimerIrq`, `MSoftIrq`, `MExtIrq`, `SExtIrq` (PLIC ctx 1) | `Design/Core/riscv_processor.sv:42-44` | B7.x |
 | 10 | Commit point at M (privilege changes and CSR writes after older faults resolve) | all stages | B5.0 |
 
 ## 7. Verification hooks
@@ -199,6 +199,6 @@ Requirements:
 - ISS: add `PrivMode`, S CSRs, delegation, and the interrupt-enable matrix.
   Interrupts must be injected into the ISS at the exact commit where the DUT takes
   them — `commit_checker` already does this for M interrupts
-  (`Verification/Risc/commit_checker.sv:205`).
+  (`Verification/Core/Risc/commit_checker.sv:205`).
 - Cross coverage needed (absent today): `mode × cause × delegated × xIE` and
   `interrupt source × mode × mideleg × mie`.

@@ -1,0 +1,6 @@
+-F Common/files.f
+-F Core/files.f
+-F Models/files.f
+-F Interconnect/files.f
+-F Peripherals/files.f
+-F Soc/files.f

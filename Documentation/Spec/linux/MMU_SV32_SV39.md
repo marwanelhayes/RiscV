@@ -104,20 +104,20 @@ already fetched/translated (serializing).
 ## 8. What exists today
 
 Nothing: no `satp`, no TLB, no walker, no page-fault causes
-(`Design/shared_pkg.sv:126-155,176-191`), no SFENCE.VMA decode
-(`Design/decode_stage.sv:398-419`). Physical address is 12 bits
-(`Design/shared_pkg.sv:365`), so even the Sv32 34-bit PA (or the 32-bit cap
+(`Design/Common/shared_pkg.sv:126-155,176-191`), no SFENCE.VMA decode
+(`Design/Core/Pipeline/decode_stage.sv:398-419`). Physical address is 12 bits
+(`Design/Common/shared_pkg.sv:365`), so even the Sv32 34-bit PA (or the 32-bit cap
 PLAN_B §2.2 uses) is far away. The cache is physically indexed/tagged and
-`CacheHit` drives the stall directly (`Design/cache.sv:60-66`;
-`Design/hazard_unit.sv:97`).
+`CacheHit` drives the stall directly (`Design/Core/Cache/cache.sv:60-66`;
+`Design/Core/Pipeline/hazard_unit.sv:97`).
 
 ## 9. Pipeline integration in *this* core
 
 | Point | Design decision |
 |---|---|
-| Fetch (F) | I-TLB lookup on `PCF` in parallel with the I-cache index (VIPT is safe while `sets × line_bytes ≤ 4 KiB`; today 32 lines/16-way = 2 sets × 16 B, `Design/shared_pkg.sv:372-374`). Tag compare uses the PA. I-TLB miss → `StallF` request to `hazard_unit`, PTW walk. Fault → carry `ExcValidD = 1, cause 12/1, tval = PCF` with a bubble instruction to M. |
+| Fetch (F) | I-TLB lookup on `PCF` in parallel with the I-cache index (VIPT is safe while `sets × line_bytes ≤ 4 KiB`; today 32 lines/16-way = 2 sets × 16 B, `Design/Common/shared_pkg.sv:372-374`). Tag compare uses the PA. I-TLB miss → `StallF` request to `hazard_unit`, PTW walk. Fault → carry `ExcValidD = 1, cause 12/1, tval = PCF` with a bubble instruction to M. |
 | Data (M) | Address is computed in EX (`AddressE`); D-TLB lookup in M before the D-cache tag compare (or in EX→M register stage). Miss → freeze all stages (same as a D-cache miss today). Fault → exception at M. |
-| Commit | Must be at M (page faults are only known there). **Prerequisite: B5.0** — today traps commit in EX (`Design/execute_stage.sv:412-413`), so a younger CSR write or a branch in EX could already have committed when the M load faults. |
+| Commit | Must be at M (page faults are only known there). **Prerequisite: B5.0** — today traps commit in EX (`Design/Core/Pipeline/execute_stage.sv:412-413`), so a younger CSR write or a branch in EX could already have committed when the M load faults. |
 | Serialization | `satp` write, SFENCE.VMA, `mstatus` write (MPRV/SUM/MXR), xRET (mode change) → flush F/D/E and refetch. |
 | PTW memory port | Through the D-cache CPU port (coherent with kernel page-table stores, no extra master). |
 | MPRV | D-side effective mode = `MPRV ? MPP : PrivMode`; I-side ignores MPRV. |

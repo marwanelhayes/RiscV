@@ -18,7 +18,7 @@ square roots and rounded once, in all five rounding modes, with subnormals.
 RISC-V specifics: every NaN result is the canonical NaN 0x7FC00000; FMIN/FMAX
 treat -0 < +0 and return the non-NaN operand; FCVT.W[U].S saturate (NaN ->
 2^31-1 / 2^32-1). The status flags are the FPU's implementation flags, with
-the same definitions as Verification/FPU/flp_ref_pkg.sv.
+the same definitions as Verification/Reference/flp_ref_pkg.sv.
 
 This is the ONLY reference body used by the DPI path (the C file embeds and
 calls into this module; there is no separate C-math reference).

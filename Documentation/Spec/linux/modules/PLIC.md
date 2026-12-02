@@ -50,7 +50,7 @@ priority width 3 bits (WARL, upper bits read 0), 2 contexts.
 
 ## 4. Ports
 
-AXI4 slave (same port list as `Design/risc_data_memory.sv`), plus:
+AXI4 slave (same port list as `Design/Models/risc_data_memory.sv`), plus:
 
 ```
 parameter int NSOURCES = 31;

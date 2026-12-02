@@ -25,24 +25,24 @@ nothing unless D is added too.
 
 | Group | Opcode | Instructions | In RTL? |
 |---|---|---|---|
-| Loads/stores | LOAD-FP `0000111`, STORE-FP `0100111` (funct3 `010` W, `011` D) | FLW, FSW (FLD, FSD) | **no** (opcodes not in `opcode_t`, `Design/shared_pkg.sv:21-37`) |
+| Loads/stores | LOAD-FP `0000111`, STORE-FP `0100111` (funct3 `010` W, `011` D) | FLW, FSW (FLD, FSD) | **no** (opcodes not in `opcode_t`, `Design/Common/shared_pkg.sv:21-37`) |
 | Fused multiply-add (R4) | `1000011` `1000111` `1001011` `1001111` | FMADD, FMSUB, FNMSUB, FNMADD | **no** |
-| Arithmetic | OP-FP `1010011` | FADD FSUB FMUL FDIV FSQRT | yes (`Design/fpu_decoder.sv:13-19`) |
+| Arithmetic | OP-FP `1010011` | FADD FSUB FMUL FDIV FSQRT | yes (`Design/Core/Fpu/fpu_decoder.sv:13-19`) |
 | Sign inject, min/max | OP-FP | FSGNJ[N/X], FMIN, FMAX | yes |
-| Compare/classify (write **integer** rd) | OP-FP | FEQ FLT FLE FCLASS | yes (D20 fixed: `MoveOperationD = FPUToReg`, `Design/fpu_decoder.sv:148-193`) |
+| Compare/classify (write **integer** rd) | OP-FP | FEQ FLT FLE FCLASS | yes (D20 fixed: `MoveOperationD = FPUToReg`, `Design/Core/Fpu/fpu_decoder.sv:148-193`) |
 | Int↔FP convert | OP-FP | FCVT.W[U].S, FCVT.S.W[U] | yes |
-| RV64 converts | OP-FP (rs2 = `00010`/`00011`) | FCVT.L[U].S, FCVT.S.L[U] | **no** (`case(Rs2)` only `00000/00001`, `Design/fpu_decoder.sv:145-212`) |
-| Moves | OP-FP | FMV.X.W (sign-extends on RV64), FMV.W.X | yes (`Design/execute_stage.sv:391-392`) |
+| RV64 converts | OP-FP (rs2 = `00010`/`00011`) | FCVT.L[U].S, FCVT.S.L[U] | **no** (`case(Rs2)` only `00000/00001`, `Design/Core/Fpu/fpu_decoder.sv:145-212`) |
+| Moves | OP-FP | FMV.X.W (sign-extends on RV64), FMV.W.X | yes (`Design/Core/Pipeline/execute_stage.sv:391-392`) |
 | D only | OP-FP | FCVT.S.D, FCVT.D.S, FMV.X.D/FMV.D.X (RV64) | **no** |
 
 Architectural state:
 
 | State | Requirement | RTL |
 |---|---|---|
-| `f0`–`f31`, FLEN = 32 (F) / 64 (D) | D needs FLEN = 64 and **NaN-boxing** of single values (upper 32 bits all 1s; a non-boxed value read as single is the canonical NaN) | FLEN = 32 (`Design/shared_pkg.sv:366-367`); FPU instance hard-wired `PRECISION(SINGLE)` (`Design/execute_stage.sv:174`). The units implement DOUBLE except sqrt (`Design/shared_pkg.sv:196`) |
-| `fcsr` = `frm[7:5]` + `fflags[4:0]` (NV DZ OF UF NX) | flags **accrue** (sticky OR) on every FP op | `fflags` only changes on CSR writes (`Design/csr_file.sv:301-303`); the FPU's status outputs are not IEEE flags (README "FPU status outputs are not IEEE `fflags`") |
-| Dynamic rounding with invalid `frm` (101, 110, 111) → illegal | required | static reserved `rm` → illegal is done (`Design/fpu_decoder.sv` `RoundModeReserved`); dynamic-with-invalid-`frm` check: not found in RTL |
-| `mstatus.FS` | "If the F extension is implemented, the FS field shall not be read-only zero"; when FS = Off, FP instructions and FP CSR accesses are illegal; FP state writes set Dirty | hard-wired Dirty (`Design/csr_file.sv:124-125`) |
+| `f0`–`f31`, FLEN = 32 (F) / 64 (D) | D needs FLEN = 64 and **NaN-boxing** of single values (upper 32 bits all 1s; a non-boxed value read as single is the canonical NaN) | FLEN = 32 (`Design/Common/shared_pkg.sv:366-367`); FPU instance hard-wired `PRECISION(SINGLE)` (`Design/Core/Pipeline/execute_stage.sv:174`). The units implement DOUBLE except sqrt (`Design/Common/shared_pkg.sv:196`) |
+| `fcsr` = `frm[7:5]` + `fflags[4:0]` (NV DZ OF UF NX) | flags **accrue** (sticky OR) on every FP op | `fflags` only changes on CSR writes (`Design/Core/Csr/csr_file.sv:301-303`); the FPU's status outputs are not IEEE flags (README "FPU status outputs are not IEEE `fflags`") |
+| Dynamic rounding with invalid `frm` (101, 110, 111) → illegal | required | static reserved `rm` → illegal is done (`Design/Core/Fpu/fpu_decoder.sv` `RoundModeReserved`); dynamic-with-invalid-`frm` check: not found in RTL |
+| `mstatus.FS` | "If the F extension is implemented, the FS field shall not be read-only zero"; when FS = Off, FP instructions and FP CSR accesses are illegal; FP state writes set Dirty | hard-wired Dirty (`Design/Core/Csr/csr_file.sv:124-125`) |
 
 ## 3. The `mstatus.FS` problem once S/U modes exist
 
@@ -79,13 +79,13 @@ the DT. Everything else is B9.1 and only pays off with D:
 ## 5. Verification hooks
 
 - The FPU env is the strongest part of the current testbench: exact SV reference
-  (`Verification/FPU/flp_ref_pkg.sv`) and an independent Python golden via DPI
-  (`Verification/FPU/dpi/fpu_ref.c`, `fpu_golden.py`). Keep it.
+  (`Verification/Reference/flp_ref_pkg.sv`) and an independent Python golden via DPI
+  (`Verification/Reference/fpu_dpi/fpu_ref.c`, `fpu_golden.py`). Keep it.
 - Add Berkeley SoftFloat/TestFloat vectors as a third reference — the de-facto
   industry reference for IEEE-754 rounding/flags (TestFloat:
   <http://www.jhauser.us/arithmetic/TestFloat.html>, not fetched in this audit).
 - `rv32uf-p-*` / `rv64uf-p-*`, `rv*ud-p-*` from
   [riscv-tests](https://github.com/riscv-software-src/riscv-tests).
 - ISS: today it "models as gaps" the missing `fflags` accrual
-  (`Verification/Risc/riscv_iss_pkg.sv:21-22`); once flags exist, remove the gap so
+  (`Verification/Reference/riscv_iss_pkg.sv:21-22`); once flags exist, remove the gap so
   the ISS checks them.

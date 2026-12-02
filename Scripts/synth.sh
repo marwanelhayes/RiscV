@@ -14,8 +14,7 @@ mkdir -p "$OUT"
 
 "$YOSYS" -l "$OUT/synth.log" -p "
 plugin -i slang
-read_slang -D XLEN=$XLEN -I $D --top riscv_processor \
-    $D/shared_pkg.sv $(ls $D/*.sv | grep -vE 'shared_pkg|csr_defs' | tr '\n' ' ')
+read_slang -D XLEN=$XLEN --top riscv_processor -F $D/files.f
 synth -top riscv_processor -run :fine
 # stock 'fine' step minus memory_map: memories stay \$mem cells (SRAM/BRAM macros)
 opt -fast -full; opt -full; techmap; opt -fast; abc -script \"+strash;dretime;map\"; opt -fast

@@ -72,8 +72,8 @@ illegal — correct for "zero entries", which OpenSBI handles (it probes
 
 | # | Change | Where |
 |---|---|---|
-| 1 | `pmpcfg*`/`pmpaddr*` CSRs (`ENTRIES` parameter, default 16), lock and TOR-lock write rules, WARL R/W legalisation | `Design/csr_file.sv`, `Design/shared_pkg.sv` |
-| 2 | Comparator block, one instance on the fetch PA, one on the data/PTW PA | new `Design/pmp.sv` ([PMP_CHECKER](modules/PMP_CHECKER.md)) |
+| 1 | `pmpcfg*`/`pmpaddr*` CSRs (`ENTRIES` parameter, default 16), lock and TOR-lock write rules, WARL R/W legalisation | `Design/Core/Csr/csr_file.sv`, `Design/Common/shared_pkg.sv` |
+| 2 | Comparator block, one instance on the fetch PA, one on the data/PTW PA | new `Design/Core/Mmu/pmp.sv` ([PMP_CHECKER](modules/PMP_CHECKER.md)) |
 | 3 | Access faults 1/5/7 raised precisely (requires commit at M) | [TRAP_COMMIT_UNIT](modules/TRAP_COMMIT_UNIT.md) |
 | 4 | PTW: PMP check on every PTE read (fault = access fault of the original type) | [PTW](modules/PTW.md) |
 | 5 | Remove `0x3A0` from `UNKNOWN_CSRS` in the generator; ISS models the entries | `Program/riscv_testcase_generator.py:46`, ISS |

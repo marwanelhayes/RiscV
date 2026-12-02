@@ -1,0 +1,7 @@
+-F Common/files.f
+-F Protocol/files.f
+-F Reference/files.f
+-F Core/files.f
+-F Interconnect/files.f
+-F Peripherals/files.f
+-F Soc/files.f

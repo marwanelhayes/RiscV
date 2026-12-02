@@ -13,9 +13,9 @@ Status is from `Scripts/regress.sh -c` (merged coverage per XLEN, see
 
 | Level | Where | Stimulus | Checking |
 |---|---|---|---|
-| Unit | `<Unit>/<unit>_top.sv` | Constrained-random items (`<unit>_seq`) | Predictor + in-order scoreboard, RAL backdoor checkers, SVA |
-| Full core | `Risc/risc_top.sv`, `risc_test` | Random programs (`Program/riscv_testcase_generator.py`) + random interrupts | `commit_checker`: every commit vs the in-house ISS, ISS vs Spike (`+SPIKE`), all unit environments passive, SVA |
-| ISA compliance | `Risc/risc_top.sv`, `risc_compliance_test` | riscv-tests `rv<XLEN>{ui,um,ua,uf,mi}-p-*` (`Program/build_tests.py`) | Self-checking `tohost` value + ISS lock-step |
+| Unit | `Core/<Unit>/<unit>_top.sv` | Constrained-random items (`<unit>_seq`) | Predictor + in-order scoreboard, RAL backdoor checkers, SVA |
+| Full core | `Core/Risc/risc_top.sv`, `risc_test` | Random programs (`Program/riscv_testcase_generator.py`) + random interrupts | `commit_checker`: every commit vs the in-house ISS, ISS vs Spike (`+SPIKE`), all unit environments passive, SVA |
+| ISA compliance | `Core/Risc/risc_top.sv`, `risc_compliance_test` | riscv-tests `rv<XLEN>{ui,um,ua,uf,mi}-p-*` (`Program/build_tests.py`) | Self-checking `tohost` value + ISS lock-step |
 | Protocol | `Protocol/AXI_Assertions.sv` | Any of the above | AXI channel rules on the I/D master ports |
 
 Every level runs at XLEN 32 and 64.
@@ -25,7 +25,7 @@ Every level runs at XLEN 32 and 64.
 ID prefixes: IF fetch, ID decode, EX execute, FP FPU, CS CSR/traps, MEM memory,
 WB write-back, HZ hazards, CORE full core, ISA compliance.
 
-### Fetch (`Fetch/`)
+### Fetch (`Core/Fetch/`)
 
 | ID | Feature | Stimulus | Checker | Coverage (`fetch_subscriber`) |
 |---|---|---|---|---|
@@ -34,7 +34,7 @@ WB write-back, HZ hazards, CORE full core, ISA compliance.
 | IF-3 | I-cache hit / miss refill over AXI | `fetch_seq` | scoreboard; `cache_sva`; `AXI_Assertions` | `CacheHitF_cg`, `CacheHit_x_Flush_cx` |
 | IF-4 | Instruction memory holds the program image | test start | `fetch_mem_checker` (RAL backdoor) | n/a |
 
-### Decode (`Decode/`)
+### Decode (`Core/Decode/`)
 
 | ID | Feature | Stimulus | Checker | Coverage (`decode_subscriber`) |
 |---|---|---|---|---|
@@ -43,7 +43,7 @@ WB write-back, HZ hazards, CORE full core, ISA compliance.
 | ID-3 | Illegal instruction, ECALL, EBREAK, MRET detection | `decode_seq` | scoreboard | `IllegaleInstructionE_cg`, `EcallE_cg`, `EbreakE_cg`, `MRetE_cg` |
 | ID-4 | ID/EX stall and flush | `decode_seq` | scoreboard; `decode_sva` | `StallE_cg`, `FlushE_cg`, `ValidE_cg` |
 
-### Execute (`Execute/`)
+### Execute (`Core/Execute/`)
 
 | ID | Feature | Stimulus | Checker | Coverage (`execute_subscriber`) |
 |---|---|---|---|---|
@@ -52,7 +52,7 @@ WB write-back, HZ hazards, CORE full core, ISA compliance.
 | EX-3 | Integer and FP operand forwarding | `execute_seq` | scoreboard | `ForwardAE_cg`, `ForwardBE_cg`, `ForwardFloatingAE_cg`, `ForwardFloatingBE_cg` |
 | EX-4 | FPU and CSR file inside the stage | `execute_seq` | passive `flp_env`, `csr_env` | see FP, CS |
 
-### FPU (`FPU/`)
+### FPU (`Core/FPU/`)
 
 | ID | Feature | Stimulus | Checker | Coverage (`flp_subscriber`) |
 |---|---|---|---|---|
@@ -61,7 +61,7 @@ WB write-back, HZ hazards, CORE full core, ISA compliance.
 | FP-3 | Exception flags | `flp_seq` | scoreboard | `Overflow_cg`, `Underflow_cg`, `NaN_cg`, `Inf_cg`, `Zero_cg`, `InvalidDiv_cg` |
 | FP-4 | Multi-cycle valid/busy/done handshake, hold | `flp_seq` | `flp_monitor` pairing; `fpu_sva` | `valid_cg`, `busy_cg`, `done_cg` |
 
-### CSR and traps (`CSR/`)
+### CSR and traps (`Core/CSR/`)
 
 | ID | Feature | Stimulus | Checker | Coverage (`csr_subscriber`) |
 |---|---|---|---|---|
@@ -70,7 +70,7 @@ WB write-back, HZ hazards, CORE full core, ISA compliance.
 | CS-3 | Timer, external and software interrupts | `csr_seq` | scoreboard | `TimerInterrupt_cg`, `ExternalInterrupt_cg`, `SoftwareInterrupt_cg`, `*_x_Trap_cx` |
 | CS-4 | FP rounding mode / CSR side effects | `csr_seq` | scoreboard | `RoundingMode_cg` |
 
-### Memory (`Memory/`)
+### Memory (`Core/Memory/`)
 
 | ID | Feature | Stimulus | Checker | Coverage (`mem_subscriber`) |
 |---|---|---|---|---|
@@ -79,14 +79,14 @@ WB write-back, HZ hazards, CORE full core, ISA compliance.
 | MEM-3 | LR/SC and AMO read-modify-write | `mem_seq` | predictor (reservation, RMW) | `AmoOp_cg`, `AmoSize_cg` |
 | MEM-4 | AXI data port protocol | all | `AXI_Assertions`; `memory_sva` | assertion coverage |
 
-### Write-back (`WriteBack/`)
+### Write-back (`Core/WriteBack/`)
 
 | ID | Feature | Stimulus | Checker | Coverage (`writeback_subscriber`) |
 |---|---|---|---|---|
 | WB-1 | Result select (ALU, load, CSR, PC+4) | `writeback_seq` | `writeback_predictor` + scoreboard; `wb_sva` | `SelectorW_cg`, `ALUOutW_cg`, `ReadDataW_cg`, `CsrOutW_cg` |
 | WB-2 | Redirect priority (trap over branch over stall) | `writeback_seq` | scoreboard | `Selector_x_Trap_cx`, `PCSrc_x_Stall_cx` |
 
-### Hazards (`Hazard/`)
+### Hazards (`Core/Hazard/`)
 
 | ID | Feature | Stimulus | Checker | Coverage (`hazard_subscriber`) |
 |---|---|---|---|---|
@@ -96,7 +96,7 @@ WB write-back, HZ hazards, CORE full core, ISA compliance.
 | HZ-4 | Flush on redirect and trap | both | scoreboard | `FlushD/E/M_cg`, `FlushM_x_StallM_cx` |
 | HZ-5 | FENCE.I freezes during maintenance and flushes younger stages | both, plus `rv<XLEN>ui-p-fence_i_smc` | scoreboard; `hazard_sva` | `a_fence_freeze_cover`, `a_fence_flush_cover` |
 
-### Full core (`Risc/`)
+### Full core (`Core/Risc/`)
 
 | ID | Feature | Stimulus | Checker | Coverage |
 |---|---|---|---|---|
@@ -105,7 +105,7 @@ WB write-back, HZ hazards, CORE full core, ISA compliance.
 | CORE-3 | Interrupts taken at any pipeline state | `risc_test` interrupt pulses | `commit_checker` | `csr_subscriber` interrupt crosses |
 | CORE-4 | Every program reaches its end in its cycle budget | `risc_test` | `risc_test` timeout, `commit_checker` end check | n/a |
 
-### ISA compliance (`Compliance/`)
+### ISA compliance (`Core/Compliance/`)
 
 | ID | Feature | Stimulus | Checker | Coverage |
 |---|---|---|---|---|

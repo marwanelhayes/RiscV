@@ -70,7 +70,7 @@ Fault → page fault 12/13/15 with `tval = VAddr`.
 | Side | Where | On miss | On fault |
 |---|---|---|---|
 | I | `fetch_stage`, parallel with the I-cache index on `PCF`; I-cache tag compare against `{PPN, PCF[11:0]}` | `ITLBMissF` → `hazard_unit` holds F, bubbles D; PTW walks | inject a bubble instruction with `ExcValidD = 1, cause 12` |
-| D | `memory_stage`, translate `ALUOutM` before the D-cache tag compare | `DTLBMissM` → freeze all stages (same as a cache miss today, `Design/hazard_unit.sv:97`) | `ExcValidM`, cause 13/15, no cache access |
+| D | `memory_stage`, translate `ALUOutM` before the D-cache tag compare | `DTLBMissM` → freeze all stages (same as a cache miss today, `Design/Core/Pipeline/hazard_unit.sv:97`) | `ExcValidM`, cause 13/15, no cache access |
 
 Timing note: putting TLB lookup + cache tag compare in one cycle is the classic
 VIPT arrangement; legal because the cache index bits sit inside the 4 KiB page
@@ -79,7 +79,7 @@ assertion for this in the TB-side bind, not in `Design/`.
 
 ## 7. Verification hooks
 
-- Unit env `Verification/Tlb/` per PLAN_B §3.6 with a reference model that is a
+- Unit env `Verification/Core/Tlb/` per PLAN_B §3.6 with a reference model that is a
   plain associative array keyed by `{ASID, VPN}` — *not* a copy of the RTL
   replacement policy (compare hit/miss only when the reference is certain, i.e.
   after a flush or within capacity).

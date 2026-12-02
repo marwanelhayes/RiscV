@@ -1,0 +1,8 @@
+# plic_uart_rx RX injection. Format: one "<delay_cycles_after_previous> <hex byte>" per line, '#' comments.
+# First wave: four bytes back to back after the test configured the UART; second wave: one byte later.
+# The test polls LSR.DR before each wave, so the delays only need to exceed the setup time.
+30000 41
+10 42
+10 43
+10 44
+60000 45

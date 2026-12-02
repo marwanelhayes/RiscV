@@ -32,17 +32,21 @@ the others were corrected from `iff(!rst)`, which had been sampling only reset).
 
 | Environment | Functional coverage | Scoreboard | Notes |
 |-------------|--------------------:|-----------:|-------|
-| CSR         | subscriber **100.00%**, predictor 99.52% | 0 fail | B5.4: satp MODE/ASID/WARL, flush cause and Any* shape, RV64 SUM/MXR/TVM, medeleg 12/13/15; the predictor gap is the pre-existing `s_trap_cg` U x cause cross |
+| CSR         | subscriber **100.00%**, predictor 99.52% | 0 fail | B7 W5: Sstc stimecmp/STCE/STIP groups (see CSR section); B5.4: satp MODE/ASID/WARL, flush cause and Any* shape, RV64 SUM/MXR/TVM, medeleg 12/13/15; the predictor gap is the pre-existing `s_trap_cg` U x cause cross |
 | Hazard      | **100.00%** | 0 fail | predictor from the PLAN_B §3.4 contract |
+| CLINT       | pending (B7 W3a) | pending | `clint_top` (TIMEBASE_DIV = 3): registers x direction x byte strobes, mtimecmp sentinel writes, MTimerIrq / MSoftIrq edges, mtime 32-bit wrap; RAL hw-reset / access / bit-bash through the APB frontdoor |
+| PLIC        | subscriber + predictor groups, target **100.00%** (phase 2) | 0 fail | B7 W3b: register classes x read/write, per-source lines, claim/complete outcomes x context, gateway events, EIP routing |
 | TLB         | **100.00%** | 0 fail | 8-entry array + round-robin pointer, levels/ASID/G/selective flush/VAFault from the B5.4 card, permission rules from `vm_ref_pkg` |
 | PTW         | **100.00%** | 0 fail | B5.4 Sv32/Sv39/48/57 walker; software-walk predictor on `vm_ref_pkg::pte_eval` |
-| Memory      | **100.00%** | 0 fail | sub-word loads/stores from the ISA |
+| Memory      | **100.00%** | 0 fail | sub-word loads/stores from the ISA; B7 W2 I/O window (uncached path) |
 | WriteBack   | **100.00%** | 0 fail | |
 | Execute     | 99.51% | 0 fail | B5.4: SatpMode/Asid, TLBFlushAny*, `Flush_x_Any_cx`; gaps `CsrOperationE.system`, `funct3 x Branch` unchanged |
 | Decode      | 94.84% | 0 fail | FPUControlE 20/21, EcallE 1/2 (stimulus) |
 | FPU         | 91.17% | 0 fail | D33 fixed 2026-10-23 |
 | Fetch       | **100.00%** | 0 fail | StallBit/FlushBit now sampled (2026-10-23) |
+| UART        | (phase 2: not run yet) | — | B7 W3c: `apb_grp` / `rx_grp` / `state_grp`, frontdoor RAL, byte-stream check; `Verification/Peripherals/Uart/` |
 | risc_top    | — | 0 fail | ISS lock-step: 10 seeds, traps + random interrupts |
+| Bus (B7 W4) | not yet run | — | decoder + boot ROM + AXI to APB bridge; regions, holes, bursts, RV64 splits (see the Bus section) |
 
 Status as of 2026-10-23 (32-bit regression). RTL bugs found by the envs and
 fixed with owner approval on 2026-10-23:
@@ -64,7 +68,7 @@ fixed with owner approval on 2026-10-23:
   run 117.
 
 ### CSR RTL fix
-`Design/csr_file.sv` `UpdateCsr` took the CSR index as `[ADDR_WIDTH-1:0]`
+`Design/Core/Csr/csr_file.sv` `UpdateCsr` took the CSR index as `[ADDR_WIDTH-1:0]`
 (10 bits) while the read path used the full 12-bit `CsrIndex`. High CSR
 addresses (`mhartid`, `mcycle`, `mvendorid`, `misa`) were truncated on write, so
 those registers never updated and reads returned stale data — 100 scoreboard
@@ -76,6 +80,7 @@ mismatches. Fixed by widening the parameter to `csr_index_t`.
 
 ### CSR (`csr_subscriber_pkg.sv`) — 100%
 - B5.4 additions: `SatpMode_cg` (bare, sv32 @32, sv39/48/57 @64), `SatpAsid_cg` (zero/ones/other), `TLBFlushAnyVA_cg`, `TLBFlushAnyAsid_cg`, `Flush_x_Any_cx`; SUM/MXR `yes` bins now at both XLEN. Predictor: `satp_cg` (MODE written 0, 1 / 8, 9, 10, unsupported 1..7 and 11..15 each x flush; ASID class x supported), `flush_cg` (SFENCE / MODE change x AnyVA x AnyAsid), `medeleg_cg` (bits 12, 13, 15), `mmu_cg` TVM set at both XLEN.
+- B7 Sstc additions: `CsrIndex_cg` s_idx gains stimecmp, stimecmph (x six operations). Predictor groups (explicit bins): `sstc_access_cg` (mode u/s/m x menvcfg.STCE off/on x mcounteren.TM off/on x trap/ok on a stimecmp access; ignore_bins: M never traps, U never legal, S legal only with STCE = 1 and TM = 1, so 12 reachable bins), `sstc_stip_cg` (STIP source software/compare x low/high), `sstc_mipw_cg` (committed mip write: STCE x STIP bit written, proves a write under STCE = 1 is ignored), `sstc_time_cg` (time against stimecmp: high word below, equal with low below / equal / above, high word above). Stimulus: `MTime` and the stimecmp write value draw common edge values (0, 1, 2^32-1, 2^32, all ones) so the equal cases occur.
 - `rst_cg`: idle{0}, operating{1}
 - `CsrAccess_cg` *(iff rst)*: no_access{0}, access{1}
 - `CsrOperation_cg` *(iff rst && CsrAccess)*: csrrw, csrrs, csrrc, csrrwi, csrrsi, csrrci; `ignore_bins` system (never under access)
@@ -126,6 +131,20 @@ mismatches. Fixed by widening the parameter to `csr_index_t`.
 - Sequences: `tlb_seq` (pool-based random, overlapping pages on purpose) and `tlb_fill_seq` (full flush, 2..12 refills with distinct top VPN chunk, lookups of the refilled pages, mostly with the entry's ASID).
 - SVA: existing plus `a_vafault_mode`, `a_flush_wins`, each with a cover.
 
+### CLINT (`clint_subscriber_pkg.sv`, B7 W3a)
+
+- `Reg_cg` x `Dir_cg` (an access = rst, PSel, PEnable high): msip, mtimecmp lo/hi, mtime lo/hi, and three gap bins (above msip, between mtimecmp and mtime, top of the page) read and written; unaligned offsets are `ignore_bins` (the item constraint `Aligned`, the bridge issues word offsets).
+- `RegStrb_cx`: write strobes {none, each single byte, full, mixed} on each of the five registers (the gaps are `ignore_bins`: a strobe pattern there is not observable).
+- `CmpHiData_cg` / `CmpLoData_cg`: full-strobe write data {0, all ones, other}: the all-ones sentinel of the safe 64-bit mtimecmp update.
+- `MTimerIrq_cg`, `MSoftIrq_cg` levels; `TimerEdge_cg`, `SoftEdge_cg` rise and fall; `Wrap_cg` the carry from mtime lo into hi; `TimeHi_cg` {0, all ones, other}; `Phase_cg` {idle, setup, access} (PEnable without PSel is never driven: `ignore_bins`); `Rst_cg` both levels.
+- Predictor: ACLINT MSWI + MTIMER from the card, one expected item per clock (MTime, MTimerIrq, MSoftIrq, PReady, PSlvErr, PRData of a read access). SVA: `a_irq`, `a_div`, byte-strobe take/keep, hold, unmapped, each with a cover. RAL: mtime excluded from bit-bash and reset compare by the card.
+
+### PLIC (`plic_subscriber_pkg.sv`, `plic_predictor_pkg.sv`)
+- Subscriber `cvr_grp` (stimulus): `Reg_cg` every register of the map, read and write, both contexts, plus the gaps (`unmapped_rd/wr`) and the read-only pending write; `PrioSrc_cg` first / inner / last source (address decode ends); `PrioVal_cg`, `ThrVal_cg` all 8 values (0 = never, 7 = max); `Strb_cg` none / partial / full; `CompleteId_cg` 0 / valid / top; `Lines_cg` none / one / many; `Phase_cg` idle / setup / access; `Rst_cg`. `line_cg`: one bin per source line (31). No ignore bins.
+- Predictor groups (outcomes the model decided, so the stimulus cannot show them): `model_cg` = claim none / id / tie won by lowest ID / returned although EIP low (threshold) / 0 although a priority-0 source is pending / 0 although a source is pending but not enabled, and complete released / no-op (not in flight) / ignored (not enabled) / ignored (ID 0), each x context M, S. `gw_cg` = line held back by in flight, set, re-pend after complete. `eip_cg` = none / M only / S only / both.
+- RAL: `uvm_reg_hw_reset_seq` before the main sequence; after a DUT and model reset `uvm_reg_bit_bash_seq` and `uvm_reg_access_seq` (frontdoor + backdoor). Pending and claim/complete are excluded from bit-bash and reset compare by the card (B7.md W3 "Unit envs"), and from the access sequence too (no storage to peek for claim).
+- SVA (`plic_sva.sv`): `a_eip_m/s`, `a_claim_value`, `a_claim_clears`, `a_claim_idle`, `a_setup_no_effect`, `a_inflight_blocks`, `a_gateway`, `a_complete_clears`, `a_complete_ignored`, each with a cover.
+
 ### PMP (`pmp_subscriber_pkg.sv`)
 
 - Full matches cross privilege (U/S/M), access type, TOR/NA4/NAPOT, lock bit and all 16 winning indices. No-match cases cross privilege with access type.
@@ -148,7 +167,19 @@ mismatches. Fixed by widening the parameter to `csr_index_t`.
 - `RdM_cg` (`ignore_bins` zero); data sign bins {neg,pos}: ALUOutM, ReadDataW, ALUOutW
 - `AmoOp_cg`: all eleven LR/SC/AMO* operations; `AmoSize_cg`: .W (+ .D at XLEN 64)
 - Translation (B5.4, both XLEN; Sv32 on RV32, Sv39/48/57 on RV64): `Mode_cg` x `Priv_cg` (serviced access); `DataExc_cg` all four causes; `FlushKind_cg` {all, ASID, VA, VA+ASID}; `IWalk_cg` {none, refill, page fault, access fault}; `RefillLevel_cg` (0..1 / 0..4), `RefillG_cg`; `HitModeLevel_cg` {mode, page level} of a translated DTLB hit (only levels the mode has); `VaFault_cg` {mode, store, VAFault} (VAFault bins RV64 only); `HitClass_cg` {G page other ASID, G page same ASID, ASID match, VPN-only match under another ASID}; `PtePmp_cg` {NA4 region, R, PTE read denied} (`na4_straddle` = 8-byte PTE half inside an NA4 region, RV64 only). Bins that do not exist on a width are `with (FINAL_DATA_WIDTH ...)` or left out of the bin list.
-- Predictor (`mem_flat_predictor_pkg.sv`): flat byte-exact memory, ISA load/store semantics, `ReadDataW` compared for loads only, MEM/WB held while `StallW`. A extension: LR/SC reservation and AMO* read-modify-write, committed once when MEM advances. `mem_top` adds a random external freeze (`ExtraStall`) so an SC / AMO* is held in MEM after its access is done.
+- I/O window (B7 W2; `mem_top` PMA_MAP = bench map + I/O over the top 4 KiB of RAM, item kind `IoWindow`): `IoKind_cg` {load, store} x `IoSize_cg` (b, hw, w, bu, hwu; wu, d at XLEN 64) = `IoAccess_cx` (`ignore_bins` unsigned loads as stores), sampled for an access that went through the uncached port; `IoFreeze_cg` {advance, frozen}: uncached Done with / without `StallW` (the access is not reissued); `IoAmoOp_cg` {lr, sc, rmw} x `IoAmoCause_cg` {load_access, store_access} = `IoAmo_cx` (LR: cause 5; SC / AMO*: cause 7; `ignore_bins` the other pairings): AMO / LR / SC into I/O fault. The page tables sit one page below the window (a PTE read from I/O faults).
+- Predictor (`mem_flat_predictor_pkg.sv`): flat byte-exact memory, ISA load/store semantics, `ReadDataW` compared for loads only, MEM/WB held while `StallW`. A extension: LR/SC reservation and AMO* read-modify-write, committed once when MEM advances; the window is still RAM, so it adds only the AMO / LR / SC-in-I/O access faults and the PTE-in-I/O access fault. `mem_top` adds a random external freeze (`ExtraStall`) so an SC / AMO* is held in MEM after its access is done.
+
+### Bus (`bus_subscriber_pkg.sv`, B7 W4)
+
+- `Region_cg` {dram, rom, finisher, clint, plic, uart, io_gap, hole}, `Rw_cg`, `Size_cg` {1, 2, 4 B; 8 B only at RV64 by a `with` clause}, `Burst_cg` {single, INCR burst, FIXED burst}, `Len_cg` (beats 1, 2, 3-4, 5-8, 9-16, 17-64), `Resp_cg` {OKAY, SLVERR, DECERR}, `Reset_cg`
+- `Hole_cg`: the seven address ranges that no device claims: DECERR holes (below ROM, ROM to I/O window, after the I/O window, above DRAM) and SLVERR gaps inside the I/O window (finisher to CLINT, CLINT to PLIC, UART tail)
+- `Split_cg` {lower word only, upper word only (RV64), both words (RV64)}: the APB transfer pattern of a single-beat device access, taken from what the monitor saw on the device ports
+- `Dev_x_ByteOff_cx`: device x PADDR[1:0] (0..3) of a single-beat device read; the byte offset is forwarded because the UART selects byte registers by it
+- Crosses: `Region x Rw`, `Region x Size`, `Region x Burst`, `Hole x Rw`, `Split x Rw`, `Region x Resp`. `ignore_bins` only for responses the address map rules out: DRAM is always OKAY, ROM never DECERR, devices never DECERR, an I/O gap is always SLVERR, a hole always DECERR
+- Predictor (`bus_predictor_pkg.sv`): the card's address map and ROM words; DRAM and device register files as byte / word memories; checks response per beat, read data of OKAY beats, and the APB transfers (count, order, offset, data, strobes)
+- Stimulus: 20000 transactions per run, each address kind also within 64 B of its window edges; AXI4-legal bursts only (aligned start, no 4 KiB crossing, FIXED up to 16 beats); the TB device models insert APB wait states and the shims 25 % AXI back-pressure
+- SVA: `AXI_Assertions` on the decoder slave port and every AXI target; `APB_Assertions` on the four device ports; `bus_sva` on the bridge
 
 ### WriteBack (`writeback_subscriber_pkg.sv`) — 100%
 - `SelectorW_cg` (4); `PCSrcE_cg`, `StallF_cg`, `TrapIsSet_cg`: {0}/{1}
@@ -168,3 +199,11 @@ mismatches. Fixed by widening the parameter to `csr_index_t`.
 - Translation (B5.4): `Mode_cg` x `Priv_cg` (Bare + Sv32 / Sv39 / Sv48 / Sv57 by XLEN); `FlushKind_cg` {all, ASID, VA, VA+ASID}; `Walk_cg` {none, refill, page fault, access fault}; `RefillLevel_cg`, `RefillG_cg`; `HitModeLevel_cg` {mode, level} of a translated ITLB hit; `VaFault_cg` {mode, VAFault}; `HitClass_cg` {G other ASID, G same ASID, ASID match, ASID miss}
 - Crosses: `StallD × FlushD` (`ignore_bins` flush while stalled); `CacheHitF × FlushD` (`ignore_bins` flush on a miss); `StallBit × FlushBit`
 - The two ignored bins are impossible by the pipeline contract (a redirect is only raised when EX advances; a stall or miss stops EX), which `fetch_top` enforces with `FlushD = FlushBit & !StallD`.
+
+### UART (`uart_subscriber_pkg.sv`, B7 W3c)
+
+Three covergroups, explicit bins, no `ignore_bins` except `Count_x_Pop_cx.empty_pop` (a pop at an empty FIFO cannot happen).
+- `apb_grp` (one sample per APB access cycle): `Reg_cg` x `Dir_cg` (all 8 byte registers, read and write; writes to LSR / MSR are ignored by the DUT); `Window_cg` x `Dir_cg` (offsets >= 8 read 0, writes ignored); `Strobe_cg` (none, each lane, full, several) because the byte-lane rule is the port contract; `Banked_cx` = `Dlab_cg` x `Bank_cg` {offset 0, 1} x `Dir_cg` (DLAB banking of RBR/THR/DLL and IER/DLM); `Iir_cg` {0x01, 0x02, 0x04, 0xC1, 0xC2, 0xC4} (ID priority and FCR FIFO-enable bits); `Lsr_cg` {0x60, 0x61}; `Msr_cg` {0xB0}; `RbrRead_cg` (empty, one, partly filled, full); `ThrByte_cg`, `ThrePend_cg` (THR written with THRE pending or not); `IerValue_cg` (all 16), `EtbeiEdge_cg` (the ETBEI 0 -> 1 re-arm rule); `FcrEnable_cg`.
+- `rx_grp` (one sample per RX byte offered): FIFO count {empty, one, mid, nearfull, full = byte dropped} x simultaneous RBR pop.
+- `state_grp` (every cycle): reset seen; `Irq_cg`; `Cause_cg` {none, THRE only, RX only, both}.
+The DUT state taps (RxCount, Dlab, ThrePending, Ier, FifoEn) come from `uart_top` and feed coverage only.

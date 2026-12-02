@@ -24,7 +24,7 @@ i.e. C **and** F+D (see [ISA_F_D](ISA_F_D.md)).
    instruction can straddle a 4-byte word, a cache line and a page.
 2. **Instruction-address-misaligned** can then only occur for `target[0] = 1`, which
    JALR already clears and B/J immediates cannot produce — in practice it disappears.
-   `mepc[1]`/`sepc[1]` become writable (today `Design/csr_file.sv:286,315` force
+   `mepc[1]`/`sepc[1]` become writable (today `Design/Core/Csr/csr_file.sv:286,315` force
    `mepc[1:0] = 00`, which becomes wrong).
 3. **Link value** = PC + 2 for C.JAL / C.JALR.
 4. **Fetch fault on the second half** of a straddling instruction: `mtval`/`stval`
@@ -38,10 +38,10 @@ i.e. C **and** F+D (see [ISA_F_D](ISA_F_D.md)).
 
 | Item | Status | Evidence |
 |---|---|---|
-| Fetch | 4-byte PC increment, one 32-bit instruction per access | `Design/fetch_stage.sv:112-117` (`pc_adder`), `:95-110` |
-| PC of an instruction | reconstructed as `PCPlus4 - 4` in decode and execute | `Design/decode_stage.sv:374`; `Design/execute_stage.sv:409` |
-| `mepc`/`mtvec` alignment | `mepc[1:0]` forced 0 | `Design/csr_file.sv:286,315` |
-| Misaligned-target check | `PCTargetE[1]` | `Design/execute_stage.sv:426` |
+| Fetch | 4-byte PC increment, one 32-bit instruction per access | `Design/Core/Pipeline/fetch_stage.sv:112-117` (`pc_adder`), `:95-110` |
+| PC of an instruction | reconstructed as `PCPlus4 - 4` in decode and execute | `Design/Core/Pipeline/decode_stage.sv:374`; `Design/Core/Pipeline/execute_stage.sv:409` |
+| `mepc`/`mtvec` alignment | `mepc[1:0]` forced 0 | `Design/Core/Csr/csr_file.sv:286,315` |
+| Misaligned-target check | `PCTargetE[1]` | `Design/Core/Pipeline/execute_stage.sv:426` |
 
 Every `PCPlus4X − 4` reconstruction is wrong for a 2-byte instruction. This is the
 main hidden cost of C in this pipeline.
@@ -51,9 +51,9 @@ main hidden cost of C in this pipeline.
 | # | Change | Where |
 |---|---|---|
 | 1 | Carry the real `PCX` (not just `PCPlus4X`) through every pipeline register; link value = `PC + (IsCompressed ? 2 : 4)` | every stage register; PLAN_B §2.3 already requires `PCX` for the M-stage commit |
-| 2 | Fetch aligner with a 16-bit holding buffer; two I-cache accesses (and two translations after the MMU) for straddling instructions | `Design/fetch_stage.sv` |
+| 2 | Fetch aligner with a 16-bit holding buffer; two I-cache accesses (and two translations after the MMU) for straddling instructions | `Design/Core/Pipeline/fetch_stage.sv` |
 | 3 | Combinational expander RVC → RV32/RV64 32-bit encoding before IF/ID, so decode is unchanged | new `Design/c_expander.sv` |
-| 4 | `mepc[1]`, `sepc[1]` writable; `misa.C` (bit 2) | `Design/csr_file.sv` |
+| 4 | `mepc[1]`, `sepc[1]` writable; `misa.C` (bit 2) | `Design/Core/Csr/csr_file.sv` |
 | 5 | Illegal RVC (incl. `0x0000`) → illegal with `mtval` = 16-bit encoding (if `mtval` holds instruction bits) | expander |
 
 ## 5. Trade-off

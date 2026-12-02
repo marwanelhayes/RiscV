@@ -1,0 +1,12 @@
+-F Fetch/files.f
+-F Decode/files.f
+-F FPU/files.f
+-F CSR/files.f
+-F Execute/files.f
+-F Memory/files.f
+-F WriteBack/files.f
+-F Hazard/files.f
+-F Tlb/files.f
+-F Ptw/files.f
+-F Pmp/files.f
+-F Risc/files.f

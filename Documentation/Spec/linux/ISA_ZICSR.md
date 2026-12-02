@@ -46,16 +46,16 @@ the *write* column: CSRRS/CSRRC with `rs1 = x0` on a read-only CSR is legal
 
 | Item | Status | Evidence |
 |---|---|---|
-| All six instructions, write-suppression rules | present | `Design/csr_file.sv:186-219` |
-| funct3 `100` illegal | present (falls to illegal default) | `Design/opcode_decoder.sv:189` |
-| Read-only space write → illegal | present | `Design/decode_stage.sv:381-386` |
-| Unknown CSR → illegal (`CsrExists`) | present | `Design/csr_file.sv:139-184,224-226` |
-| CSR write data from **forwarded** rs1 | present (D7 fixed) | `Design/execute_stage.sv:275` |
-| CSR read forwarded from M | present (D18 fixed) | `Design/execute_stage.sv:397-404` |
+| All six instructions, write-suppression rules | present | `Design/Core/Csr/csr_file.sv:186-219` |
+| funct3 `100` illegal | present (falls to illegal default) | `Design/Core/Pipeline/opcode_decoder.sv:189` |
+| Read-only space write → illegal | present | `Design/Core/Pipeline/decode_stage.sv:381-386` |
+| Unknown CSR → illegal (`CsrExists`) | present | `Design/Core/Csr/csr_file.sv:139-184,224-226` |
+| CSR write data from **forwarded** rs1 | present (D7 fixed) | `Design/Core/Pipeline/execute_stage.sv:275` |
+| CSR read forwarded from M | present (D18 fixed) | `Design/Core/Pipeline/execute_stage.sv:397-404` |
 | Privilege check `csr[9:8] > mode` | **missing** (no privilege register) | — |
 | `mcounteren`/`scounteren` gating | **missing** | — |
 | Serialization after translation-affecting CSR writes | **missing** (no such CSRs yet) | — |
-| `mtval` for illegal CSR access | 0 (`(InterruptPending \|\| CsrIllegal) ? '0`) | `Design/csr_file.sv:289` |
+| `mtval` for illegal CSR access | 0 (`(InterruptPending \|\| CsrIllegal) ? '0`) | `Design/Core/Csr/csr_file.sv:289` |
 
 ## 5. What must change
 
@@ -85,6 +85,6 @@ the *write* column: CSRRS/CSRRC with `rs1 = x0` on a read-only CSR is legal
 - The generator already emits unknown CSRs and read-only writes
   (`Program/riscv_testcase_generator.py:39-46`); extend with privilege-violation
   accesses from S/U once modes exist.
-- CSR RAL: the per-register RAL (`Verification/CSR/csr_reg_block_pkg.sv`) is the
+- CSR RAL: the per-register RAL (`Verification/Core/CSR/csr_reg_block_pkg.sv`) is the
   right place to encode WARL legalisation per field; extend it with the S-mode
   views as *aliases* of the M registers (one storage, two maps), not copies.

@@ -47,9 +47,9 @@ re-checked against the RTL by the orchestrator (see [§9 Fact-check log](#9-fact
 | Equivalence | Yosys SAT miters (exhaustive at stated widths) or random-vector simulation; stated per finding |
 | Not covered | Real STA, power, FPGA place & route. An earlier Vivado report (March 2026, pre-RV64, pre-AMO, since removed) agreed: 0 BRAM, 0 LUTRAM, 14k FFs |
 
-Important configuration fact: **the core builds direct-mapped caches.** `Design/riscv_processor.sv:30`
-sets `CACHE_WAY = 1`. The `CACHE_WAY = 16` in `Design/shared_pkg.sv:390` only reaches the Fetch and
-Memory unit benches (`Verification/Fetch/fetch_top.sv:25`, `Verification/Memory/mem_top.sv:30`).
+Important configuration fact: **the core builds direct-mapped caches.** `Design/Core/riscv_processor.sv:30`
+sets `CACHE_WAY = 1`. The `CACHE_WAY = 16` in `Design/Common/shared_pkg.sv:390` only reaches the Fetch and
+Memory unit benches (`Verification/Core/Fetch/fetch_top.sv:25`, `Verification/Core/Memory/mem_top.sv:30`).
 The full core has never been simulated with a set-associative cache.
 
 ---
@@ -364,7 +364,7 @@ regressed again as one design. Not committed.
 | T1.1 + T1.2 FPU log-depth normalize | `flp_add_sub.sv`, `flp_mul.sv`, `flp_div.sv` | `RoundPack` normalize/denormalize loops and the FMUL pre-normalize loop shift by 16/8/4/2/1 (32/64 first for DP) instead of 1 bit per step; denormalize is one variable shift with sticky OR. Three byte-identical `RoundPack` copies kept (no new include, so Vivado/`add_files.do` flows are unaffected). Bit- and cycle-identical |
 | T1.3 iterative integer divider | `non_restoring_divider.sv` (rewritten), `risc_alu.sv`, `execute_stage.sv`, `riscv_processor.sv`, `hazard_unit.sv` (comments only) | 2 quotient bits/cycle; a divide holds EX for XLEN/2+2 cycles (18 at RV32, 34 at RV64). Busy is ORed into the existing FPU wait (`.FPUValidE(FPUValidE \|\| DivWaitE)`), so no new hazard ports. `hold = StallE` keeps the result through a cache freeze (same pattern as the FPU D32 fix) |
 | T1.5 + T1.8 cache array recode | `cache.sv` | Data/tags written only in `always_ff`, one byte-enabled write port, no reset on data/tags; one read port shared by CPU reads and write-back; read-through word is a register. Store-hit `CPUReadData` bypass removed. Extra, exact: OR-encoded `hit_way` (one-hot, cache_sva A1) and flat read-select. Required: direct-mapped read data gated by `hit_array[0]` (data has no reset, so unaccessed cycles must not read X) |
-| TB (needed by multi-cycle divide) | `Verification/Execute/execute_top.sv`, `execute_predictor_pkg.sv` | Standalone EX bench's hazard emulation includes `DivWaitE` like the FPU wait; predictor uses the divide's issue-cycle result like the existing FPU model. The old predictor failed execute_top with the new RTL (100/75 errors), so the change is required. No check weakened |
+| TB (needed by multi-cycle divide) | `Verification/Core/Execute/execute_top.sv`, `execute_predictor_pkg.sv` | Standalone EX bench's hazard emulation includes `DivWaitE` like the FPU wait; predictor uses the divide's issue-cycle result like the existing FPU model. The old predictor failed execute_top with the new RTL (100/75 errors), so the change is required. No check weakened |
 
 ### 11.2 Verification
 

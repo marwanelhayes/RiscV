@@ -61,17 +61,17 @@ now **stale**; use the table in §2 below instead.
 
 | Plan item | Plan said | RTL at `3dfeb41` | Evidence |
 |---|---|---|---|
-| D1 branch/JAL dialect | `PC+4+(imm<<2)` | **Fixed**: standard B/J immediates, `PCBranchD = PCD + SignImmD` | `Design/decode_stage.sv:363-376` |
-| D2 JALR ignores rs1 | yes | **Fixed**: target `(rs1+imm) & ~1` in EX | `Design/execute_stage.sv:410` |
-| D23 LUI/AUIPC/shift-imm/FENCE missing | yes | **Fixed** | `Design/opcode_decoder.sv:141-180`, `Design/alu_decoder.sv` (I-type `3'b001/3'b101`) |
-| D22 sub-word loads/stores | ignored `funct3` | **Fixed**: byte enables + extension | `Design/memory_stage.sv:135-171` |
-| D3 miss stalls only F/D | yes | **Fixed**: any miss freezes F..W | `Design/hazard_unit.sv:97,160-168` |
-| D5 WB-before-MEM forwarding | yes | **Fixed**: MEM first | `Design/hazard_unit.sv:105-112` |
-| D8/D15/D16 imprecise traps, MRET never returns, IRQ on bubbles | yes | **Fixed** for every exception the core can raise today (all detected in EX) | `Design/csr_file.sv:221-252` |
-| D9/D10 CSR array, wrong `misa` | yes | **Fixed**: explicit registers; `misa = MXL\|I\|M\|F` | `Design/csr_file.sv:58-63,139-184` |
+| D1 branch/JAL dialect | `PC+4+(imm<<2)` | **Fixed**: standard B/J immediates, `PCBranchD = PCD + SignImmD` | `Design/Core/Pipeline/decode_stage.sv:363-376` |
+| D2 JALR ignores rs1 | yes | **Fixed**: target `(rs1+imm) & ~1` in EX | `Design/Core/Pipeline/execute_stage.sv:410` |
+| D23 LUI/AUIPC/shift-imm/FENCE missing | yes | **Fixed** | `Design/Core/Pipeline/opcode_decoder.sv:141-180`, `Design/Core/Pipeline/alu_decoder.sv` (I-type `3'b001/3'b101`) |
+| D22 sub-word loads/stores | ignored `funct3` | **Fixed**: byte enables + extension | `Design/Core/Pipeline/memory_stage.sv:135-171` |
+| D3 miss stalls only F/D | yes | **Fixed**: any miss freezes F..W | `Design/Core/Pipeline/hazard_unit.sv:97,160-168` |
+| D5 WB-before-MEM forwarding | yes | **Fixed**: MEM first | `Design/Core/Pipeline/hazard_unit.sv:105-112` |
+| D8/D15/D16 imprecise traps, MRET never returns, IRQ on bubbles | yes | **Fixed** for every exception the core can raise today (all detected in EX) | `Design/Core/Csr/csr_file.sv:221-252` |
+| D9/D10 CSR array, wrong `misa` | yes | **Fixed**: explicit registers; `misa = MXL\|I\|M\|F` | `Design/Core/Csr/csr_file.sv:58-63,139-184` |
 | D11 implicit nets | yes | **Partly**: nets declared, but no file has `` `default_nettype none`` | `grep default_nettype Design/*.sv` → no match |
 | D12 `bind` in RTL | yes | **Fixed** | no `bind`/`` `define VERIF`` in `Design/` |
-| A1–A8, A10–A12 (RV64) | broken | **RTL done**: `+define+XLEN=64` builds RV64I+M (`OP-32`, `OP-IMM-32`, `LD/SD/LWU`, 6-bit shamt, MXL=2, 64-bit counters, PC[2] instruction select) | `Design/shared_pkg.sv:15-18,33-34,364`; `Design/fetch_stage.sv:95-110`; `Design/execute_stage.sv:364-394` |
+| A1–A8, A10–A12 (RV64) | broken | **RTL done**: `+define+XLEN=64` builds RV64I+M (`OP-32`, `OP-IMM-32`, `LD/SD/LWU`, 6-bit shamt, MXL=2, 64-bit counters, PC[2] instruction select) | `Design/Common/shared_pkg.sv:15-18,33-34,364`; `Design/Core/Pipeline/fetch_stage.sv:95-110`; `Design/Core/Pipeline/execute_stage.sv:364-394` |
 | RV64 regression | — | **Not evidenced.** `Scripts/compile.do` passes no `XLEN` define; DESIGN_VERIFICATION_CHANGES §7 still lists "XLEN = 64 regression of every top" as to-do. I could not run Questa in this audit. | `Scripts/compile.do` |
 | B0.4/B3.6 "riscv-arch-test via RISCOF" | planned | **Plan is out of date**: riscv-arch-test now says its ACT4 framework *replaces the deprecated riscof tool* | [riscv-arch-test README](https://github.com/riscv-non-isa/riscv-arch-test) |
 | B8.4 "`rv32_defconfig`" | planned | Still exists, but mainline `ARCH_RV32I` now `depends on NONPORTABLE` (the 32-bit config fragment sets `CONFIG_NONPORTABLE=y`) | [arch/riscv/Kconfig](https://github.com/torvalds/linux/blob/master/arch/riscv/Kconfig), [32-bit.config](https://github.com/torvalds/linux/blob/master/arch/riscv/configs/32-bit.config) |
@@ -91,48 +91,48 @@ Linux; **missing** = nothing in RTL.
 
 | Requirement | Status | Evidence | Spec file |
 |---|---|---|---|
-| RV32I / RV64I base, standard encodings | present | `Design/opcode_decoder.sv:71-203` | [ISA_RV_BASE](ISA_RV_BASE.md) |
-| FENCE | present (NOP) | `Design/opcode_decoder.sv:177-180` | [ISA_RV_BASE](ISA_RV_BASE.md) |
-| M | present (single-cycle, combinational) | `Design/alu_decoder.sv` funct7 `0000001`; `Design/risc_alu.sv:70-81` | [ISA_M](ISA_M.md) |
-| A (LR/SC, AMO*) | **missing** | opcode `0101111` not in `opcode_t` (`Design/shared_pkg.sv:21-37`) → illegal | [ISA_A](ISA_A.md) |
-| Zicsr | present (M-mode CSR set) | `Design/csr_file.sv:186-219` | [ISA_ZICSR](ISA_ZICSR.md) |
-| Zifencei (FENCE.I) | Implemented on RV32 and RV64 | `Design/memory_stage.sv`, `Design/cache.sv` | [ISA_ZIFENCEI](ISA_ZIFENCEI.md) |
-| Zicntr `cycle`/`instret` (+`h`) | present | `Design/csr_file.sv:158-176,276-282` | [ISA_ZICNTR_TIME](ISA_ZICNTR_TIME.md) |
-| Zicntr `time`/`timeh` | **missing** (CSR `0xC01` traps; OpenSBI can emulate only if an MMIO timer exists) | `Design/csr_file.sv:177-182` | [ISA_ZICNTR_TIME](ISA_ZICNTR_TIME.md) |
-| F | partial (no FLW/FSW, no FMADD family, no `fflags` accrual, FS hardwired Dirty) | `Design/fpu_decoder.sv:13-19`; `Design/csr_file.sv:124,301-303` | [ISA_F_D](ISA_F_D.md) |
-| D | missing (FPU fixed to `SINGLE`) | `Design/execute_stage.sv:174`; `Design/shared_pkg.sv:366` | [ISA_F_D](ISA_F_D.md) |
-| C | missing | fetch assumes 4-byte instructions (`Design/fetch_stage.sv:112-117`) | [ISA_C](ISA_C.md) |
+| RV32I / RV64I base, standard encodings | present | `Design/Core/Pipeline/opcode_decoder.sv:71-203` | [ISA_RV_BASE](ISA_RV_BASE.md) |
+| FENCE | present (NOP) | `Design/Core/Pipeline/opcode_decoder.sv:177-180` | [ISA_RV_BASE](ISA_RV_BASE.md) |
+| M | present (single-cycle, combinational) | `Design/Core/Pipeline/alu_decoder.sv` funct7 `0000001`; `Design/Core/Pipeline/risc_alu.sv:70-81` | [ISA_M](ISA_M.md) |
+| A (LR/SC, AMO*) | **missing** | opcode `0101111` not in `opcode_t` (`Design/Common/shared_pkg.sv:21-37`) → illegal | [ISA_A](ISA_A.md) |
+| Zicsr | present (M-mode CSR set) | `Design/Core/Csr/csr_file.sv:186-219` | [ISA_ZICSR](ISA_ZICSR.md) |
+| Zifencei (FENCE.I) | Implemented on RV32 and RV64 | `Design/Core/Pipeline/memory_stage.sv`, `Design/Core/Cache/cache.sv` | [ISA_ZIFENCEI](ISA_ZIFENCEI.md) |
+| Zicntr `cycle`/`instret` (+`h`) | present | `Design/Core/Csr/csr_file.sv:158-176,276-282` | [ISA_ZICNTR_TIME](ISA_ZICNTR_TIME.md) |
+| Zicntr `time`/`timeh` | **missing** (CSR `0xC01` traps; OpenSBI can emulate only if an MMIO timer exists) | `Design/Core/Csr/csr_file.sv:177-182` | [ISA_ZICNTR_TIME](ISA_ZICNTR_TIME.md) |
+| F | partial (no FLW/FSW, no FMADD family, no `fflags` accrual, FS hardwired Dirty) | `Design/Core/Fpu/fpu_decoder.sv:13-19`; `Design/Core/Csr/csr_file.sv:124,301-303` | [ISA_F_D](ISA_F_D.md) |
+| D | missing (FPU fixed to `SINGLE`) | `Design/Core/Pipeline/execute_stage.sv:174`; `Design/Common/shared_pkg.sv:366` | [ISA_F_D](ISA_F_D.md) |
+| C | missing | fetch assumes 4-byte instructions (`Design/Core/Pipeline/fetch_stage.sv:112-117`) | [ISA_C](ISA_C.md) |
 
 ### 2.2 Privileged architecture
 
 | Requirement | Status | Evidence | Spec file |
 |---|---|---|---|
-| M-mode trap entry/exit, `mtvec` direct+vectored | present | `Design/csr_file.sv:239-297` | [PRIV_ARCH](PRIV_ARCH.md) |
-| Precise exceptions | present **only because every fault is detected in EX**; MMU/PMP/bus faults need commit at M | `Design/execute_stage.sv:412-459` | [TRAP_COMMIT_UNIT](modules/TRAP_COMMIT_UNIT.md) |
-| Privilege-mode register (M/S/U) | **missing** (`MPP` hardwired `11`) | `Design/csr_file.sv:123` | [PRIV_ARCH](PRIV_ARCH.md) |
-| S-mode CSRs (`sstatus` … `satp`) | **missing** | `Design/shared_pkg.sv:126-155` | [PRIV_ARCH](PRIV_ARCH.md) |
-| `medeleg`/`mideleg` | partial (read-only zero) | `Design/csr_file.sv:149-150` | [PRIV_ARCH](PRIV_ARCH.md) |
-| ECALL cause by mode (8/9/11) | partial (always 11) | `Design/execute_stage.sv:435-438` | [PRIV_ARCH](PRIV_ARCH.md) |
-| SRET, SFENCE.VMA | **missing** (decoded illegal) | `Design/decode_stage.sv:400-419` | [PRIV_ARCH](PRIV_ARCH.md) |
-| WFI | partial (legal NOP; allowed by spec) | `Design/decode_stage.sv:416` | [PRIV_ARCH](PRIV_ARCH.md) |
-| `mstatus` MPRV/SUM/MXR/TVM/TW/TSR | **missing** | `Design/csr_file.sv:118-126` | [PRIV_ARCH](PRIV_ARCH.md) |
+| M-mode trap entry/exit, `mtvec` direct+vectored | present | `Design/Core/Csr/csr_file.sv:239-297` | [PRIV_ARCH](PRIV_ARCH.md) |
+| Precise exceptions | present **only because every fault is detected in EX**; MMU/PMP/bus faults need commit at M | `Design/Core/Pipeline/execute_stage.sv:412-459` | [TRAP_COMMIT_UNIT](modules/TRAP_COMMIT_UNIT.md) |
+| Privilege-mode register (M/S/U) | **missing** (`MPP` hardwired `11`) | `Design/Core/Csr/csr_file.sv:123` | [PRIV_ARCH](PRIV_ARCH.md) |
+| S-mode CSRs (`sstatus` … `satp`) | **missing** | `Design/Common/shared_pkg.sv:126-155` | [PRIV_ARCH](PRIV_ARCH.md) |
+| `medeleg`/`mideleg` | partial (read-only zero) | `Design/Core/Csr/csr_file.sv:149-150` | [PRIV_ARCH](PRIV_ARCH.md) |
+| ECALL cause by mode (8/9/11) | partial (always 11) | `Design/Core/Pipeline/execute_stage.sv:435-438` | [PRIV_ARCH](PRIV_ARCH.md) |
+| SRET, SFENCE.VMA | **missing** (decoded illegal) | `Design/Core/Pipeline/decode_stage.sv:400-419` | [PRIV_ARCH](PRIV_ARCH.md) |
+| WFI | partial (legal NOP; allowed by spec) | `Design/Core/Pipeline/decode_stage.sv:416` | [PRIV_ARCH](PRIV_ARCH.md) |
+| `mstatus` MPRV/SUM/MXR/TVM/TW/TSR | **missing** | `Design/Core/Csr/csr_file.sv:118-126` | [PRIV_ARCH](PRIV_ARCH.md) |
 | `mcounteren`/`scounteren`/`menvcfg` | **missing** | not in `csr_index_t` | [ISA_ZICNTR_TIME](ISA_ZICNTR_TIME.md) |
-| S-level interrupts (SSIP/STIP/SEIP) | **missing** | `Design/csr_file.sv:127-135` | [PRIV_ARCH](PRIV_ARCH.md) |
+| S-level interrupts (SSIP/STIP/SEIP) | **missing** | `Design/Core/Csr/csr_file.sv:127-135` | [PRIV_ARCH](PRIV_ARCH.md) |
 | `satp` + Sv32 (RV32) / Sv39 (RV64) | **missing** | — | [MMU_SV32_SV39](MMU_SV32_SV39.md) |
 | PMP | **missing** (`0x3A0` is in the generator's *unknown* list) | `Program/riscv_testcase_generator.py:46` | [PMP](PMP.md) |
-| Access faults from the bus | **missing**: a non-OKAY refill leaves the line invalid and the cache re-requests forever; nothing reaches the pipeline | `Design/cache.sv:600-630` | [CACHE_MAINTENANCE](modules/CACHE_MAINTENANCE.md) |
+| Access faults from the bus | **missing**: a non-OKAY refill leaves the line invalid and the cache re-requests forever; nothing reaches the pipeline | `Design/Core/Cache/cache.sv:600-630` | [CACHE_MAINTENANCE](modules/CACHE_MAINTENANCE.md) |
 
 ### 2.3 Platform / SoC
 
 | Requirement | Status | Evidence | Spec file |
 |---|---|---|---|
-| Unified physical memory (code and data in one RAM) | **missing**: separate I and D memories, 4 KiB each | `Design/shared_pkg.sv:365`; `Verification/Risc/risc_top.sv` instantiates `InstrMem` and `DataMem` | [AXI_INTERCONNECT_MEMORY_MAP](modules/AXI_INTERCONNECT_MEMORY_MAP.md) |
-| Physical address width ≥ 32 bits | **missing** (`FINAL_ADDR_WIDTH = 12`) | `Design/shared_pkg.sv:365` | same |
-| Interconnect + address decode + uncached MMIO | **missing** | two private masters (`Design/riscv_processor.sv:46-114`) | same |
-| CLINT (`mtime`, `mtimecmp`, `msip`) | **missing** (raw interrupt pins) | `Design/riscv_processor.sv:42-44` | [CLINT](modules/CLINT.md) |
+| Unified physical memory (code and data in one RAM) | **missing**: separate I and D memories, 4 KiB each | `Design/Common/shared_pkg.sv:365`; `Verification/Core/Risc/risc_top.sv` instantiates `InstrMem` and `DataMem` | [AXI_INTERCONNECT_MEMORY_MAP](modules/AXI_INTERCONNECT_MEMORY_MAP.md) |
+| Physical address width ≥ 32 bits | **missing** (`FINAL_ADDR_WIDTH = 12`) | `Design/Common/shared_pkg.sv:365` | same |
+| Interconnect + address decode + uncached MMIO | **missing** | two private masters (`Design/Core/riscv_processor.sv:46-114`) | same |
+| CLINT (`mtime`, `mtimecmp`, `msip`) | **missing** (raw interrupt pins) | `Design/Core/riscv_processor.sv:42-44` | [CLINT](modules/CLINT.md) |
 | PLIC | **missing** | — | [PLIC](modules/PLIC.md) |
 | 16550 UART | **missing** | — | [UART_16550](modules/UART_16550.md) |
-| Boot ROM, reset vector ≠ 0 | **missing** (reset PC = 0) | `Design/wb_stage.sv:70-73` | [BOOT_ROM_SOC_TOP](modules/BOOT_ROM_SOC_TOP.md) |
+| Boot ROM, reset vector ≠ 0 | **missing** (reset PC = 0) | `Design/Core/Pipeline/wb_stage.sv:70-73` | [BOOT_ROM_SOC_TOP](modules/BOOT_ROM_SOC_TOP.md) |
 | Device tree, OpenSBI, kernel image | **missing** | — | [SW_DEVICETREE_OPENSBI_LINUX](modules/SW_DEVICETREE_OPENSBI_LINUX.md) |
 
 ---

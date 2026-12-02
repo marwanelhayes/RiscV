@@ -11,9 +11,13 @@
 #   program_info.txt  number of 32-bit words in the image
 #   tohost.txt        address of the tohost symbol (hex)
 #
+# --soc builds the SoC directed tests instead (Verification/Soc/tests/*.S or DIR,
+# link_soc.ld at 0x8000_0000, finisher-terminated; contract in Verification/Soc/README.md):
+#   binary1.txt, program_info.txt, and uart.expect / uart.rx copied from <name>.expect / <name>.rx
+#
 # Usage:
 #   python3 build_tests.py --xlen 32 --out <dir> [--riscv-tests <path>]
-#                          [--suites ui um ua uf mi si | --fence-i]
+#                          [--suites ui um ua uf mi si | --fence-i | --soc [DIR]]
 # Prints one line per test: "<name> <dir>" when built, "SKIP <name> <reason>"
 # when it does not link (too large for the memories) or is out of scope
 # (OUT_OF_SCOPE: needs an extension the core does not implement).
@@ -29,9 +33,10 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, ".."))
-COMPLIANCE = os.path.join(REPO, "Verification", "Compliance")   # link.ld and the directed .S tests
+COMPLIANCE = os.path.join(REPO, "Verification", "Core", "Compliance")   # link.ld and the directed .S tests
 PREFIX = "riscv64-unknown-elf-"
 MEM_BYTES = 131072                  # 2**FINAL_ADDR_WIDTH
+SOC_TESTS = os.path.join(REPO, "Verification", "Soc", "tests")      # soc_test.h, link_soc.ld, *.S
 
 # rv32mi/rv64mi/rv32si/rv64si tests the core does not claim (Documentation/Notes/blocks/B3.md, B4.md, Compliance)
 OUT_OF_SCOPE = {
@@ -95,6 +100,31 @@ def build(isa_dir, env_dir, name, source, xlen, out_dir, virt=False):
     return tdir, None
 
 
+def build_soc(name, source, xlen, out_dir):
+    """Compile one SoC directed test at 0x8000_0000; return (dir, None) or (None, reason)."""
+    arch = ["-march=rv32g", "-mabi=ilp32"] if xlen == 32 else ["-march=rv64g", "-mabi=lp64d"]
+    tdir = os.path.join(out_dir, name)
+    os.makedirs(tdir, exist_ok=True)
+    elf = os.path.join(tdir, name)
+    cc = subprocess.run([PREFIX + "gcc", *arch, "-static", "-mcmodel=medany", "-nostdlib", "-nostartfiles",
+                         "-I" + SOC_TESTS, "-I" + os.path.dirname(source), "-T" + os.path.join(SOC_TESTS, "link_soc.ld"),
+                         source, "-o", elf], capture_output=True, text=True)
+    if cc.returncode != 0:
+        return None, cc.stderr.strip().splitlines()[-1]
+    subprocess.run([PREFIX + "objcopy", "-O", "binary", elf, elf + ".bin"], check=True)
+    image = open(elf + ".bin", "rb").read()
+    image += bytes(-len(image) % 4)
+    with open(os.path.join(tdir, "binary1.txt"), "w") as f:
+        for i in range(0, len(image), 4):
+            f.write(f"{int.from_bytes(image[i:i + 4], 'little'):032b}\n")
+    with open(os.path.join(tdir, "program_info.txt"), "w") as f:
+        f.write(f"{len(image) // 4}\n")
+    for ext, copy in ((".expect", "uart.expect"), (".rx", "uart.rx")):
+        if os.path.exists(source[:-2] + ext):
+            shutil.copyfile(source[:-2] + ext, os.path.join(tdir, copy))
+    return tdir, None
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--xlen", type=int, choices=(32, 64), required=True)
@@ -103,7 +133,15 @@ def main():
     selection = ap.add_mutually_exclusive_group()
     selection.add_argument("--suites", nargs="+", default=["ui", "um", "ua", "uf", "mi", "si"])
     selection.add_argument("--fence-i", action="store_true", help="build only the two FENCE.I tests")
+    selection.add_argument("--soc", nargs="?", const=SOC_TESTS, help="build the SoC directed tests (*.S in DIR)")
     args = ap.parse_args()
+
+    if args.soc:
+        for source in sorted(glob.glob(os.path.join(args.soc, "*.S"))):
+            name = os.path.basename(source)[:-2]
+            tdir, why = build_soc(name, source, args.xlen, args.out)
+            print(f"{name} {tdir}" if tdir else f"SKIP {name} {why}")
+        return
 
     isa_dir = os.path.join(args.riscv_tests, "isa")
     env_dir = os.path.join(args.riscv_tests, "env", "p")
@@ -136,6 +174,7 @@ def main():
             tests.append((f"{suite}-p-pa_fault", os.path.join(COMPLIANCE, "pa_fault.S")))
             tests.append((f"{suite}-p-priv_pmp", os.path.join(COMPLIANCE, "priv_pmp.S")))
             tests.append((f"{suite}-p-priv_vm", os.path.join(COMPLIANCE, "priv_vm.S")))
+            tests.append((f"{suite}-p-priv_sstc", os.path.join(COMPLIANCE, "priv_sstc.S")))
 
     for name, source in tests:
         test = re.split(r"-[pv]-", name)[1]

@@ -25,9 +25,9 @@ Read this, then `Documentation/Notes/blocks/B4.md` in full (spec + "Implementati
 |---|---|---|
 | 1 | RTL S CSRs, delegation, SRET, irq arbitration; ISS; Spike `--priv=MSU`; commit checker; `si` suite | done, gated (3 seeds × 2 XLEN) |
 | 2a | real `mstatus.FS` (reset Off, FS=Off → FP/fcsr illegal, FP write → Dirty, SD); CSR env S RAL/predictor/coverage; SVA `a_irq`, `a_trap_s` | done, gated: 54/54 tops, 0 NOSPIKE, compliance 187 PASS / 18 FAIL / 13 SKIP |
-| 2b | generator S window + S handler; `Verification/Compliance/priv_s_mode.S`; coverage holes; 10-seed + 10k-interrupt gate; mutation proof | **in progress** (see below) |
+| 2b | generator S window + S handler; `Verification/Core/Compliance/priv_s_mode.S`; coverage holes; 10-seed + 10k-interrupt gate; mutation proof | **in progress** (see below) |
 
-Post-reboot fixes made by the parent (keep them): `Verification/Risc/csr_wr.sv` taps `FpOp`/`FpRegWrite` (without them execute_top/risc_top CSR scoreboard errored); `priv_u_mode.S` check 3 expects mstatus reset `0` / `0xA00000000` and sets FS = Initial after it.
+Post-reboot fixes made by the parent (keep them): `Verification/Core/Risc/csr_wr.sv` taps `FpOp`/`FpRegWrite` (without them execute_top/risc_top CSR scoreboard errored); `priv_u_mode.S` check 3 expects mstatus reset `0` / `0xA00000000` and sets FS = Initial after it.
 
 Known compliance baseline (must stay exactly): 18 FAIL = `rv32uf`/`rv64uf` fadd fcmp fcvt_w fdiv fmadd fmin ldst recoding, `rv64uf-p-fcvt`, `rv32ui-p-ma_data` (FLW/FSW not decoded, misaligned). 13 SKIP = ld_st/st_ld/ma_data(64) code size, lrsc data size, mi breakpoint/pmpaddr, si dirty ×2, rv64si icache-alias. With `priv_s_mode` added, PASS should become 189.
 
@@ -37,16 +37,16 @@ Known compliance baseline (must stay exactly): 18 FAIL = `rv32uf`/`rv64uf` fadd 
 - **Open failures (XLEN 32):**
   1. `risc_top` seeds 4 and 9: "program never reached its end (self-loop)", **0 ISS/Spike mismatches**. Seed 4: 3730 commits, 392 traps, 24 interrupts. DUT == ISS, so it is a trap storm or handler loop in the *generated program*, which points at the new generator S window/S handler (`Program/riscv_testcase_generator.py`), not the RTL. Reproduce: `Scripts/regress.sh -s 4 -x 32 -t risc_top`, then read `Scratch/x32/prog/s4/assembly1.s` (one program dir per seed) and the trap sequence. Check: the S handler re-trapping (illegal/misaligned inside handler, `sepc += 4` on an interrupt, SRET with SPP wrong), ECALL-from-S → M path, `stvec` vectored target alignment, WFI in a window with nothing to wake it.
   2. `mem_top` seed 6: `[SVA_MEMORY] MEM/WB did not capture the MEM result` @1525. B4 does not touch the memory stage, and seed 6 was never run before 2b. Likely a pre-existing seed-dependent issue: check it against HEAD (do not `git stash`/`checkout` the working tree, which holds all the uncommitted work; build a snapshot dir from `git show HEAD:<file>` copies, see the mutant recipe) before touching anything. Do not change Design/memory without owner approval (outside B4).
-- **Interrupt gate far off:** 111 (x32) + 49 (x64) = **160** interrupts over 20 risc_top runs; B4 needs ≥ 10 000. ~5–12 per run. Needs denser pulses in `drive_interrupts` (`Verification/Risc/risc_test_pkg.sv`) and/or more enable windows (mie/sie/MIE/SIE set) and longer programs. Count is from `commit_checker` `interrupts`.
+- **Interrupt gate far off:** 111 (x32) + 49 (x64) = **160** interrupts over 20 risc_top runs; B4 needs ≥ 10 000. ~5–12 per run. Needs denser pulses in `drive_interrupts` (`Verification/Core/Risc/risc_test_pkg.sv`) and/or more enable windows (mie/sie/MIE/SIE set) and longer programs. Count is from `commit_checker` `interrupts`.
 - csr_top coverage after 2a: 98.77% (x32) / 97.77% (x64). Unhit: `irq_cx` S-mode bins (sei/sti/ssi × deleg × enable), `wfi_cx` S/U, `trap_cx <u,c[6]>` (x32), `counter_cx <tm,1,s>` (x64). 2b worked on this; recheck the numbers in `Scratch/x*/coverage.txt`.
 
 ## Mutation proof (not yet run)
-Table: B4.md "Mutation proof" (12 rows) + FS-Off mutant (delete `(FpOp && MStatusFS == 2'b00) ||` in `Design/csr_file.sv`). Each must be caught; name the catching test.
+Table: B4.md "Mutation proof" (12 rows) + FS-Off mutant (delete `(FpOp && MStatusFS == 2'b00) ||` in `Design/Core/Csr/csr_file.sv`). Each must be caught; name the catching test.
 
 Recipe (own Scratch per copy, no clash with the repo):
 ```
 d=<scratchpad>/mut/<name>; mkdir -p $d; cp -r Design Verification Program Scripts $d/; ln -s $PWD/ThirdParty $d/ThirdParty
-sed -i '<line>s/old/new/' $d/Design/csr_file.sv; diff Design/csr_file.sv $d/Design/csr_file.sv   # must show exactly 1 intended line
+sed -i '<line>s/old/new/' $d/Design/Core/Csr/csr_file.sv; diff Design/Core/Csr/csr_file.sv $d/Design/Core/Csr/csr_file.sv   # must show exactly 1 intended line
 $d/Scripts/regress.sh -s 1234 -x "32 64" -t "csr_top risc_top" -c
 ```
 `sed -E` treats `(` as a group, and an earlier attempt silently matched nothing. Prefer line-number edits and always check the diff.

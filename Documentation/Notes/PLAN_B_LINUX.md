@@ -146,7 +146,7 @@ choice, not only re-check that the RTL equals itself.
 | # | Where | Defect | Consequence | Fix |
 |---|---|---|---|---|
 | V1 | all `*_predictor_pkg.sv` | Predictors are cycle-level copies of the RTL: decode copies the ×4 branch dialect, hazard copies WB-before-MEM, decode copies FEQ→FPR, execute trusts the DUT's own forwarding selects | A design error is reproduced in the model, so it can never fail | B1.0 |
-| V2 | `Verification/Risc/` | `risc_top` only re-runs the stage envs passively; there is no architectural (ISA-level) reference | D3, D8, D15–D19 are invisible at the full-core level | B1.0 (ISS commit checker) |
+| V2 | `Verification/Core/Risc/` | `risc_top` only re-runs the stage envs passively; there is no architectural (ISA-level) reference | D3, D8, D15–D19 are invisible at the full-core level | B1.0 (ISS commit checker) |
 | V3 | `mem_predictor_pkg.sv:365-430` | Sub-word load/store semantics commented out so the predictor matches the RTL | D22 hidden on purpose | B1.0/B1.4 |
 | V4 | `execute_predictor_pkg.sv:245`, `writeback_predictor_pkg.sv:102` | `$cast(exp_clone, exp)` publishes the mutable `exp` object instead of a clone | Every queued expectation aliases the latest one | B1.0 |
 | V5 | decode/execute/csr predictors, CSR RAL, items | 32-bit hard-coding: `{20{…}}`, `*4`, `1 << (W-1)`, `32'h…` masks, `+32'h4` | Envs cannot run at XLEN = 64 | B1.1 |
@@ -312,7 +312,7 @@ Hard rules:
 - Reset is `rst` active-low async, `if (!rst)`.
 - `begin`/`end` go on their own lines, as in the existing code.
 - Explicit `.port(signal)`. Use `.*` only in verification `bind`.
-- No `` `define`` / `bind` / `$display` in `Design/`. Verification hooks go in `Verification/<Env>/*_wr.sv` and are bound from the TB top (the fix for D12).
+- No `` `define`` / `bind` / `$display` in `Design/`. Verification hooks go in `Verification/Core/<Env>/*_wr.sv` and are bound from the TB top (the fix for D12).
 - Every new file is listed in `Scripts/compile.do` in the matching section (packages → stages → control → ALU → regfiles → memory → CSR → MMU → SoC).
 
 ### 3.3 XLEN-clean rules (enforced from B1.1; both widths regressed)
@@ -334,7 +334,7 @@ Hard rules:
 2. A stall at stage X freezes X and everything older-in-front (F…X); X+1 receives a bubble. A memory-side miss stalls **all** stages (fixes D3).
 3. The forwarding priority is always youngest-producer-first (MEM before WB; fixes D5).
 4. New operand consumers (CSR write data, AMO data, store data) take the **forwarded** operand, never the raw `RDxE` (fixes D7).
-5. Each rule above is captured as an SVA property in `Verification/Hazard/` before the RTL change lands.
+5. Each rule above is captured as an SVA property in `Verification/Core/Hazard/` before the RTL change lands.
 
 ### 3.5 Interface contract for memory-side blocks
 
@@ -359,7 +359,7 @@ Each new design block `X` ships with `Verification/<X>/`:
 …plus:
 
 - `Scripts/sim_<x>.do` cloned from `sim_mem.do`, and a row in `Scripts/README.md`.
-- A `Verification/Risc/<x>_wr.sv` wrapper bound into `risc_top` (same pattern as `fetch_wr`, `csr_wr`).
+- A `Verification/Core/Risc/<x>_wr.sv` wrapper bound into `risc_top` (same pattern as `fetch_wr`, `csr_wr`).
 - File-header and class-separator style per `Documentation/Notes/COMMENTING_STYLE.md`.
 - Coverage: one covergroup per architectural decision point, documented in `Verification/COVERAGE_README.md`.
 
@@ -367,9 +367,9 @@ On top of the per-block envs, three **whole-core** checkers are added once (Phas
 
 | Checker | What it proves | Where |
 |---|---|---|
-| `riscv-tests` runner | ISA conformance per extension (`-p-` physical, `-v-` virtual-memory variants) | `Verification/Compliance/` |
+| `riscv-tests` runner | ISA conformance per extension (`-p-` physical, `-v-` virtual-memory variants) | `Verification/Core/Compliance/` |
 | Spike lockstep co-simulation (RVFI → DPI) | Every retired instruction matches Spike: PC, rd write, CSR writes, trap cause/tval, memory ops | `Verification/Cosim/` |
-| `riscv-arch-test` via RISCOF | Signature-based compliance incl. privileged and PMP | `Verification/Compliance/riscof/` |
+| `riscv-arch-test` via RISCOF | Signature-based compliance incl. privileged and PMP | `Verification/Core/Compliance/riscof/` |
 
 ### 3.7 Change gate (per block, before approval is requested)
 
@@ -417,7 +417,7 @@ Each block = one approval + one PR-sized change. Do them in order inside a phase
 #### B0.2 RVFI retirement port (verification-only bind)
 - **Goal:** observe every retiring instruction without touching the RTL.
 - **Tasks:**
-  - [ ] `Verification/Risc/rvfi_wr.sv`, bound into `DUT.WriteBack`. It reconstructs `rvfi_valid, pc_rdata, insn, rd_addr, rd_wdata, trap, mem_addr, mem_rmask/wmask`.
+  - [ ] `Verification/Core/Risc/rvfi_wr.sv`, bound into `DUT.WriteBack`. It reconstructs `rvfi_valid, pc_rdata, insn, rd_addr, rd_wdata, trap, mem_addr, mem_rmask/wmask`.
   - [ ] Use the commit event of B1.0 (`ValidE` and E advancing, not squashed) as `rvfi_valid`, so RVFI and the in-house ISS checker see the same retirement stream.
 - **Exit:** the RVFI trace of the existing `risc_top` test prints sensibly.
 
@@ -431,7 +431,7 @@ Each block = one approval + one PR-sized change. Do them in order inside a phase
 
 #### B0.4 Compliance harness
 - **Tasks:**
-  - [ ] `Verification/Compliance/compliance_top.sv`: `riscv_processor` + RAM model + `tohost` monitor (pass when `tohost == 1`).
+  - [ ] `Verification/Core/Compliance/compliance_top.sv`: `riscv_processor` + RAM model + `tohost` monitor (pass when `tohost == 1`).
   - [ ] `Scripts/sim_compliance.do TEST=<name>` plus `run_compliance.sh` looping over a test list, emitting a pass/fail table.
 - **Exit:** harness runs `rv32ui-p-simple`. Failure is expected.
 
@@ -452,8 +452,8 @@ change, so all envs stay green at both XLENs.
 #### B1.0 Verification that can dissect the design (fixes V1–V4, V6, V7, V9)
 - **Goal:** a checker that fails on a wrong design choice. It is written from the spec, never copied from the RTL.
 - **Tasks:**
-  - [ ] `Verification/Risc/riscv_iss_pkg.sv`: an instruction-set simulator written from the ISA spec (RV32I/RV64I + M + Zicsr M-mode + the F subset the FPU implements, FP arithmetic via the existing FPU reference model). It holds its own PC, GPRs, FPRs, CSRs and a memory image loaded from the same program file.
-  - [ ] `Verification/Risc/commit_checker.sv`: bound into `risc_top`. On every committed instruction (E → M with `ValidE`, not squashed) it steps the ISS once and compares PC, `rd` write and value, store address/data/size, trap cause/`mepc`/`mtval`, and the next PC. Interrupts: when the DUT takes one, the ISS takes the same one. The first mismatch ends the test with ±10 instructions of context.
+  - [ ] `Verification/Reference/riscv_iss_pkg.sv`: an instruction-set simulator written from the ISA spec (RV32I/RV64I + M + Zicsr M-mode + the F subset the FPU implements, FP arithmetic via the existing FPU reference model). It holds its own PC, GPRs, FPRs, CSRs and a memory image loaded from the same program file.
+  - [ ] `Verification/Core/Risc/commit_checker.sv`: bound into `risc_top`. On every committed instruction (E → M with `ValidE`, not squashed) it steps the ISS once and compares PC, `rd` write and value, store address/data/size, trap cause/`mepc`/`mtval`, and the next PC. Interrupts: when the DUT takes one, the ISS takes the same one. The first mismatch ends the test with ±10 instructions of context.
   - [ ] Stage predictors rewritten from the spec where they encode ISA meaning (immediates, branch targets, which register file is written, load/store byte semantics, forwarding priority, trap/CSR semantics). Implementation-only encodings (`ALUControlE`, mux selects) stay cycle-accurate.
   - [ ] Clone bug fixed (V4).
   - [ ] Generator: standard encodings, all base instructions, `tohost`-style end signature (`ecall` with `a0` = 0 for pass); `risc_test` checks the signature (V7).
@@ -627,7 +627,7 @@ Block card (implementation spec, supersedes the text below where they differ): [
   - Comb lookup outputs `TLBHit`, `PPN`, `Perms`; round-robin refill.
   - `Flush` input (full flush on `sfence.vma`; ASID/VA-selective flush optional).
   - Two instances: `ITLB` in `fetch_stage`, `DTLB` in `memory_stage`.
-- **Verification:** `Verification/Tlb/` unit env with a random-PTE predictor.
+- **Verification:** `Verification/Core/Tlb/` unit env with a random-PTE predictor.
 
 #### B5.2 Page-table walker (`ptw.sv`)
 - **Design:**
@@ -669,6 +669,8 @@ Block card (implementation spec, supersedes the text below where they differ): [
 - **Exit:** `rv32mi-p-*` PMP-related tests and riscv-arch-test `pmp` suite pass.
 
 ### Phase 7 — SoC and memory system
+
+Block card (implementation spec, supersedes the text below where they differ): [blocks/B7.md](blocks/B7.md). Owner decisions 2026-11-29: fused bus (arbiter in the core), APB peripherals behind one bridge, uncached bypass in `memory_stage`, two address maps by parameter, Sstc + PLIC + test finisher in scope, repo reorganised first (B7.0).
 
 #### B7.1 `axi_interconnect.sv`
 - **Design:** 2 masters (I, D) × 5 slaves, fixed-priority arbiter (D > I), address decode per §2.2, `AXI_DECERR` on holes → access fault. Same AXI port naming as `cache.sv`.
@@ -790,7 +792,7 @@ keeps them). The rest is optional.
   - **PC rules:** `PC + 2` for compressed, `PC + 4` otherwise; the link value of C.JAL/C.JALR is `PC + 2`. Carry an `IsCompressedX` bit down the pipeline for that.
   - **IALIGN = 16:** branch/jump targets only need `target[0] = 0`, so instruction-address-misaligned can no longer happen on RV32IC; `mepc[0]` = 0 and `mepc[1]` becomes writable.
   - **Faults:** a fetch fault on the second half of a straddling instruction reports `mtval` = the address of that second half (Privileged spec).
-- **Verification:** the ISS learns RVC; the generator emits mixed 16/32-bit streams, including straddling ones; `rv32uc-p-*` / `rv64uc-p-*`; a fetch-aligner SVA env (`Verification/Fetch/`).
+- **Verification:** the ISS learns RVC; the generator emits mixed 16/32-bit streams, including straddling ones; `rv32uc-p-*` / `rv64uc-p-*`; a fetch-aligner SVA env (`Verification/Core/Fetch/`).
 - **Software:** `CONFIG_RISCV_ISA_C=y`, Buildroot ISA `rv32imac`, OpenSBI `PLATFORM_RISCV_ISA=rv32imac_zicsr_zifencei`, DT `riscv,isa-extensions` gains `"c"`.
 - **Exit:** compressed test suites pass at both XLENs; Linux boots to the shell with a `rv32imac` userland.
 

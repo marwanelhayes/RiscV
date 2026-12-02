@@ -12,8 +12,8 @@ do [file join $ROOT Scripts compile.do]
 
 # Load simulation
 # Spike lock-step next to the ISS when the DPI library is built
-# (cd $ROOT/Verification/Risc/spike && make)
-set spike_lib [file normalize $ROOT/Verification/Risc/spike/libspike_dpi]
+# (cd $ROOT/Verification/Reference/spike && make)
+set spike_lib [file normalize $ROOT/Verification/Reference/spike/libspike_dpi]
 if {[file exists $spike_lib.so]} {
     vsim -64 -sv_lib $spike_lib +SPIKE -voptargs=+acc -lib work risc_top -gPROGRAM_DIR=$ROOT/Program/Dump +UVM_VERBOSITY=UVM_LOW
 } else {
