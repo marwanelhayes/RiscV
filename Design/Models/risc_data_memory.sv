@@ -52,7 +52,7 @@ module risc_data_memory
 );
 
     localparam int BYTE_OFF_W = $clog2(DATA_WIDTH/8);
-    localparam int DEPTH = 2**(ADDR_WIDTH - BYTE_OFF_W); // One entry per DATA_WIDTH word
+    localparam int DEPTH = 2**(ADDR_WIDTH - BYTE_OFF_W);   // One entry per DATA_WIDTH word
     localparam int STRB_WIDTH = DATA_WIDTH / 8;
 
     logic [DATA_WIDTH-1:0] mem [DEPTH];
@@ -62,11 +62,24 @@ module risc_data_memory
     logic [7:0]            rlen, rcnt, wlen, wcnt;
     logic                  read_active, write_active;
 
-    assign raddr_next = (rburst == FIXED) ? raddr : raddr + (1 << rsize);
-    assign MARReady = !read_active;
-    assign MAWReady = !write_active && !MBValid;
-    assign MWReady  = write_active;
-    assign MBResp   = AXI_OKAY;
+    logic [ADDR_WIDTH-BYTE_OFF_W-1:0] ARIndex;      // word index of the AR address
+    logic [ADDR_WIDTH-BYTE_OFF_W-1:0] RNextIndex;   // word index of the next read beat
+    logic [ADDR_WIDTH-BYTE_OFF_W-1:0] WIndex;       // word index of the current write beat
+
+    always_comb
+    begin
+        if (rburst == FIXED)
+            raddr_next = raddr;
+        else
+            raddr_next = raddr + (1 << rsize);
+        ARIndex    = MARAddr[ADDR_WIDTH-1:BYTE_OFF_W];
+        RNextIndex = raddr_next[ADDR_WIDTH-1:BYTE_OFF_W];
+        WIndex     = waddr[ADDR_WIDTH-1:BYTE_OFF_W];
+        MARReady   = !read_active;
+        MAWReady   = !write_active && !MBValid;
+        MWReady    = write_active;
+        MBResp     = AXI_OKAY;
+    end
 
     initial 
     begin
@@ -101,7 +114,7 @@ module risc_data_memory
             begin
                 read_active <= 1'b1;
                 MRRValid <= 1'b1;
-                MRRData <= mem[MARAddr[ADDR_WIDTH-1:BYTE_OFF_W]];
+                MRRData <= mem[ARIndex];
                 MRRResp <= AXI_OKAY;
                 MRRLast <= (MARLen == '0);
                 raddr <= MARAddr;
@@ -122,7 +135,7 @@ module risc_data_memory
                 begin
                     rcnt <= rcnt + 1'b1;
                     raddr <= raddr_next;
-                    MRRData <= mem[raddr_next[ADDR_WIDTH-1:BYTE_OFF_W]];
+                    MRRData <= mem[RNextIndex];
                     MRRResp <= AXI_OKAY;
                     MRRLast <= ((rcnt + 1'b1) == rlen);
                 end
@@ -141,9 +154,10 @@ module risc_data_memory
             begin
                 for(int i = 0; i < STRB_WIDTH; i = i + 1)
                     if(MWStrb[i])
-                        mem[waddr[ADDR_WIDTH-1:BYTE_OFF_W]][8*i +: 8] <= MWData[8*i +: 8];
+                        mem[WIndex][8*i +: 8] <= MWData[8*i +: 8];
                 wcnt <= wcnt + 1'b1;
-                waddr <= (wburst == FIXED) ? waddr : waddr + (1 << wsize);
+                if(wburst != FIXED)
+                    waddr <= waddr + (1 << wsize);
                 if(MWLast || (wcnt == wlen))
                 begin
                     write_active <= 1'b0;

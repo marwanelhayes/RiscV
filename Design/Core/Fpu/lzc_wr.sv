@@ -4,7 +4,7 @@
 // Leading zero counter for normalization in FPU.
 // =============================================================================
 module lzc_wr #(
-    parameter int WIDTH = 24 // You can change this to ANY integer (e.g., 23, 24, 27, 53)
+    parameter int WIDTH = 24   // You can change this to ANY integer (e.g., 23, 24, 27, 53)
 )(
     input  logic [WIDTH-1:0]       A_in,
     // Output size is automatically calculated to hold 'WIDTH'
@@ -12,8 +12,9 @@ module lzc_wr #(
     output logic                   is_zero
 );
 
+    localparam int PWR2_W = 1 << $clog2(WIDTH);
+
     // 1. Calculate the next perfect power of 2 (e.g., 24 -> 32)
-    localparam int PWR2_W = 1 << $clog2(WIDTH); 
     
     logic [PWR2_W-1:0]          padded_A;
     logic [$clog2(PWR2_W)-1:0]  tree_count;
@@ -54,17 +55,19 @@ endmodule
 
 
 module lzc #(
-    parameter int WIDTH = 32,
+    parameter int WIDTH = 32
     // Automatically calculate the number of bits needed for the count
-    parameter int COUNT_WIDTH = $clog2(WIDTH) 
 )(
     input  logic [WIDTH-1:0]       A_in,  // Input operand A 
-    output logic [COUNT_WIDTH-1:0] Z_out, // Leading zero count (Z bits) [cite: 35]
+    output logic [$clog2(WIDTH)-1:0] Z_out, // Leading zero count (Z bits) [cite: 35]
     output logic                   V_flag // Valid flag (1 = has a '1', 0 = all zeros) 
                                           // Note: The paper defines V as the all-zero flag[cite: 35], 
                                           // but for tree logic, a 'Valid' flag is easier to route. 
                                           // We will invert it at the top level if needed.
 );
+
+    localparam int COUNT_WIDTH = $clog2(WIDTH);
+    localparam int HALF_WIDTH = WIDTH / 2;
 
     generate
         // -----------------------------------------------------------------
@@ -72,8 +75,11 @@ module lzc #(
         // -----------------------------------------------------------------
         if (WIDTH == 1) 
         begin : gen_base_1
-            assign Z_out = '0;
-            assign V_flag = A_in[0];
+            always_comb
+            begin
+                Z_out  = '0;
+                V_flag = A_in[0];
+            end
         end 
         
         // -----------------------------------------------------------------
@@ -82,8 +88,11 @@ module lzc #(
         else if (WIDTH == 2) 
         begin : gen_base_2
             // Concurrent evaluation of the 2 bits 
-            assign V_flag = A_in[1] | A_in[0]; 
-            assign Z_out  = ~A_in[1];          // If MSB is 0, count is 1. Else 0.
+            always_comb
+            begin
+                V_flag = A_in[1] | A_in[0];
+                Z_out  = ~A_in[1];          // If MSB is 0, count is 1. Else 0.
+            end
         end 
         
         // -----------------------------------------------------------------
@@ -92,7 +101,6 @@ module lzc #(
         else 
         begin : gen_tree
             // Split the input into Left (Upper) and Right (Lower) halves
-            localparam int HALF_WIDTH = WIDTH / 2;
             
             logic [$clog2(HALF_WIDTH)-1:0] Z_left;
             logic                          V_left;
@@ -123,7 +131,10 @@ module lzc #(
             // Instead of evaluating intermediate strings, we multiplex the 
             // Z bits directly based on the Valid flag of the upper half.
             // -------------------------------------------------------------
-            assign V_flag = V_left | V_right;
+            always_comb
+            begin
+                V_flag = V_left | V_right;
+            end
             
             always_comb 
             begin

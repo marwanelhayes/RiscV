@@ -47,7 +47,15 @@ module mem_top;
     .CACHE_READ_ONLY(DCACHE_READ_ONLY),
     .CACHE_AXI_SIZE(CACHE_AXI_SIZE),
     .FLP_WIDTH(FINAL_FLP_WIDTH),
-    .PMA_MAP(PMA_MAP)
+    .PMA_MAP(PMA_MAP),
+    .TLB_COUNT(TLB_ENTRIES),
+    .PMP_COUNT(PMP_ENTRIES),
+    .PMPADDR_W(PMP_ADDR_W),
+    .ASID_W(MMU_ASID_W),
+    .VPN_W(MMU_VPN_W),
+    .VPN_IDX_W(MMU_IDX_W),
+    .PPN_W(MMU_PPN_W),
+    .PTE_OFF_W(MMU_PTE_OFF_W)
     ) DUT
     (
         .clk(intf.clk),

@@ -14,7 +14,7 @@ module pmp_top;
     always #(CLK_PERIOD/2) clk = !clk;
 
     pmp_interface intf (clk);
-    pmp #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ENTRIES(PMP_ENTRIES)) DUT
+    pmp #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ENTRIES(PMP_ENTRIES), .ADDR_W(PMP_ADDR_W)) DUT
     (
         .PAddr(intf.PAddr),
         .Double(intf.Double),

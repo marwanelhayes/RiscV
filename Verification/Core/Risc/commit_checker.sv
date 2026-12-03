@@ -37,7 +37,7 @@
 // ISS, so a Spike-only mismatch means the ISS and the RTL share a misreading
 // of the spec (see Verification/Reference/spike/spike_dpi.cc for the core profile Spike runs with).
 //
-// SoC mode (MAP != BENCH_MAP, soc_top, card B7 W6): both models run the core's
+// SoC mode (MAP != BENCH_MAP, soc_top): both models run the core's
 // map (MAP, RESET_VECTOR): the image at MAP.MemBase, the boot ROM words that
 // soc_top read from the DUT ROM (riscv_iss_pkg::soc_rom_words), the device list
 // SOC_DEV_*. The Uc* ports carry the committing instruction's uncached access

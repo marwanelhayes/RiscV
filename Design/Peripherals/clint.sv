@@ -3,7 +3,7 @@
 // -----------------------------------------------------------------------------
 // Core-local interruptor: RISC-V ACLINT v1.0 MSWI (one hart) + MTIMER (one hart)
 // in the SiFive CLINT layout, behind an APB4 slave port (AMBA APB IHI 0024,
-// 32-bit data, no wait states, no errors). Card: Documentation/Notes/blocks/B7.md (W3a).
+// 32-bit data, no wait states, no errors).
 //
 // Registers (offsets inside the 64 KiB device; the offsets in between read 0 and
 // ignore writes):
@@ -23,8 +23,7 @@ import shared_pkg::*;
 
 module clint
 #(
-    parameter int TIMEBASE_DIV = SOC_TIMEBASE_DIV,
-    localparam int OFF_W = 16
+    parameter int TIMEBASE_DIV = 1
 )
 (
     // ─── Clock and reset ──────────────────────────────────────────────────────
@@ -35,7 +34,7 @@ module clint
     input  logic                PSel,
     input  logic                PEnable,
     input  logic                PWrite,
-    input  logic [OFF_W-1:0]    PAddr,          // offset inside the device
+    input  logic [15:0]         PAddr,          // offset inside the device
     input  logic [31:0]         PWData,
     input  logic [3:0]          PStrb,
     output logic [31:0]         PRData,
@@ -48,6 +47,7 @@ module clint
     output logic [63:0]         MTime
 );
 
+    localparam int OFF_W = 16;
     localparam int DIV_W = (TIMEBASE_DIV > 1) ? $clog2(TIMEBASE_DIV) : 1;
 
     // Word offsets (PAddr[15:2])
@@ -68,20 +68,44 @@ module clint
     logic              Access;
     logic              WriteEn;
     logic              Tick;
+    logic [1:0]        ByteOff;                 // PAddr byte offset inside a word
+    logic [31:0]       TimeCmpLo;               // mtimecmp lo/hi words
+    logic [31:0]       TimeCmpHi;
+    logic [31:0]       TimeCntLo;               // mtime lo/hi words
+    logic [31:0]       TimeCntHi;
+    logic              MsipWr;                  // PWData bit 0: msip
+    logic              MsipStrb;                // PStrb byte 0
 
-    assign Word    = PAddr[OFF_W-1:2];
-    assign Access  = PSel && PEnable;
-    assign WriteEn = Access && PWrite;
-    assign Tick    = (DivCnt == DIV_W'(TIMEBASE_DIV - 1));
+    always_comb
+    begin
+        ByteOff   = PAddr[1:0];
+        Word      = PAddr[OFF_W-1:2];
+        TimeCmpLo = TimeCmp[31:0];
+        TimeCmpHi = TimeCmp[63:32];
+        TimeCntLo = TimeCnt[31:0];
+        TimeCntHi = TimeCnt[63:32];
+        MsipWr    = PWData[0];
+        MsipStrb  = PStrb[0];
+        Access    = PSel && PEnable;
+        WriteEn   = Access && PWrite;
+        Tick      = (DivCnt == DIV_W'(TIMEBASE_DIV - 1));
+    end
 
     logic unused_bits;
-    assign unused_bits = ^PAddr[1:0];           // word-aligned accesses only
 
-    assign PReady    = 1'b1;
-    assign PSlvErr   = 1'b0;
-    assign MTime     = TimeCnt;
-    assign MSoftIrq  = MsipBit;
-    assign MTimerIrq = (TimeCnt >= TimeCmp);
+    always_comb
+    begin
+        unused_bits = ^ByteOff;                 // word-aligned accesses only
+    end
+
+    always_comb
+    begin
+        PReady    = 1'b1;
+        PSlvErr   = 1'b0;
+        MTime     = TimeCnt;
+        MSoftIrq  = MsipBit;
+        MTimerIrq = (TimeCnt >= TimeCmp);
+    end
 
     // Replace the strobed bytes of Old with New
     function automatic logic [31:0] merge(input logic [31:0] Old, input logic [31:0] New, input logic [3:0] Strb);
@@ -105,10 +129,10 @@ module clint
         begin
             case (Word)
                 MSIP_WORD:   PRData = {31'b0, MsipBit};
-                MTIMECMP_LO: PRData = TimeCmp[31:0];
-                MTIMECMP_HI: PRData = TimeCmp[63:32];
-                MTIME_LO:    PRData = TimeCnt[31:0];
-                MTIME_HI:    PRData = TimeCnt[63:32];
+                MTIMECMP_LO: PRData = TimeCmpLo;
+                MTIMECMP_HI: PRData = TimeCmpHi;
+                MTIME_LO:    PRData = TimeCntLo;
+                MTIME_HI:    PRData = TimeCntHi;
                 default:     PRData = '0;
             endcase
         end
@@ -126,26 +150,29 @@ module clint
         end
         else
         begin
-            DivCnt  <= Tick ? '0 : DivCnt + 1'b1;
-            if (WriteEn && Word == MSIP_WORD && PStrb[0])
+            if (Tick)
+                DivCnt <= '0;
+            else
+                DivCnt <= DivCnt + 1'b1;
+            if (WriteEn && Word == MSIP_WORD && MsipStrb)
             begin
-                MsipBit <= PWData[0];
+                MsipBit <= MsipWr;
             end
             if (WriteEn && Word == MTIMECMP_LO)
             begin
-                TimeCmp[31:0] <= merge(TimeCmp[31:0], PWData, PStrb);
+                TimeCmp <= {TimeCmpHi, merge(TimeCmpLo, PWData, PStrb)};
             end
             if (WriteEn && Word == MTIMECMP_HI)
             begin
-                TimeCmp[63:32] <= merge(TimeCmp[63:32], PWData, PStrb);
+                TimeCmp <= {merge(TimeCmpHi, PWData, PStrb), TimeCmpLo};
             end
             if (WriteEn && Word == MTIME_LO)
             begin
-                TimeCnt[31:0] <= merge(TimeCnt[31:0], PWData, PStrb);
+                TimeCnt <= {TimeCntHi, merge(TimeCntLo, PWData, PStrb)};
             end
             else if (WriteEn && Word == MTIME_HI)
             begin
-                TimeCnt[63:32] <= merge(TimeCnt[63:32], PWData, PStrb);
+                TimeCnt <= {merge(TimeCntHi, PWData, PStrb), TimeCntLo};
             end
             else if (Tick)
             begin

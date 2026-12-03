@@ -46,7 +46,7 @@ package risc_test_pkg;
         localparam int MEM_DEPTH = 2**(FINAL_ADDR_WIDTH-2);          // 32-bit instruction words
         localparam int PROGRAM_EXIT_DRAIN_CYCLES = 64;    // covers a D-cache write-back + refill
         localparam int PROGRAM_SAFETY_MARGIN_CYCLES = 64;
-        localparam int PROGRAM_MAX_CYCLE_FACTOR = 48;      // B5.3: -v programs loop ~7x their image size (card Open question 3)
+        localparam int PROGRAM_MAX_CYCLE_FACTOR = 48;      // -v programs loop ~7x their image size
 
         //Configuration objects for all pipeline stages
         mem_config MemoryConfiguration;

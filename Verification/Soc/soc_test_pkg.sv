@@ -1,8 +1,7 @@
 // =============================================================================
 // soc_test_pkg.sv
 // -----------------------------------------------------------------------------
-// soc_test: one directed program on riscv_soc (card B7 W6, contract in
-// Verification/Soc/README.md). A system test like risc_compliance_test: the
+// soc_test: one directed program on riscv_soc. A system test like risc_compliance_test: the
 // checkers are commit_checker (ISS + Spike lock-step at VIRT_MAP) and the bound
 // SVA; this class only runs the program and judges its end:
 //   - reset, then the UART TX writer (uart.log in the sim directory) and, with

@@ -1,7 +1,7 @@
 // =============================================================================
 // clint_sva.sv
 // -----------------------------------------------------------------------------
-// Timing and register rules of the CLINT (ACLINT MTIMER + MSWI, card B7 W3a),
+// Timing and register rules of the CLINT (ACLINT MTIMER + MSWI),
 // decoded from the APB pins, not from the RTL's own select signals:
 //   a_reset      reset values (mtime 0, mtimecmp all ones, msip 0)
 //   a_irq        MTimerIrq == (mtime >= mtimecmp) every cycle (unsigned 64-bit)

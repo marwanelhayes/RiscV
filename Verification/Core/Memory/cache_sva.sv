@@ -241,7 +241,7 @@ module cache_sva #(
             end
 
     // Write-back response. The cache completes a failed write-back as if it
-    // succeeded (CACHE_MAINTENANCE.md §3): the error reaches no instruction, so
+    // succeeded: the error reaches no instruction, so
     // it is reported here. Tests that inject it (+AXI_BRESP_ERR_PCT) demote this ID.
     a_wb_okay: assert property ((state == AXI_WR_RESP) && MBValid && MBReady |->
                                 (MBResp inside {AXI_OKAY, AXI_EXOKAY}))

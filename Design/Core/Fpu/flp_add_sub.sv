@@ -21,15 +21,11 @@ import shared_pkg::*;
 
 module flp_add_sub
 #(
-    parameter flp_t PRECISION   = SINGLE,
-    parameter int   WIDTH       = (PRECISION == SINGLE) ? 32 : 64,
-    parameter int   EXP_BITS    = (PRECISION == SINGLE) ? 8  : 11,
-    parameter int   FRAC_BITS   = (PRECISION == SINGLE) ? 23 : 52,
-    parameter int   BIAS        = (PRECISION == SINGLE) ? 127: 1023
+    parameter flp_t PRECISION   = SINGLE
 )(
     // ─── Operand inputs ───────────────────────────────────────────────────────
-    input   logic [WIDTH-1:0] a,           // First floating-point operand
-    input   logic [WIDTH-1:0] b,           // Second floating-point operand
+    input   logic [(PRECISION == SINGLE ? 32 : 64)-1:0] a,           // First floating-point operand
+    input   logic [(PRECISION == SINGLE ? 32 : 64)-1:0] b,           // Second floating-point operand
 
     // ─── Clock and reset ───────────────────────────────────────────────────────
     input   logic clk,                     // Clock signal
@@ -50,8 +46,13 @@ module flp_add_sub
     output  logic Zero,                    // Result is zero
 
     // ─── Result output ─────────────────────────────────────────────────────
-    output  logic [WIDTH-1:0] result        // Floating-point result
+    output  logic [(PRECISION == SINGLE ? 32 : 64)-1:0] result        // Floating-point result
 );
+
+    localparam int  WIDTH       = (PRECISION == SINGLE) ? 32 : 64;
+    localparam int  EXP_BITS    = (PRECISION == SINGLE) ? 8  : 11;
+    localparam int  FRAC_BITS   = (PRECISION == SINGLE) ? 23 : 52;
+    localparam int  BIAS        = (PRECISION == SINGLE) ? 127: 1023;
 
     logic [WIDTH-1:0] a_reg, a_next;
     logic [WIDTH-1:0] b_reg, b_next;
@@ -241,9 +242,22 @@ module flp_add_sub
         end
 
         // Overflow goes to infinity unless the mode rounds toward zero.
-        to_inf = (mode_in == RTZ) ? 1'b0 :
-                 (mode_in == RDN) ? sign :
-                 (mode_in == RUP) ? !sign : 1'b1;
+        if (mode_in == RTZ)
+        begin
+            to_inf = 1'b0;
+        end
+        else if (mode_in == RDN)
+        begin
+            to_inf = sign;
+        end
+        else if (mode_in == RUP)
+        begin
+            to_inf = !sign;
+        end
+        else
+        begin
+            to_inf = 1'b1;
+        end
 
         if (!q[FRAC_BITS])
         begin
@@ -251,8 +265,14 @@ module flp_add_sub
         end
         else if (e >= (2**EXP_BITS - 1))
         begin
-            RoundPack = to_inf ? {sign, {EXP_BITS{1'b1}}, {FRAC_BITS{1'b0}}}  // infinity
-                               : {sign, {(EXP_BITS-1){1'b1}}, 1'b0, {FRAC_BITS{1'b1}}}; // max finite
+            if (to_inf)
+            begin
+                RoundPack = {sign, {EXP_BITS{1'b1}}, {FRAC_BITS{1'b0}}};  // infinity
+            end
+            else
+            begin
+                RoundPack = {sign, {(EXP_BITS-1){1'b1}}, 1'b0, {FRAC_BITS{1'b1}}}; // max finite
+            end
         end
         else
         begin
@@ -332,6 +352,23 @@ module flp_add_sub
         end
     end
 
+    // IEEE 754 fields of the operands (Sign, Exponent, Fraction)
+    logic SignA, SignB;
+    logic [EXP_BITS-1:0] ExpA, ExpB;
+    logic [FRAC_BITS-1:0] FracA, FracB;
+    logic [EXP_BITS-1:0] RoundedExp;
+    logic [FRAC_BITS-1:0] RoundedFrac;
+
+    always_comb
+    begin
+        SignA = a_reg[WIDTH-1];
+        ExpA  = a_reg[WIDTH-2 -: EXP_BITS];
+        FracA = a_reg[FRAC_BITS-1:0];
+        SignB = b_reg[WIDTH-1];
+        ExpB  = b_reg[WIDTH-2 -: EXP_BITS];
+        FracB = b_reg[FRAC_BITS-1:0];
+    end
+
     always_comb
     begin: comb
         a_next = a_reg;
@@ -381,6 +418,8 @@ module flp_add_sub
         round_local = 1'b0;
         sticky_local = 1'b0;
         rounded_result = '0;
+        RoundedExp = '0;
+        RoundedFrac = '0;
         result_class = '0;
 
         busy = (state_reg != IDLE) && (state_reg != DONE);
@@ -439,13 +478,27 @@ module flp_add_sub
 
             SPLIT:
             begin
-                SignA_next = a_reg[WIDTH-1];
-                SignB_next = b_reg[WIDTH-1];
+                SignA_next = SignA;
+                SignB_next = SignB;
                 // A subnormal operand has an effective exponent of 1.
-                ExpA_next = (a_reg[WIDTH-2 -: EXP_BITS] == '0) ? EXP_BITS'(1) : a_reg[WIDTH-2 -: EXP_BITS];
-                ExpB_next = (b_reg[WIDTH-2 -: EXP_BITS] == '0) ? EXP_BITS'(1) : b_reg[WIDTH-2 -: EXP_BITS];
-                class_a = classify_value(a_reg[WIDTH-2 -: EXP_BITS], a_reg[FRAC_BITS-1:0]);
-                class_b = classify_value(b_reg[WIDTH-2 -: EXP_BITS], b_reg[FRAC_BITS-1:0]);
+                if (ExpA == '0)
+                begin
+                    ExpA_next = EXP_BITS'(1);
+                end
+                else
+                begin
+                    ExpA_next = ExpA;
+                end
+                if (ExpB == '0)
+                begin
+                    ExpB_next = EXP_BITS'(1);
+                end
+                else
+                begin
+                    ExpB_next = ExpB;
+                end
+                class_a = classify_value(ExpA, FracA);
+                class_b = classify_value(ExpB, FracB);
                 {AIsSub_next, AIsNan_next, AIsInf_next, AIsZero_next} = class_a;
                 {BIsSub_next, BIsNan_next, BIsInf_next, BIsZero_next} = class_b;
 
@@ -464,22 +517,22 @@ module flp_add_sub
                 end
                 else if (class_a[1] && class_b[1])
                 begin
-                    if ((mode_reg == ADD_FLP && (a_reg[WIDTH-1] != b_reg[WIDTH-1])) ||
-                        (mode_reg == SUB_FLP && (a_reg[WIDTH-1] == b_reg[WIDTH-1])))
+                    if ((mode_reg == ADD_FLP && (SignA != SignB)) ||
+                        (mode_reg == SUB_FLP && (SignA == SignB)))
                     begin
                         result_next = {1'b0, {EXP_BITS{1'b1}}, {1'b1, {(FRAC_BITS-1){1'b0}}}};
                         NaN_next = 1'b1;
                     end
                     else
                     begin
-                        result_next = {a_reg[WIDTH-1], {EXP_BITS{1'b1}}, {FRAC_BITS{1'b0}}};
+                        result_next = {SignA, {EXP_BITS{1'b1}}, {FRAC_BITS{1'b0}}};
                         Inf_next = 1'b1;
                     end
                     state_next = DONE;
                 end
                 else if (class_a[1])
                 begin
-                    result_next = {a_reg[WIDTH-1], {EXP_BITS{1'b1}}, {FRAC_BITS{1'b0}}};
+                    result_next = {SignA, {EXP_BITS{1'b1}}, {FRAC_BITS{1'b0}}};
                     Inf_next = 1'b1;
                     state_next = DONE;
                 end
@@ -487,11 +540,11 @@ module flp_add_sub
                 begin
                     if (mode_reg == ADD_FLP)
                     begin
-                        result_next = {b_reg[WIDTH-1], {EXP_BITS{1'b1}}, {FRAC_BITS{1'b0}}};
+                        result_next = {SignB, {EXP_BITS{1'b1}}, {FRAC_BITS{1'b0}}};
                     end
                     else
                     begin
-                        result_next = {~b_reg[WIDTH-1], {EXP_BITS{1'b1}}, {FRAC_BITS{1'b0}}};
+                        result_next = {~SignB, {EXP_BITS{1'b1}}, {FRAC_BITS{1'b0}}};
                     end
                     Inf_next = 1'b1;
                     state_next = DONE;
@@ -500,8 +553,8 @@ module flp_add_sub
                 begin
                     // Equal effective signs keep the sign; opposite signs give
                     // +0, or -0 when rounding down (IEEE 754 6.3).
-                    if (a_reg[WIDTH-1] == (b_reg[WIDTH-1] ^ (mode_reg == SUB_FLP)))
-                        result_next = {a_reg[WIDTH-1], {EXP_BITS{1'b0}}, {FRAC_BITS{1'b0}}};
+                    if (SignA == (SignB ^ (mode_reg == SUB_FLP)))
+                        result_next = {SignA, {EXP_BITS{1'b0}}, {FRAC_BITS{1'b0}}};
                     else
                         result_next = {(round_mode_reg == RDN), {EXP_BITS{1'b0}}, {FRAC_BITS{1'b0}}};
                     Zero_next = 1'b1;
@@ -515,9 +568,9 @@ module flp_add_sub
                     end
                     else
                     begin
-                        result_next = {~b_reg[WIDTH-1], b_reg[WIDTH-2:0]};
+                        result_next = {~SignB, ExpB, FracB};
                     end
-                    result_class = classify_value(result_next[WIDTH-2 -: EXP_BITS], result_next[FRAC_BITS-1:0]);
+                    result_class = classify_value(ExpB, FracB);
                     NaN_next = result_class[2];
                     Inf_next = result_class[1];
                     Zero_next = result_class[0];
@@ -526,7 +579,7 @@ module flp_add_sub
                 else if (class_b[0])
                 begin
                     result_next = a_reg;
-                    result_class = classify_value(result_next[WIDTH-2 -: EXP_BITS], result_next[FRAC_BITS-1:0]);
+                    result_class = classify_value(ExpA, FracA);
                     NaN_next = result_class[2];
                     Inf_next = result_class[1];
                     Zero_next = result_class[0];
@@ -542,20 +595,20 @@ module flp_add_sub
             begin
                 if (AIsSub_reg)
                 begin
-                    MantA_local = {1'b0, a_reg[FRAC_BITS-1:0]};
+                    MantA_local = {1'b0, FracA};
                 end
                 else
                 begin
-                    MantA_local = {1'b1, a_reg[FRAC_BITS-1:0]};
+                    MantA_local = {1'b1, FracA};
                 end
 
                 if (BIsSub_reg)
                 begin
-                    MantB_local = {1'b0, b_reg[FRAC_BITS-1:0]};
+                    MantB_local = {1'b0, FracB};
                 end
                 else
                 begin
-                    MantB_local = {1'b1, b_reg[FRAC_BITS-1:0]};
+                    MantB_local = {1'b1, FracB};
                 end
 
                 guard_local = 1'b0;
@@ -582,8 +635,15 @@ module flp_add_sub
                 guard_next = guard_local;
                 round_next = round_local;
                 sticky_next = sticky_local;
-                effective_sub_next = (mode_reg == ADD_FLP) ? (SignA_reg != SignB_reg) : (SignA_reg == SignB_reg);
-                if ((mode_reg == ADD_FLP) ? (SignA_reg != SignB_reg) : (SignA_reg == SignB_reg))
+                if (mode_reg == ADD_FLP)
+                begin
+                    effective_sub_next = (SignA_reg != SignB_reg);
+                end
+                else
+                begin
+                    effective_sub_next = (SignA_reg == SignB_reg);
+                end
+                if (effective_sub_next)
                 begin
                     state_next = TRUESUB;
                 end
@@ -613,7 +673,9 @@ module flp_add_sub
 
                 rounded_result = RoundPack(sign_local, $signed({2'b00, exp_local}), mant_sum[FRAC_BITS:0],
                                            guard_local, round_local, sticky_local, round_mode_reg);
-                result_class = classify_value(rounded_result[WIDTH-2 -: EXP_BITS], rounded_result[FRAC_BITS-1:0]);
+                RoundedExp  = rounded_result[WIDTH-2 -: EXP_BITS];
+                RoundedFrac = rounded_result[FRAC_BITS-1:0];
+                result_class = classify_value(RoundedExp, RoundedFrac);
                 result_next = rounded_result;
                 Overflow_next = result_class[1];
                 Underflow_next = result_class[0];
@@ -668,7 +730,9 @@ module flp_add_sub
                     // subnormal instead of flushing to zero.
                     rounded_result = RoundPack(sign_local, $signed({2'b00, exp_local}), ext_diff[FRAC_BITS+3:3],
                                                ext_diff[2], ext_diff[1], ext_diff[0], round_mode_reg);
-                    result_class = classify_value(rounded_result[WIDTH-2 -: EXP_BITS], rounded_result[FRAC_BITS-1:0]);
+                    RoundedExp  = rounded_result[WIDTH-2 -: EXP_BITS];
+                    RoundedFrac = rounded_result[FRAC_BITS-1:0];
+                    result_class = classify_value(RoundedExp, RoundedFrac);
                     result_next = rounded_result;
                     Overflow_next = 1'b0;
                     Underflow_next = result_class[0];

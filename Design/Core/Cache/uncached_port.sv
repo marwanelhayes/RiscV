@@ -93,32 +93,49 @@ module uncached_port
     logic                      RespErr;
     logic                      unused_rlast;
 
-    assign unused_rlast = MRRLast;                  // AxLEN = 0: the only beat is the last
+    always_comb
+    begin
+        unused_rlast = MRRLast;                     // AxLEN = 0: the only beat is the last
+    end
 
-    assign AddrLeft      = (ArPend && !MARReady) || (AwPend && !MAWReady) || (WPend && !MWReady);
-    assign RespHandshake = WriteQ ? (MBValid && MBReady) : (MRRValid && MRReady);
-    assign RespErr       = WriteQ ? (MBResp != AXI_OKAY) : (MRRResp != AXI_OKAY);
+    always_comb
+    begin
+        AddrLeft = (ArPend && !MARReady) || (AwPend && !MAWReady) || (WPend && !MWReady);
+        if (WriteQ)
+        begin
+            RespHandshake = MBValid && MBReady;
+            RespErr       = (MBResp != AXI_OKAY);
+        end
+        else
+        begin
+            RespHandshake = MRRValid && MRReady;
+            RespErr       = (MRRResp != AXI_OKAY);
+        end
+    end
 
-    assign Busy     = (State != UcIdle);
-    assign Done     = (State == UcDone);
+    always_comb
+    begin
+        Busy     = (State != UcIdle);
+        Done     = (State == UcDone);
 
-    assign MARAddr  = AddrQ;
-    assign MARLen   = 8'd0;
-    assign MARSize  = AXI_SIZE'(SizeQ);
-    assign MARBurst = INCR;
-    assign MARValid = ArPend;
-    assign MRReady  = (State == UcResp) && !WriteQ;
+        MARAddr  = AddrQ;
+        MARLen   = 8'd0;
+        MARSize  = AXI_SIZE'(SizeQ);
+        MARBurst = INCR;
+        MARValid = ArPend;
+        MRReady  = (State == UcResp) && !WriteQ;
 
-    assign MAWAddr  = AddrQ;
-    assign MAWLen   = 8'd0;
-    assign MAWSize  = AXI_SIZE'(SizeQ);
-    assign MAWBurst = INCR;
-    assign MAWValid = AwPend;
-    assign MWData   = WDataQ;
-    assign MWStrb   = ByteEnQ;
-    assign MWLast   = 1'b1;
-    assign MWValid  = WPend;
-    assign MBReady  = (State == UcResp) && WriteQ;
+        MAWAddr  = AddrQ;
+        MAWLen   = 8'd0;
+        MAWSize  = AXI_SIZE'(SizeQ);
+        MAWBurst = INCR;
+        MAWValid = AwPend;
+        MWData   = WDataQ;
+        MWStrb   = ByteEnQ;
+        MWLast   = 1'b1;
+        MWValid  = WPend;
+        MBReady  = (State == UcResp) && WriteQ;
+    end
 
     // ─── Control: FSM, VALIDs, error ─────────────────────────────────────────
     always_ff @(posedge clk or negedge rst)

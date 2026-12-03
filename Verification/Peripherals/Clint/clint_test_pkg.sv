@@ -4,7 +4,7 @@
 // CLINT test: active clint_env. First the UVM built-in register sequences run
 // through the APB frontdoor (hw reset, access, bit bash), then the random
 // scenarios of clint_seq. mtime is excluded from the reset compare and the bit
-// bash by the card (see clint_reg_block_pkg).
+// bash (see clint_reg_block_pkg).
 //
 // Configuration, environment, main sequence and objection handling come from
 // tb_base_pkg::block_test.

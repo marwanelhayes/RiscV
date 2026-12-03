@@ -15,7 +15,8 @@ module csr_top;
 
     csr_interface intf (clk);
 
-    csr_file #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(FINAL_ADDR_WIDTH)) DUT
+    csr_file #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(FINAL_ADDR_WIDTH),
+        .PMP_COUNT(PMP_ENTRIES), .PMPADDR_W(PMP_ADDR_W), .ASID_W(MMU_ASID_W), .PPN_W(MMU_PPN_W)) DUT
     (
         .clk(intf.clk),
         .rst(intf.rst),

@@ -1,7 +1,7 @@
 // =============================================================================
 // soc_interface.sv
 // -----------------------------------------------------------------------------
-// SoC bench interface (card B7 W6): reset and the UART RX input driven by the
+// SoC bench interface: reset and the UART RX input driven by the
 // test (clocking block mck), the UART TX stream and the sifive,test0 finisher
 // sampled every clock (clocking block pck). Contract: Verification/Soc/README.md.
 // =============================================================================

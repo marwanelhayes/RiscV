@@ -26,7 +26,12 @@ import shared_pkg::*;
 
 module ptw
 #(
-    parameter int DATA_WIDTH = 32                   // XLEN; the PTE is DATA_WIDTH bits (4 B / 8 B)
+    parameter int DATA_WIDTH = 32,                  // XLEN; the PTE is DATA_WIDTH bits (4 B / 8 B)
+    parameter int VPN_W      = 20,                  // widest VPN: 20 (Sv32) / 45 (Sv57)
+    parameter int VPN_IDX_W  = 10,                  // VPN bits per level: 10 (Sv32) / 9 (Sv39, Sv48, Sv57)
+    parameter int PPN_W      = 22,                  // PTE PPN bits: 22 / 44
+    parameter int ASID_W     = 9,                   // ASIDMAX: 9 / 16
+    parameter int PTE_OFF_W  = 2                    // log2 of the PTE size in bytes: 2 / 3
 )
 (
     // ─── Clock and reset ───────────────────────────────────────────────────────
@@ -39,12 +44,12 @@ module ptw
     input  logic [DATA_WIDTH-1:0]    VAddrI,        // ITLB miss address
     input  logic [DATA_WIDTH-1:0]    VAddrD,        // DTLB miss address
     input  vm_mode_t                 SatpMode,      // Translation mode, latched at walk start
-    input  logic [MMU_PPN_W-1:0]     SatpPpn,       // Root page table PPN, latched at walk start
-    input  logic [MMU_ASID_W-1:0]    SatpAsid,      // ASID, latched at walk start
+    input  logic [PPN_W-1:0]     SatpPpn,       // Root page table PPN, latched at walk start
+    input  logic [ASID_W-1:0]    SatpAsid,      // ASID, latched at walk start
 
     // ── PTE read on the D-cache CPU port ────────────────────────────────────────
     output logic                     PtwReadEn,     // PTE read request
-    output logic [MMU_PA_W-1:0]      PtwAddr,       // PTE physical address
+    output logic [PPN_W+11:0]      PtwAddr,       // PTE physical address
     input  logic                     PtwAddrFault,  // PtwAddr fails PMA/PMP: nothing is read
     input  logic                     PtwReadDone,   // PTE read data valid
     input  logic [DATA_WIDTH-1:0]    PtwReadData,   // PTE
@@ -52,11 +57,11 @@ module ptw
     // ── TLB refill ──────────────────────────────────────────────────────────────
     output logic                     RefillI,       // Refill the ITLB (one-cycle pulse)
     output logic                     RefillD,       // Refill the DTLB (one-cycle pulse)
-    output logic [MMU_VPN_W-1:0]     RefillVPN,     // Refill virtual page number
-    output logic [MMU_PPN_W-1:0]     RefillPPN,     // Refill physical page number
+    output logic [VPN_W-1:0]     RefillVPN,     // Refill virtual page number
+    output logic [PPN_W-1:0]     RefillPPN,     // Refill physical page number
     output logic [2:0]               RefillLevel,   // Leaf level: 0 = 4 KiB, 1 = 4 MiB / 2 MiB, 2 = 1 GiB, ...
     output logic [6:0]               RefillFlags,   // Refill {G, D, A, U, X, W, R}
-    output logic [MMU_ASID_W-1:0]    RefillAsid,    // ASID of the walk
+    output logic [ASID_W-1:0]    RefillAsid,    // ASID of the walk
 
     // ── Walk faults ─────────────────────────────────────────────────────────────
     output logic                     FaultI,        // Held ITLB walk fault
@@ -70,12 +75,15 @@ module ptw
     output logic                     PTWBusy        // Walk in progress or a request pending
 );
 
+    localparam int PA_W      = PPN_W + 12;          // translated PA: 34 / 56
+    localparam int LEVELS    = VPN_W / VPN_IDX_W;    // Sv32: 2, Sv57: 5
+
     ptw_state_t State;
     logic                  ForI;                    // Walk serves the ITLB
-    logic [MMU_VPN_W-1:0]  VA;                      // VPN being translated
+    logic [VPN_W-1:0]  VA;                      // VPN being translated
     logic [2:0]            Level;                   // Level of the table being read, 0 = leaf table
-    logic [MMU_PPN_W-1:0]  Base;                    // PPN of the table being read
-    logic [MMU_ASID_W-1:0] Asid;                    // ASID of the walk
+    logic [PPN_W-1:0]  Base;                    // PPN of the table being read
+    logic [ASID_W-1:0] Asid;                    // ASID of the walk
 
     // ─── PTE fields (Priv §12.3.2, §12.4.1); RSW [9:8] is never read ───────────
     logic Valid;
@@ -86,7 +94,7 @@ module ptw
     logic Global;
     logic Accessed;
     logic Dirty;
-    logic [MMU_PPN_W-1:0] PhysPageNum;
+    logic [PPN_W-1:0] PhysPageNum;
     logic       Napot;                              // N, bit 63 (no Svnapot)
     logic [1:0] Pbmt;                               // PBMT, bits 62:61 (no Svpbmt)
     logic [6:0] Reserved;                           // Bits 60:54
@@ -97,18 +105,40 @@ module ptw
 
     if (DATA_WIDTH == 64)
     begin:gen_pte64
-        assign Napot    = PtwReadData[63];
-        assign Pbmt     = PtwReadData[62:61];
-        assign Reserved = PtwReadData[60:54];
-        assign unused_bits = ^{VAddrI[63:57], VAddrI[11:0], VAddrD[63:57], VAddrD[11:0], PtwReadData[9:8]};
+        always_comb
+        begin
+            Napot       = PtwReadData[63];
+            Pbmt        = PtwReadData[62:61];
+            Reserved    = PtwReadData[60:54];
+            unused_bits = ^{VAddrI[63:57], VAddrI[11:0], VAddrD[63:57], VAddrD[11:0], PtwReadData[9:8]};
+        end
     end:gen_pte64
     else
     begin:gen_pte32
-        assign Napot    = 1'b0;
-        assign Pbmt     = 2'b00;
-        assign Reserved = 7'b0;
-        assign unused_bits = ^{VAddrI[11:0], VAddrD[11:0], PtwReadData[9:8]};
+        always_comb
+        begin
+            Napot       = 1'b0;
+            Pbmt        = 2'b00;
+            Reserved    = 7'b0;
+            unused_bits = ^{VAddrI[11:0], VAddrD[11:0], PtwReadData[9:8]};
+        end
     end:gen_pte32
+
+    // ─── Virtual page number per level (Priv §12.3.1, §12.4.1), split once ────
+    // VPN[i] is level i of the walked page number; ReqVPNI/ReqVPND are the VPN of each requester.
+    logic [LEVELS-1:0][VPN_IDX_W-1:0] VPN;
+    logic [LEVELS-1:0][VPN_IDX_W-1:0] ReqVPNI;
+    logic [LEVELS-1:0][VPN_IDX_W-1:0] ReqVPND;
+
+    always_comb
+    begin
+        VPN = VA;
+        for (int l = 0; l < LEVELS; l++)
+        begin
+            ReqVPNI[l] = VAddrI[12 + l * VPN_IDX_W +: VPN_IDX_W];
+            ReqVPND[l] = VAddrD[12 + l * VPN_IDX_W +: VPN_IDX_W];
+        end
+    end
 
     // ─── PTE evaluation (steps 3-5 and 7 of the translation process) ──────────
     logic Evaluate;
@@ -118,8 +148,8 @@ module ptw
     logic Descend;
     logic Leaf;
     logic WalkFault;
-    logic [MMU_IDX_W-1:0] VpnSeg;                   // VPN[Level]
-    logic [MMU_PPN_W-1:0] SuperMask;                // Low Level*MMU_IDX_W PPN bits
+    logic [VPN_IDX_W-1:0] VpnSeg;                   // VPN[Level]
+    logic [PPN_W-1:0] SuperMask;                // Low Level*VPN_IDX_W PPN bits
 
     always_comb
     begin
@@ -131,21 +161,26 @@ module ptw
         Global      = PtwReadData[5];
         Accessed    = PtwReadData[6];
         Dirty       = PtwReadData[7];
-        PhysPageNum = PtwReadData[MMU_PPN_W+9:10];
+        PhysPageNum = PtwReadData[PPN_W+9:10];
 
-        VpnSeg     = MMU_IDX_W'(VA >> (Level * MMU_IDX_W));
-        SuperMask  = (MMU_PPN_W'(1) << (Level * MMU_IDX_W)) - MMU_PPN_W'(1);
+        VpnSeg     = '0;
+        for (int l = 0; l < LEVELS; l++)
+        begin
+            if (l == int'(Level))
+                VpnSeg = VPN[l];
+        end
+        SuperMask  = (PPN_W'(1) << (Level * VPN_IDX_W)) - PPN_W'(1);
 
         Evaluate   = (State == PTW_READ) && !PtwAddrFault && PtwReadDone;
         Invalid    = !Valid || (!Readable && Writable) || Napot || (Pbmt != 2'b00) || (Reserved != 7'b0);
         Pointer    = !Readable && !Executable;     // Non-leaf PTE (R=0, X=0)
-        Misaligned = (PhysPageNum & SuperMask) != '0;  // Spike mmu.cc:782
+        Misaligned = (PhysPageNum & SuperMask) != '0;  // Misaligned superpage (Priv §12.3.2)
         Descend    = Evaluate && !Invalid && Pointer && (Level != 3'd0) && !(Dirty || Accessed || User);
         Leaf       = Evaluate && !Invalid && !Pointer && !Misaligned;
         WalkFault  = ((State == PTW_READ) && PtwAddrFault) || (Evaluate && !Descend && !Leaf);
 
         // ─── Outputs ───────────────────────────────────────────────────────────────
-        PtwAddr     = {Base, VpnSeg, MMU_PTE_OFF_W'(0)};
+        PtwAddr     = {Base, VpnSeg, PTE_OFF_W'(0)};
         PtwReadEn   = (State == PTW_READ) && !PtwAddrFault;
         RefillI     = Leaf && ForI;
         RefillD     = Leaf && !ForI;
@@ -180,7 +215,10 @@ module ptw
                 begin
                     State <= PTW_READ;
                     ForI  <= !ReqD;
-                    VA    <= ReqD ? VAddrD[MMU_VPN_W+11:12] : VAddrI[MMU_VPN_W+11:12];
+                    if (ReqD)
+                        VA <= ReqVPND;
+                    else
+                        VA <= ReqVPNI;
                     Level <= 3'(vm_levels(SatpMode) - 1);
                     Base  <= SatpPpn;
                     Asid  <= SatpAsid;

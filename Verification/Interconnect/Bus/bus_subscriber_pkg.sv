@@ -3,7 +3,7 @@
 // -----------------------------------------------------------------------------
 // SoC bus functional coverage: one covergroup sampled on every monitored item.
 //
-// Region and hole kinds come from the card's address map (bus_predictor_pkg);
+// Region and hole kinds come from the SoC address map (bus_predictor_pkg);
 // the RV64 split kinds from the APB transfers the monitor saw on the device
 // ports. See Verification/COVERAGE_README.md for the bins and their rationale.
 // =============================================================================

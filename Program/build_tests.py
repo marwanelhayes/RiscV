@@ -38,7 +38,7 @@ PREFIX = "riscv64-unknown-elf-"
 MEM_BYTES = 131072                  # 2**FINAL_ADDR_WIDTH
 SOC_TESTS = os.path.join(REPO, "Verification", "Soc", "tests")      # soc_test.h, link_soc.ld, *.S
 
-# rv32mi/rv64mi/rv32si/rv64si tests the core does not claim (Documentation/Notes/blocks/B3.md, B4.md, Compliance)
+# rv32mi/rv64mi/rv32si/rv64si tests the core does not claim (see Compliance)
 OUT_OF_SCOPE = {
     "breakpoint": "out of scope: needs Sdtrig trigger CSRs (tselect traps)",
 }

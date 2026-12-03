@@ -37,7 +37,7 @@ package clint_subscriber_pkg;
                 ignore_bins penable_without_psel = {2'b01};
             }
 
-            // Register of an access: the five registers of the card, and the offsets in between
+            // Register of an access: the five registers, and the offsets in between
             // (just above msip, below / between / above mtimecmp and mtime, top of the page).
             // Word-aligned offsets only (the item constraint Aligned).
             Reg_cg: coverpoint sub_item.PAddr iff(sub_item.rst && sub_item.PSel && sub_item.PEnable)

@@ -1,8 +1,7 @@
 // =============================================================================
 // bus_predictor_pkg.sv
 // -----------------------------------------------------------------------------
-// Reference model of the SoC bus, written from the B7 card (Documentation/Notes/
-// blocks/B7.md: Address maps, W4) and AMBA AXI4, never from the RTL.
+// Reference model of the SoC bus, written from the SoC address map and AMBA AXI4, never from the RTL.
 //
 // Address map (QEMU virt):
 //   boot ROM     0x0000_1000, 4 KiB     read-only, writes -> SLVERR
@@ -26,7 +25,7 @@
 //     the UART picks byte registers by it), PSTRB = 0 on a read.
 //
 // State: byte-addressed DRAM, one word memory per device (TB register files,
-// unwritten words read 0) and the ROM words from the card.
+// unwritten words read 0) and the ROM words from the spec.
 // Read data of an error beat is not predicted (the item compare skips it).
 // =============================================================================
 package bus_predictor_pkg;
@@ -42,7 +41,7 @@ package bus_predictor_pkg;
 
     localparam bit WIDE = (DW == 64);
 
-    // Region of an address from the card's map
+    // Region of an address from the spec map
     function automatic bus_region_t region_of (bit [31:0] a);
         if (a >= 32'h0010_0000 && a < 32'h1000_1000)
         begin
@@ -88,7 +87,7 @@ package bus_predictor_pkg;
         endcase
     endfunction:hole_of
 
-    // Boot ROM word from the card (5 instructions, rest 0)
+    // Boot ROM word from the spec (5 instructions, rest 0)
     function automatic bit [31:0] rom_word (int unsigned idx);
         case (idx)
             0: return 32'hf1402573;     // csrr  a0, mhartid
@@ -130,13 +129,13 @@ package bus_predictor_pkg;
         bit [7:0]  dram   [bit [31:0]];      // byte-addressed DRAM
         bit [31:0] devmem [bit [33:0]];      // key {dev, word offset}
 
-        // The map in this file is the card's; shared_pkg (used by the RTL) must agree
+        // The map in this file is the spec's; shared_pkg (used by the RTL) must agree
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             if (SOC_DRAM_BASE != 64'h8000_0000 || SOC_DRAM_LOG2 != 26 || SOC_ROM_BASE != 64'h1000 || SOC_ROM_LOG2 != 12 ||
                 SOC_IO_BASE != 64'h0010_0000 || SOC_IO_LIMIT != 64'h1000_1000 || SOC_FINISHER_BASE != 32'h0010_0000 ||
                 SOC_CLINT_BASE != 32'h0200_0000 || SOC_PLIC_BASE != 32'h0C00_0000 || SOC_UART_BASE != 32'h1000_0000)
-                `uvm_error(get_type_name(), "shared_pkg SoC address constants differ from the B7 card")
+                `uvm_error(get_type_name(), "shared_pkg SoC address constants differ from the spec map")
         endfunction:build_phase
 
         function bit [31:0] dev_word (bit [1:0] dev, bit [31:0] byte_off);

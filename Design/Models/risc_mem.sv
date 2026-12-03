@@ -13,7 +13,7 @@ import shared_pkg::*;
 module risc_mem
 #(
     parameter int DATA_WIDTH = 32,   // XLEN
-    parameter int ADDR_WIDTH = 5     // 32 registers
+    parameter int ADDR_WIDTH = 5    // 32 registers
 ) 
 (
     // ─── Clock and reset ───────────────────────────────────────────────────────
@@ -32,14 +32,17 @@ module risc_mem
     output logic signed [DATA_WIDTH-1:0] RD2     // Read data port 2
 );
     // ─── Internal parameters ─────────────────────────────────────────────────
-    localparam int DEPTH = 2**ADDR_WIDTH;    // 32 registers
+    localparam int DEPTH = 2**ADDR_WIDTH;   // 32 registers
     
     // ─── Internal registers – memory storage ────────────────────────────────
     logic [DATA_WIDTH-1:0] mem [32];    // 32 × XLEN registers
 
     // ─── Combinational read ─────────────────────────────────────────────────
-    assign RD1 = mem[Rs1];    // Read from source register 1
-    assign RD2 = mem[Rs2];    // Read from source register 2
+    always_comb
+    begin
+        RD1 = mem[Rs1];    // Read from source register 1
+        RD2 = mem[Rs2];    // Read from source register 2
+    end
 
     // ─── Synchronous write on negative clock edge ──────────────────────────
     always_ff @(negedge clk or negedge rst) 

@@ -1,4 +1,4 @@
-"""One-line RTL mutants of the B4, B5, B6 and B7 blocks: build, run and check them all.
+"""One-line RTL mutants of the CSR, MMU, PMP and SoC blocks: build, run and check them all.
 
   python3 Scripts/mk_mutants.py verify <repo>                every row's `old` matches the repo exactly once; no trees, no sims
   python3 Scripts/mk_mutants.py build <repo> <outdir>        one tree per mutant (+ 'baseline'), each differs by exactly one line
@@ -42,7 +42,7 @@ PMAF, ARB, UCP, BRG, DEC, ROM, FIN, CLINT, PLIC, UART = (
     'Peripherals/clint', 'Peripherals/plic', 'Peripherals/uart_16550'))
 # name, file, line (only used when the text occurs more than once), old, new, expected error IDs, tops that must catch it
 M = [
- # ---- B4 (csr_file.sv) ----
+ # ---- CSR (csr_file.sv) ----
  ('tos_m',     CSRF, 372, 'ToS = (PrivMode != MachineMode) &&', 'ToS = 1\'b1 &&', C + LOCKSTEP, CT),
  ('sie_noand', CSRF, 223, 'CsrOut = MieValue & MidelegMask;', 'CsrOut = MieValue;', C + LOCKSTEP + CSR_ENV, CT),
  ('ens_m',     CSRF, 353, '(PrivMode == SupervisorMode && MStatusSIE)', 'MStatusSIE', LOCKSTEP + CSR_ENV + ('SVA_CSR',), CT),
@@ -59,7 +59,7 @@ M = [
  ('wfi_u',     CSRF, 341, '(MStatusTW || PrivMode == UserMode)', 'MStatusTW', C + LOCKSTEP, CT),
  ('irq_order', CSRF, 354, 'IrqSel   = (|IrqPendM) ? IrqPendM : IrqPendS;', 'IrqSel   = IrqPendM | IrqPendS;', C + CSR_ENV, CT),
  ('fs_off',    CSRF, 342, '(FpOp && MStatusFS == 2\'b00) ||', '', LOCKSTEP + CSR_ENV, CT),
- # ---- B5.0 trap commit in MEM ----
+ # ---- trap commit in MEM ----
  ('flushw',    HAZ,  None, 'assign FlushW = TrapTakenM;', "assign FlushW = 1'b0;", LOCKSTEP + ('SVA_HAZARD',), 'hazard_top risc_top'),
  ('accessm',   MEMS, None, 'assign AccessM    = !TrapPendingM;', "assign AccessM    = 1'b1;", LOCKSTEP + ('SVA_MEMORY',), 'mem_top risc_top'),
  ('int_ext',   EXE,  None, '.ExternalInterrupt(ExternalInterruptM),', '.ExternalInterrupt(ExternalInterrupt),', LOCKSTEP, 'risc_top'),
@@ -72,27 +72,27 @@ M = [
  ('commit_stall', EXE, None, '.Commit(ValidM && !StallM),', '.Commit(ValidM),', ('SVA_CSR', 'SVA_COMMIT') + LOCKSTEP, 'risc_top'),
  ('epc_pc4',   EXE,  None, ".PC(PCPlus4M - DATA_WIDTH'(4)),", '.PC(PCPlus4M),', LOCKSTEP, 'risc_top'),
  ('restart_tgt', PROC, None, '.PCBranchE(RestartM ? PCPlus4M : PCTargetE),', '.PCBranchE(PCTargetE),', LOCKSTEP, 'risc_top'),
- # ---- B5.M out-of-RAM access faults (st_cause below is also the B6.1 "store fault reported as cause 5" row) ----
+ # ---- out-of-RAM access faults (st_cause below is also the PMP "store fault reported as cause 5" row) ----
  ('fexc_ram',  FET,  None, '(!FetchPmpAllow || !FetchPmaExecutable)', '!FetchPmpAllow', C + LOCKSTEP, 'risc_top'),
  ('fexc_nop',  FET,  None, 'InstructionD <= FetchExcF ? NOP : InstructionF;', 'InstructionD <= InstructionF;', C + ('fetch_scoreboard', 'SVA_FETCH'), 'risc_top'),
  ('st_cause',  MEMS, None, 'StorePageFault : StoreAccessFault)', 'StorePageFault : LoadAccessFault)', LOCKSTEP, 'risc_top'),
  ('sc_ram',    MEMS, None, '!DataPmaExists ||', '(!DataPmaExists && !(AmoM && AmoOpM == AMO_SC && !ScOkM)) ||', C + LOCKSTEP + ('mem_scoreboard',), 'risc_top'),
  ('dexc_wr',   MEMS, None, 'CacheWriteEnM = AccessOkM && MemWriteM', 'CacheWriteEnM = AccessM && MemWriteM', LOCKSTEP + ('SVA_MEMORY',), 'mem_top risc_top'),
- # ---- B5.1 tlb.sv ----
+ # ---- tlb.sv ----
  ('tlb_mega',  TLB,  None, '(((VPN[i] ^ LookupVPN) & ~level_mask(Level[i])) == \'0)', '((VPN[i] ^ LookupVPN) == \'0)', ('tlb_scoreboard',), 'tlb_top'),
  ('tlb_ufault', TLB, None, '(FlagU && (IsFetch || !Sum))', '(FlagU && !Sum)', ('tlb_scoreboard',), 'tlb_top'),
  ('tlb_mxr',   TLB,  None, '!(FlagR || (Mxr && FlagX))', '!FlagR', ('tlb_scoreboard',), 'tlb_top'),
  ('tlb_ad',    TLB,  None, '!FlagA || (IsStore && !FlagD)', '!FlagA', ('tlb_scoreboard',), 'tlb_top'),
  ('tlb_flush', TLB,  None, 'Valid <= Valid & ~FlushHit;', 'Valid <= Valid;', ('tlb_scoreboard', 'SVA_TLB'), 'tlb_top'),
  ('tlb_ptr',   TLB,  None, 'Ptr        <= Ptr + 1\'b1;', 'Ptr        <= Ptr;', ('tlb_scoreboard', 'SVA_TLB'), 'tlb_top'),
- # ---- B5.2 ptw.sv ----
+ # ---- ptw.sv ----
  ('ptw_r0w1',  PTW,  None, '!Valid || (!Readable && Writable) ||', '!Valid ||', ('ptw_scoreboard',), 'ptw_top'),
  ('ptw_ptr0',  PTW,  None, "Pointer && (Level != 3'd0) && !(", 'Pointer && !(', ('ptw_scoreboard', 'SVA_PTW'), 'ptw_top'),
  ('ptw_nlad',  PTW,  None, ' && !(Dirty || Accessed || User);', ';', ('ptw_scoreboard', 'ptw_interface', 'SVA_PTW'), 'ptw_top'),
  ('ptw_mega',  PTW,  None, '!Pointer && !Misaligned;', '!Pointer;', ('ptw_scoreboard',), 'ptw_top'),
  ('ptw_idx',   PTW,  None, 'MMU_IDX_W\'(VA >> (Level * MMU_IDX_W))', 'MMU_IDX_W\'(VA)', ('ptw_scoreboard', 'SVA_PTW'), 'ptw_top'),
  ('ptw_prio',  PTW,  None, 'ForI  <= !ReqD;', 'ForI  <= ReqI;', ('ptw_scoreboard',), 'ptw_top'),
- # ---- B5.3 rows MMU integration (DataMode/fetch-DataMode rows = pmp_mprv/pmp_fetch below) ----
+ # ---- MMU integration (DataMode/fetch-DataMode rows = pmp_mprv/pmp_fetch below) ----
  ('tlbf_satp', CSRF, None, '(SfenceVma || SatpModeChange)', '(SfenceVma)', C + LOCKSTEP + CSR_ENV + ('SVA_CSR',), CT),
  ('sfence_ser', EXE, None, '(CsrAccessM || WfiM || SFenceVmaM)', '(CsrAccessM || WfiM)', C + LOCKSTEP + ('execute_scoreboard',), 'execute_top risc_top'),
  ('tvm_satp',  CSRF, None, '(CsrAccess && CsrIndex == satp && PrivMode == SupervisorMode && MStatusTVM)', "1'b0", C + LOCKSTEP + CSR_ENV, CT),
@@ -105,7 +105,7 @@ M = [
  ('amo_m',     EXE,  None, 'AmoM <= AmoE;', "AmoM <= 1'b0;", ('execute_scoreboard', 'SVA_EXECUTE'), 'execute_top'),
  ('amo_op',    EXE,  None, 'AmoOpM <= AmoOpE;', 'AmoOpM <= AMO_ADD;', ('execute_scoreboard', 'SVA_EXECUTE'), 'execute_top'),
  ('amo_flush', EXE,  466,  'AmoM <= 0;', 'AmoM <= AmoE;', ('execute_scoreboard', 'SVA_EXECUTE'), 'execute_top'),
- # ---- B6.1 PMP (st_cause above is its 'store fault reported as cause 5' row) ----
+ # ---- PMP (st_cause above is its 'store fault reported as cause 5' row) ----
  ('pmp_r0w1',  CSRF, None, 'CfgWrite && CfgRead, CfgRead}', 'CfgWrite, CfgRead}', C + LOCKSTEP + CSR_ENV, CT),
  ('pmp_lockcfg', CSRF, None, "if (!PmpCfg[4'(PmpCfgFirst + 6'(k))][`PMP_L])", "if (1'b1)", C + LOCKSTEP + CSR_ENV, CT),
  ('pmp_torlock', CSRF, None, ' && !PmpAddrNextTorLock)', ')', C + LOCKSTEP + CSR_ENV, CT),
@@ -119,7 +119,7 @@ M = [
  ('pmp_fetch', PROC, 307,  '.PrivMode(PrivMode),', '.PrivMode(DataMode),', C + LOCKSTEP, 'risc_top'),
  ('pmp_reset', CSRF, None, "PmpCfg[i]  <= (i == 0) ? 8'h1F : '0;", "PmpCfg[i]  <= '0;", C + LOCKSTEP, CT),
  ('pmp_serial', EXE, None, '(CsrAccessM || WfiM || SFenceVmaM)', '(WfiM || SFenceVmaM)', C + ('execute_scoreboard',), 'risc_top'),
- # ---- B5.4 Sv39/48/57 + ASID/G (card Documentation/Notes/blocks/B5.4.md, mutation table) ----
+ # ---- Sv39/48/57 + ASID/G ----
  ('ptw_start', PTW,  None, "3'(vm_levels(SatpMode) - 1)", "3'(vm_levels(SatpMode) - 2)", C + LOCKSTEP + ('ptw_scoreboard', 'SVA_PTW'), 'ptw_top risc_top'),
  ('ptw_seg1',  PTW,  139,  '(Level * MMU_IDX_W)', "((Level + 3'd1) * MMU_IDX_W)", C + LOCKSTEP + ('ptw_scoreboard', 'SVA_PTW'), 'ptw_top risc_top'),
  ('ptw_resv',  PTW,  None, " || Napot || (Pbmt != 2'b00) || (Reserved != 7'b0)", '', C + LOCKSTEP + ('ptw_scoreboard',), 'ptw_top risc_top'),
@@ -134,7 +134,7 @@ M = [
  ('satp_same', CSRF, None, '&& SatpWrModeOk && SatpWrMode != SatpMode;', '&& SatpWrModeOk;', CSR_ENV + ('SVA_CSR',), 'csr_top'),
  ('ptw_pte4',  MEMS, None, '.Double(PTWBusy ? (DATA_WIDTH == 64) :', ".Double(PTWBusy ? 1'b0 :", C + LOCKSTEP + ('mem_scoreboard', 'SVA_MEMORY'), 'mem_top risc_top'),
 
- # ---- B7 (card Documentation/Notes/blocks/B7.md, "Mutation proof"); top 'soc' = regress.sh -S (SoC directed suite on soc_top) ----
+ # ---- SoC mutants; top 'soc' = regress.sh -S (SoC directed suite on soc_top) ----
  ('pma_io_cache', PMAF, None, 'Cacheable  = InRom || InMem;', 'Cacheable  = InIo || InRom || InMem;', ('SVA_MEMORY', 'mem_scoreboard') + SOCF, 'mem_top soc'),
  ('pma_io_exec', PMAF, None, 'Executable = InRom || InMem;', 'Executable = InIo || InRom || InMem;', SOCF, 'soc'),
  ('pma_io_amo', PMAF, None, 'AmoOk      = InMem;', 'AmoOk      = InMem || InIo;', ('mem_scoreboard', 'SVA_MEMORY') + SOCF, 'mem_top soc'),

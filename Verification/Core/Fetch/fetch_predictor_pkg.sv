@@ -16,7 +16,7 @@
 // The instruction memory image is loaded from the program directory
 // (tb_base_pkg::program_file), the same file the TB instruction memory loads.
 //
-// Translation (cards B5.3, B5.4): an ITLB model (8 entries, round robin, a flush
+// Translation: an ITLB model (8 entries, round robin, a flush
 // drops a coincident refill) is filled from the walker's refill inputs. Entries carry
 // page level, ASID and G; a hit needs G or an equal ASID and a VPN match below the
 // entry's level; superpages keep the low VPN bits in the PA (Priv §12.3.2 step 10).

@@ -14,7 +14,7 @@ import shared_pkg::*;
 module opcode_decoder 
 #(
     parameter int ALU_SUB_CONTROL_WIDTH = 2,
-    parameter int DATA_WIDTH = 32           // XLEN: RV64-only opcodes are illegal at 32
+    parameter int DATA_WIDTH = 32   // XLEN: RV64-only opcodes are illegal at 32
 )
 (
     // ─── Instruction input ───────────────────────────────────────────────────
@@ -48,6 +48,7 @@ module opcode_decoder
 );
 
     localparam bit IS_RV64 = (DATA_WIDTH == 64);
+
     logic IllegalAmoOp;  // Flag for illegal AMO operation (funct5)
 
     // ─── Main opcode decoding logic ──────────────────────────────────────────

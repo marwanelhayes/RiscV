@@ -1,6 +1,6 @@
 # Verification/Soc
 
-System bench of `Design/Soc/riscv_soc.sv` (card B7 W6): directed assembly tests run on the whole SoC at the
+System bench of `Design/Soc/riscv_soc.sv`: directed assembly tests run on the whole SoC at the
 QEMU-virt map, lock-stepped against the ISS and Spike.
 
 - `soc_top.sv`: DUT `riscv_soc`, DRAM = `Verification/Protocol/axi_sparse_ram` (image loaded at 0x8000_0000),
@@ -10,7 +10,6 @@ QEMU-virt map, lock-stepped against the ISS and Spike.
 - `soc_interface.sv`, `soc_test_pkg.sv`: reset, end of test, `.expect` compare.
 - `tests/`: `<name>.S` (+ optional `<name>.expect`, `<name>.rx`), `soc_test.h`, `link_soc.ld`.
 - Build: `python3 Program/build_tests.py --xlen <32|64> --soc [DIR] --out <dir>`; run: `Scripts/regress.sh -S`.
-- Spec: `Documentation/Spec/linux/modules/BOOT_ROM_SOC_TOP.md`, `AXI_INTERCONNECT_MEMORY_MAP.md`, `CLINT.md`, `PLIC.md`, `UART_16550.md`.
 
 ## Test contract
 

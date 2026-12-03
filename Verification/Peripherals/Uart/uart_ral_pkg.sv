@@ -13,7 +13,7 @@
 // LCR write (pre_write / pre_read of uart_byte_reg), from the LCR mirror. This
 // is also what Linux does around a divisor access.
 //
-// Volatile registers and the built-in sequences. The card (B7, W3 "Unit envs")
+// Volatile registers and the built-in sequences. The environment
 // excludes the registers that are volatile by spec from bit-bash and from the
 // reset compare: UART RBR (a read pops the FIFO), IIR, LSR, MSR (they follow the
 // FIFO / interrupt state). uart_env sets NO_REG_BIT_BASH_TEST and

@@ -4,7 +4,7 @@
 // PLIC functional coverage of the stimulus: one covergroup sampled on every
 // monitored cycle while out of reset (APB access phase for the register
 // classes), plus one sample per high source line. The register class is
-// decoded here from the register map of the block card, not from the RTL.
+// decoded here from the register map of the PLIC spec, not from the RTL.
 // Outcome coverage (what the model decided) lives in plic_predictor_pkg.
 //
 // See Verification/COVERAGE_README.md for the bins and their rationale.

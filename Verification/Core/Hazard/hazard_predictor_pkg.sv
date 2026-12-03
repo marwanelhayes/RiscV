@@ -44,7 +44,7 @@ package hazard_predictor_pkg;
             exp = hazard_item::type_id::create("exp");
         endfunction:build_phase
 
-        // ── Spec model (PLAN_B_LINUX §2.3 / §3.4), not a copy of the RTL ──────
+        // ── Spec model, not a copy of the RTL ──────
         //   - x0 is never a real dependency (reads 0, writes are dropped).
         //   - f0 is a real register and is forwarded like any other FPR.
         //   - Forwarding takes the youngest producer: MEM before WB.

@@ -1,7 +1,7 @@
 // =============================================================================
 // soc_top.sv
 // -----------------------------------------------------------------------------
-// SoC system bench (card B7 W6): riscv_soc (core at VIRT_MAP, boot ROM, AXI
+// SoC system bench: riscv_soc (core at VIRT_MAP, boot ROM, AXI
 // decoder, AXI->APB bridge, finisher, CLINT, PLIC, UART) with a sparse DRAM
 // model (axi_sparse_ram) on its DRAM port, the program image at SOC_DRAM_BASE.
 // soc_test (soc_test_pkg) runs it to the finisher write; contract in

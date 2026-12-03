@@ -18,7 +18,8 @@ module tlb_top;
 
     tlb_interface intf (clk);
 
-    tlb #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ENTRIES(TLB_ENTRIES)) DUT
+    tlb #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ENTRIES(TLB_ENTRIES),
+        .VPN_W(MMU_VPN_W), .VPN_IDX_W(MMU_IDX_W), .PPN_W(MMU_PPN_W), .ASID_W(MMU_ASID_W)) DUT
     (
     .clk(clk),
     .rst(intf.rst),

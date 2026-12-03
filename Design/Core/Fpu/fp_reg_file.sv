@@ -34,13 +34,17 @@ module fp_reg_file
 );
 
     localparam int DEPTH = 2**ADDR_WIDTH;
+
     
     // ─── Internal registers – register file storage ─────────────────────────
     logic [DATA_WIDTH-1:0] mem [32];    // 32 × FLEN registers
 
     // ─── Combinational read ─────────────────────────────────────────────────
-    assign RD1 = mem[Rs1];    // Read source 1
-    assign RD2 = mem[Rs2];    // Read source 2
+    always_comb
+    begin
+        RD1 = mem[Rs1];    // Read source 1
+        RD2 = mem[Rs2];    // Read source 2
+    end
 
     // ─── Synchronous write on negative edge ─────────────────────────────────
     always_ff @(negedge clk or negedge rst) 

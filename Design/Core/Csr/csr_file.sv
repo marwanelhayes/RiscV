@@ -31,7 +31,11 @@ import shared_pkg::*;
 module csr_file
 #(
     parameter int DATA_WIDTH = 32,
-    parameter int ADDR_WIDTH = 32
+    parameter int ADDR_WIDTH = 32,
+    parameter int PMP_COUNT  = 16,   // PMP entries
+    parameter int PMPADDR_W  = 32,   // pmpaddr width: PA[PMPADDR_W+1:2], 32 / 54
+    parameter int ASID_W     = 9,   // ASIDMAX: 9 / 16
+    parameter int PPN_W      = 22    // satp.PPN bits: 22 / 44
 )
 (
     // ─── Clock and reset ───────────────────────────────────────────────────────
@@ -52,7 +56,7 @@ module csr_file
     input Commit,                         // Valid M instruction that advances this cycle
     input Wfi,                            // WFI instruction flag
     input SfenceVma,                      // SFENCE.VMA instruction flag
-    input [MMU_ASID_W-1:0] SfenceAsid,    // SFENCE.VMA rs2 value (ASID); rs1 value is CsrIn
+    input [ASID_W-1:0] SfenceAsid,    // SFENCE.VMA rs2 value (ASID); rs1 value is CsrIn
     input FpOp,                           // Valid FP instruction in M (needs mstatus.FS != Off)
     input FpRegWrite,                     // That FP instruction writes an FPR (sets FS = Dirty)
     input [63:0] MTime,                   // Machine timer (time/timeh)
@@ -75,11 +79,11 @@ module csr_file
     output round_mode_t RoundingMode,         // FPU rounding mode
     output priv_mode_t PrivMode,              // Current privilege mode
     output priv_mode_t DataMode,
-    output logic [7:0] PmpCfg [PMP_ENTRIES],
-    output logic [PMP_ADDR_W-1:0] PmpAddr [PMP_ENTRIES],
+    output logic [7:0] PmpCfg [PMP_COUNT],
+    output logic [PMPADDR_W-1:0] PmpAddr [PMP_COUNT],
     output vm_mode_t SatpMode,                // satp.MODE
-    output logic [MMU_ASID_W-1:0] SatpAsid,   // satp.ASID
-    output logic [MMU_PPN_W-1:0] SatpPpn,     // satp.PPN: root page table
+    output logic [ASID_W-1:0] SatpAsid,   // satp.ASID
+    output logic [PPN_W-1:0] SatpPpn,     // satp.PPN: root page table
     output logic MStatusSUM,                  // mstatus.SUM
     output logic MStatusMXR,                  // mstatus.MXR
     output logic TLBFlush,                    // SFENCE.VMA, or satp write changing MODE, commits
@@ -98,12 +102,13 @@ module csr_file
                                                  | (DATA_WIDTH'(1) << `MISA_S)
                                                  | (DATA_WIDTH'(1) << `MISA_U);
     localparam logic [DATA_WIDTH-1:0] MVENDORID_VALUE = DATA_WIDTH'(32'h48_41_4E_4F);
+    localparam logic [DATA_WIDTH-1:0] SSTATUS_MASK = DATA_WIDTH'(IS_RV64 ? 64'h8000_0002_000C_6122
+                                                                        : 64'h0000_0000_800C_6122);
+
     localparam logic [63:0] MSTATUS_UXL64 = 64'd2 << `UXLS;     // UXL = 64-bit (zero at RV32)
     localparam logic [63:0] MSTATUS_SXL64 = 64'd2 << `SXLS;     // SXL = 64-bit (zero at RV32)
     // sstatus = mstatus & mask: SIE, SPIE, SPP, FS, SUM, MXR, SD (+ UXL on RV64)
-    localparam logic [DATA_WIDTH-1:0] SSTATUS_MASK = DATA_WIDTH'(IS_RV64 ? 64'h8000_0002_000C_6122
-                                                                        : 64'h0000_0000_800C_6122);
-    // bits 0-9 and 19, + page faults 12, 13, 15 (Spike csrs.cc:1176 mmu_exceptions)
+    // bits 0-9 and 19, + page faults 12, 13, 15
     localparam logic [19:0] MEDELEG_MASK = 20'h8_B3FF;
 
     // ─── Architectural state ──────────────────────────────────────────────────
@@ -167,8 +172,8 @@ module csr_file
     logic                  CsrWrite;        // This CSR instruction writes its CSR
     logic [DATA_WIDTH-1:0] CsrWriteData;    // Value written by the CSR instruction
     vm_mode_t              SatpWrMode;      // satp fields of CsrWriteData (Priv §12.1.11)
-    logic [MMU_ASID_W-1:0] SatpWrAsid;
-    logic [MMU_PPN_W-1:0]  SatpWrPpn;
+    logic [ASID_W-1:0] SatpWrAsid;
+    logic [PPN_W-1:0]  SatpWrPpn;
     logic                  SatpWrModeOk;    // MODE is implemented; otherwise the write changes nothing
     logic [DATA_WIDTH-1:0] SatpValue;       // satp read value
     logic [DATA_WIDTH-1:0] Uimm;            // Zero-extended immediate operand
@@ -187,12 +192,36 @@ module csr_file
     logic                  SatpModeChange;  // This cycle's CSR instruction writes a new satp.MODE
     logic [7:0]            PmpCfgWrByte [DATA_WIDTH/8];     // legal pmpcfg byte k of CsrWriteData
     logic [3:0]            PmpAddrIdx;      // pmpaddr entry the CSR instruction addresses
+    logic [PMP_COUNT-1:0] PmpLock;        // pmpcfg.L of every entry (Priv §3.7.1)
+    pmp_address_matching_mode_t PmpMatch [PMP_COUNT];     // pmpcfg.A of every entry
+    logic [1:0]            CsrAccessLevel;  // csr[9:8]: lowest privilege that may access the CSR (Priv §2.1)
+    logic                  TvecVectored;    // mtvec/stvec.MODE of the trap's target is Vectored
+    logic [DATA_WIDTH-3:0] TvecBase;        // mtvec/stvec.BASE of the trap's target (Priv §3.1.7)
+    // Fields of CsrWriteData (Priv §3.1.6, §3.1.9, §3.1.11, §3.1.7, §10.1.1)
+    logic                  WrMIE, WrMPIE, WrMPRV, WrTW, WrSIE, WrSPIE, WrSPP, WrTSR, WrSUM, WrMXR, WrTVM;
+    logic [1:0]            WrMPP;
+    logic [1:0]            WrFS;
+    logic                  WrMEI, WrMTI, WrMSI, WrSEI, WrSTI, WrSSI;    // mie / mip / mideleg bits
+    logic                  WrFIOM, WrSTCE;
+    logic [4:0]            WrFflags;
+    logic [2:0]            WrFrm;
+    logic [2:0]            WrCounteren;
+    logic [19:0]           WrMedeleg;
+    logic [DATA_WIDTH-3:0] WrBase;          // mtvec/stvec.BASE, mepc/sepc[XLEN-1:2]
+    logic                  WrMode0;         // mtvec/stvec.MODE[0]
     logic                  PmpAddrNextTorLock;  // the next entry is a locked TOR: this pmpaddr is locked too
 
     // Each config CSR number advances four entries, including on RV64.
     logic [5:0] PmpCfgFirst;
-    assign PmpCfgFirst = {CsrIndex[3:0], 2'b00};
-    assign DataMode = MStatusMPRV ? MStatusMPP : PrivMode;
+
+    always_comb
+    begin
+        PmpCfgFirst = {CsrIndex[3:0], 2'b00};
+        if (MStatusMPRV)
+            DataMode = MStatusMPP;
+        else
+            DataMode = PrivMode;
+    end
 
     // ─── Read views ───────────────────────────────────────────────────────────
     always_comb
@@ -234,7 +263,10 @@ module csr_file
         MipValue[`MS_I] = SoftwareInterrupt;
         MipValue[`SE_I] = MipSeipSw | SExternalInterrupt;
         StimecmpHit = (MTime >= Stimecmp);
-        MipValue[`ST_I] = MenvcfgStce ? StimecmpHit : MipStip;
+        if (MenvcfgStce)
+            MipValue[`ST_I] = StimecmpHit;
+        else
+            MipValue[`ST_I] = MipStip;
         MipValue[`SS_I] = MipSsip;
     end
 
@@ -242,10 +274,15 @@ module csr_file
     // ─── pmpcfg / pmpaddr write data (Priv §3.7.1) ────────────────────────────
     always_comb
     begin
+        for (int i = 0; i < PMP_COUNT; i++)
+        begin
+            PmpLock[i]  = PmpCfg[i][`PMP_L];
+            PmpMatch[i] = pmp_address_matching_mode_t'(PmpCfg[i][`PMP_AE:`PMP_AS]);
+        end
         PmpAddrIdx = CsrIndex[3:0];
-        PmpAddrNextTorLock = (PmpAddrIdx != 4'(PMP_ENTRIES-1)) &&
-                             PmpCfg[PmpAddrIdx + 4'd1][`PMP_L] &&
-                             (pmp_address_matching_mode_t'(PmpCfg[PmpAddrIdx + 4'd1][`PMP_AE:`PMP_AS]) == TOR);
+        PmpAddrNextTorLock = (PmpAddrIdx != 4'(PMP_COUNT-1)) &&
+                             PmpLock[PmpAddrIdx + 4'd1] &&
+                             (PmpMatch[PmpAddrIdx + 4'd1] == TOR);
         for (int k = 0; k < DATA_WIDTH/8; k++)
         begin
             logic CfgLock, CfgExec, CfgWrite, CfgRead;
@@ -277,7 +314,10 @@ module csr_file
         begin:gen_satp32
             always_comb
             begin
-                SatpWrMode   = CsrWriteData[31] ? Sv32 : Bare;
+                if (CsrWriteData[31])
+                    SatpWrMode = Sv32;
+                else
+                    SatpWrMode = Bare;
                 SatpWrAsid   = CsrWriteData[30:22];
                 SatpWrPpn    = CsrWriteData[21:0];
                 SatpWrModeOk = 1'b1;                    // both values of the 1-bit MODE exist
@@ -360,13 +400,13 @@ module csr_file
                             if (CsrIndex inside {[pmpcfg0:12'h3AF]}) // (CsrIndex >= 12'h3A0 && CsrIndex <= 12'h3AF)
                             begin
                                 CsrExists = !IS_RV64 || !CsrIndex[0];
-                                if (CsrExists && int'(PmpCfgFirst) < PMP_ENTRIES)
+                                if (CsrExists && int'(PmpCfgFirst) < PMP_COUNT)
                                     for (int k = 0; k < DATA_WIDTH/8; k++)
                                         CsrOut[8*k +: 8] = PmpCfg[int'(PmpCfgFirst) + k];
                             end
                             else if (CsrIndex inside {[pmpaddr0:12'h3EF]}) // (CsrIndex >= 12'h3B0 && CsrIndex <= 12'h3EF)
                             begin
-                                if (int'(CsrIndex) < int'(pmpaddr0) + PMP_ENTRIES)
+                                if (int'(CsrIndex) < int'(pmpaddr0) + PMP_COUNT)
                                     CsrOut = DATA_WIDTH'(PmpAddr[CsrIndex[3:0]]);
                             end
                             else
@@ -417,6 +457,39 @@ module csr_file
         endcase
     end
 
+    // ─── CSR write data fields, split once ────────────────────────────────────
+    always_comb
+    begin
+        WrMIE       = CsrWriteData[`MIE];
+        WrMPIE      = CsrWriteData[`MPIE];
+        WrMPP       = CsrWriteData[`MPPE:`MPPS];
+        WrFS        = CsrWriteData[`FSE:`FSS];
+        WrMPRV      = CsrWriteData[`MPRV];
+        WrTW        = CsrWriteData[`TW];
+        WrSIE       = CsrWriteData[`SIE];
+        WrSPIE      = CsrWriteData[`SPIE];
+        WrSPP       = CsrWriteData[`SPP];
+        WrTSR       = CsrWriteData[`TSR];
+        WrSUM       = CsrWriteData[`SUM];
+        WrMXR       = CsrWriteData[`MXR];
+        WrTVM       = CsrWriteData[`TVM];
+        WrMEI       = CsrWriteData[`ME_I];
+        WrMTI       = CsrWriteData[`MT_I];
+        WrMSI       = CsrWriteData[`MS_I];
+        WrSEI       = CsrWriteData[`SE_I];
+        WrSTI       = CsrWriteData[`ST_I];
+        WrSSI       = CsrWriteData[`SS_I];
+        WrFIOM      = CsrWriteData[`FIOM];
+        WrSTCE      = CsrWriteData[DATA_WIDTH-1];
+        WrFflags    = CsrWriteData[4:0];
+        WrFrm       = CsrWriteData[2:0];
+        WrCounteren = CsrWriteData[2:0];
+        WrMedeleg   = CsrWriteData[19:0];
+        WrBase      = CsrWriteData[DATA_WIDTH-1:2];
+        WrMode0     = CsrWriteData[0];
+        CsrAccessLevel = CsrIndex[9:8];
+    end
+
     // ─── Trap decision (combinational, same cycle) ───────────────────────────
     always_comb
     begin
@@ -431,7 +504,7 @@ module csr_file
                         (CsrIndex inside {instret,  instreth}  &&
                             ((PrivMode != MachineMode && !Mcounteren[`IR]) || (PrivMode == UserMode && !Scounteren[`IR])))
                         );
-        PrivIllegal  = (CsrAccess && (CsrIndex[9:8] > PrivMode)) || 
+        PrivIllegal  = (CsrAccess && (CsrAccessLevel > PrivMode)) || 
                         CounterGated ||
                        // Sstc: S needs STCE and mcounteren.TM (Priv §19.1.4, §19.3); U is caught by csr[9:8]
                        (CsrAccess && CsrIndex inside {stimecmp, stimecmph} && PrivMode == SupervisorMode &&
@@ -445,7 +518,10 @@ module csr_file
                        (CsrAccess && CsrIndex == satp && PrivMode == SupervisorMode && MStatusTVM);
         CsrIllegal   = (CsrAccess && !CsrExists) || PrivIllegal;
         ExceptionValid = ExcValid || CsrIllegal;
-        ExceptionCause = CsrIllegal ? DATA_WIDTH'(IllegalInstr) : DATA_WIDTH'(ExcCause);
+        if (CsrIllegal)
+            ExceptionCause = DATA_WIDTH'(IllegalInstr);
+        else
+            ExceptionCause = DATA_WIDTH'(ExcCause);
 
         // Interrupt arbitration: M-targeted group first, then the S-delegated group.
         // M interrupts are always on below M, S interrupts never in M.
@@ -453,7 +529,10 @@ module csr_file
                    {DATA_WIDTH{MStatusMIE || (PrivMode != MachineMode)}};
         IrqPendS = MipValue & MieValue & MidelegMask &
                    {DATA_WIDTH{(PrivMode == UserMode) || (PrivMode == SupervisorMode && MStatusSIE)}};
-        IrqSel   = (|IrqPendM) ? IrqPendM : IrqPendS;
+        if (|IrqPendM)
+            IrqSel = IrqPendM;
+        else
+            IrqSel = IrqPendS;
         IrqToS   = !(|IrqPendM) && (|IrqPendS);
         InterruptPending = |IrqSel;
         // Priority MEI > MSI > MTI > SEI > SSI > STI inside a group
@@ -471,8 +550,14 @@ module csr_file
             InterruptCause = DATA_WIDTH'(`ST_I);
 
         // Delegation, never from M
-        ToS = (PrivMode != MachineMode) &&
-              (InterruptPending ? IrqToS : ((ExceptionCause[4:0] < 5'd20) && Medeleg[ExceptionCause[4:0]]));
+        ToS = 1'b0;
+        if (PrivMode != MachineMode)
+        begin
+            if (InterruptPending)
+                ToS = IrqToS;
+            else
+                ToS = (ExceptionCause[4:0] < 5'd20) && Medeleg[ExceptionCause[4:0]];
+        end
     end
 
     // InterruptPending gates the D-cache request before Commit can depend on its hit.
@@ -496,12 +581,25 @@ module csr_file
         WfiWake  = |(MipValue & MieValue);
         WfiStall = WfiWait && !WfiWake;
 
-        CsrOutPC = SretTaken ? Sepc : Mepc;
+        if (ToS)
+        begin
+            TvecVectored = Stvec[`MTVEC_MODE_START];
+            TvecBase     = Stvec[DATA_WIDTH-1:2];
+        end
+        else
+        begin
+            TvecVectored = Mtvec[`MTVEC_MODE_START];
+            TvecBase     = Mtvec[DATA_WIDTH-1:2];
+        end
+        if (SretTaken)
+            CsrOutPC = Sepc;
+        else
+            CsrOutPC = Mepc;
         if(TrapTaken)
         begin
             // Vectored mode adds 4 * cause for interrupts only
-            CsrOutPC = ToS ? {Stvec[DATA_WIDTH-1:2], 2'b00} : {Mtvec[DATA_WIDTH-1:2], 2'b00};
-            if(InterruptPending && (ToS ? Stvec[`MTVEC_MODE_START] : Mtvec[`MTVEC_MODE_START]))
+            CsrOutPC = {TvecBase, 2'b00};
+            if(InterruptPending && TvecVectored)
                 CsrOutPC = CsrOutPC + (InterruptCause << 2);
         end
     end
@@ -536,10 +634,18 @@ module csr_file
             Medeleg     <= '0;
             Mideleg     <= '0;
             PrivMode    <= MachineMode;
-            for (int i = 0; i < PMP_ENTRIES; i++)
+            for (int i = 0; i < PMP_COUNT; i++)
             begin
-                PmpCfg[i]  <= (i == 0) ? 8'h1F : '0;
-                PmpAddr[i] <= (i == 0) ? '1 : '0;
+                if (i == 0)
+                begin
+                    PmpCfg[i]  <= 8'h1F;
+                    PmpAddr[i] <= '1;
+                end
+                else
+                begin
+                    PmpCfg[i]  <= '0;
+                    PmpAddr[i] <= '0;
+                end
             end
             WfiWait     <= 1'b0;
             MieMEIE     <= 1'b0;
@@ -576,7 +682,7 @@ module csr_file
             if(Retire && !(CounterWrite && ((CsrIndex == minstret) || (CsrIndex == minstreth))))
                 Minstret <= Minstret + 1'b1;
 
-            // While STCE = 1 the software STIP bit follows the compare (Spike csrs.cc:1403-1412), so it holds the
+            // While STCE = 1 the software STIP bit follows the compare, so it holds the
             // last compare value once STCE falls (Priv ch. 19 leaves it open)
             if(MenvcfgStce)
                 MipStip <= StimecmpHit;
@@ -592,9 +698,14 @@ module csr_file
             if(TrapTaken && ToS)
             begin:Trap_Entry_S
                 Sepc        <= PC & ~DATA_WIDTH'(3);
-                Scause      <= InterruptPending ? {1'b1, InterruptCause[DATA_WIDTH-2:0]}
-                                                : ExceptionCause;
-                Stval       <= (InterruptPending || CsrIllegal) ? '0 : Address;
+                if (InterruptPending)
+                    Scause <= {1'b1, InterruptCause[DATA_WIDTH-2:0]};
+                else
+                    Scause <= ExceptionCause;
+                if (InterruptPending || CsrIllegal)
+                    Stval <= '0;
+                else
+                    Stval <= Address;
                 MStatusSPIE <= MStatusSIE;
                 MStatusSIE  <= 1'b0;
                 MStatusSPP  <= (PrivMode == SupervisorMode);
@@ -603,9 +714,14 @@ module csr_file
             else if(TrapTaken)
             begin:Trap_Entry
                 Mepc        <= PC & ~DATA_WIDTH'(3);
-                Mcause      <= InterruptPending ? {1'b1, InterruptCause[DATA_WIDTH-2:0]}
-                                                : ExceptionCause;
-                Mtval       <= (InterruptPending || CsrIllegal) ? '0 : Address;
+                if (InterruptPending)
+                    Mcause <= {1'b1, InterruptCause[DATA_WIDTH-2:0]};
+                else
+                    Mcause <= ExceptionCause;
+                if (InterruptPending || CsrIllegal)
+                    Mtval <= '0;
+                else
+                    Mtval <= Address;
                 MStatusMPIE <= MStatusMIE;
                 MStatusMIE  <= 1'b0;
                 MStatusMPP  <= PrivMode;
@@ -622,7 +738,10 @@ module csr_file
             end:Return_From_Trap
             else if(SretTaken)
             begin:Return_From_S_Trap
-                PrivMode    <= MStatusSPP ? SupervisorMode : UserMode;
+                if (MStatusSPP)
+                    PrivMode <= SupervisorMode;
+                else
+                    PrivMode <= UserMode;
                 MStatusSIE  <= MStatusSPIE;
                 MStatusSPIE <= 1'b1;
                 MStatusSPP  <= 1'b0;
@@ -632,11 +751,11 @@ module csr_file
             begin:CSR_Access
                 case(CsrIndex)
                     fflags:     begin
-                                    Fflags <= CsrWriteData[4:0];
+                                    Fflags <= WrFflags;
                                     MStatusFS <= 2'b11;
                                 end
                     frm:        begin
-                                    Frm <= CsrWriteData[2:0];
+                                    Frm <= WrFrm;
                                     MStatusFS <= 2'b11;
                                 end
                     fcsr:       begin
@@ -644,28 +763,32 @@ module csr_file
                                     MStatusFS <= 2'b11;
                                 end
                     mstatus:    begin
-                                    MStatusMIE  <= CsrWriteData[`MIE];
-                                    MStatusMPIE <= CsrWriteData[`MPIE];
-                                    MStatusMPP  <= (CsrWriteData[`MPPE:`MPPS] == 2'b11) ? MachineMode :
-                                                   (CsrWriteData[`MPPE:`MPPS] == 2'b01) ? SupervisorMode : UserMode;
-                                    MStatusMPRV <= CsrWriteData[`MPRV];
-                                    MStatusTW   <= CsrWriteData[`TW];
-                                    MStatusFS   <= CsrWriteData[`FSE:`FSS];
-                                    MStatusSIE  <= CsrWriteData[`SIE];
-                                    MStatusSPIE <= CsrWriteData[`SPIE];
-                                    MStatusSPP  <= CsrWriteData[`SPP];
-                                    MStatusTSR  <= CsrWriteData[`TSR];
-                                    MStatusSUM  <= CsrWriteData[`SUM];
-                                    MStatusMXR  <= CsrWriteData[`MXR];
-                                    MStatusTVM  <= CsrWriteData[`TVM];
+                                    MStatusMIE  <= WrMIE;
+                                    MStatusMPIE <= WrMPIE;
+                                    if (WrMPP == 2'b11)
+                                        MStatusMPP <= MachineMode;
+                                    else if (WrMPP == 2'b01)
+                                        MStatusMPP <= SupervisorMode;
+                                    else
+                                        MStatusMPP <= UserMode;
+                                    MStatusMPRV <= WrMPRV;
+                                    MStatusTW   <= WrTW;
+                                    MStatusFS   <= WrFS;
+                                    MStatusSIE  <= WrSIE;
+                                    MStatusSPIE <= WrSPIE;
+                                    MStatusSPP  <= WrSPP;
+                                    MStatusTSR  <= WrTSR;
+                                    MStatusSUM  <= WrSUM;
+                                    MStatusMXR  <= WrMXR;
+                                    MStatusTVM  <= WrTVM;
                                 end
                     sstatus:    begin
-                                    MStatusSIE  <= CsrWriteData[`SIE];
-                                    MStatusSPIE <= CsrWriteData[`SPIE];
-                                    MStatusSPP  <= CsrWriteData[`SPP];
-                                    MStatusFS   <= CsrWriteData[`FSE:`FSS];
-                                    MStatusSUM  <= CsrWriteData[`SUM];
-                                    MStatusMXR  <= CsrWriteData[`MXR];
+                                    MStatusSIE  <= WrSIE;
+                                    MStatusSPIE <= WrSPIE;
+                                    MStatusSPP  <= WrSPP;
+                                    MStatusFS   <= WrFS;
+                                    MStatusSUM  <= WrSUM;
+                                    MStatusMXR  <= WrMXR;
                                 end
                     satp:       if(SatpWrModeOk)
                                 begin
@@ -674,49 +797,49 @@ module csr_file
                                     SatpPpn  <= SatpWrPpn;
                                 end
                     menvcfg:    begin
-                                    MenvcfgFIOM <= CsrWriteData[`FIOM];
+                                    MenvcfgFIOM <= WrFIOM;
                                     if(IS_RV64)
-                                        MenvcfgStce <= CsrWriteData[DATA_WIDTH-1];
+                                        MenvcfgStce <= WrSTCE;
                                 end
-                    menvcfgh:   if(!IS_RV64) MenvcfgStce <= CsrWriteData[DATA_WIDTH-1];
+                    menvcfgh:   if(!IS_RV64) MenvcfgStce <= WrSTCE;
                     stimecmp:   Stimecmp[DATA_WIDTH-1:0] <= CsrWriteData;
                     stimecmph:  if(!IS_RV64) Stimecmp[63:32] <= CsrWriteData[31:0];
-                    senvcfg:    SenvcfgFIOM <= CsrWriteData[`FIOM];
+                    senvcfg:    SenvcfgFIOM <= WrFIOM;
                     mie:        begin
-                                    MieMEIE <= CsrWriteData[`ME_I];
-                                    MieMTIE <= CsrWriteData[`MT_I];
-                                    MieMSIE <= CsrWriteData[`MS_I];
-                                    MieSEIE <= CsrWriteData[`SE_I];
-                                    MieSTIE <= CsrWriteData[`ST_I];
-                                    MieSSIE <= CsrWriteData[`SS_I];
+                                    MieMEIE <= WrMEI;
+                                    MieMTIE <= WrMTI;
+                                    MieMSIE <= WrMSI;
+                                    MieSEIE <= WrSEI;
+                                    MieSTIE <= WrSTI;
+                                    MieSSIE <= WrSSI;
                                 end
                     sie:        begin       // only the delegated bits change
                                     if(Mideleg[2])
-                                        MieSEIE <= CsrWriteData[`SE_I];
+                                        MieSEIE <= WrSEI;
                                     if(Mideleg[1])
-                                        MieSTIE <= CsrWriteData[`ST_I];
+                                        MieSTIE <= WrSTI;
                                     if(Mideleg[0])
-                                        MieSSIE <= CsrWriteData[`SS_I];
+                                        MieSSIE <= WrSSI;
                                 end
                     mip:        begin       // M bits follow the lines
-                                    MipSeipSw <= CsrWriteData[`SE_I];
+                                    MipSeipSw <= WrSEI;
                                     if(!MenvcfgStce)    // STIP is read-only while STCE = 1 (Priv §19.1.2)
-                                        MipStip <= CsrWriteData[`ST_I];
-                                    MipSsip   <= CsrWriteData[`SS_I];
+                                        MipStip <= WrSTI;
+                                    MipSsip   <= WrSSI;
                                 end
-                    sip:        if(Mideleg[0]) MipSsip <= CsrWriteData[`SS_I];
-                    medeleg:    Medeleg <= CsrWriteData[19:0] & MEDELEG_MASK;
-                    mideleg:    Mideleg <= {CsrWriteData[`SE_I], CsrWriteData[`ST_I], CsrWriteData[`SS_I]};
-                    stvec:      Stvec <= {CsrWriteData[DATA_WIDTH-1:2], 1'b0, CsrWriteData[0]};
-                    scounteren: Scounteren <= CsrWriteData[2:0];
+                    sip:        if(Mideleg[0]) MipSsip <= WrSSI;
+                    medeleg:    Medeleg <= WrMedeleg & MEDELEG_MASK;
+                    mideleg:    Mideleg <= {WrSEI, WrSTI, WrSSI};
+                    stvec:      Stvec <= {WrBase, 1'b0, WrMode0};
+                    scounteren: Scounteren <= WrCounteren;
                     sscratch:   Sscratch <= CsrWriteData;
-                    sepc:       Sepc <= {CsrWriteData[DATA_WIDTH-1:2], 2'b00};
+                    sepc:       Sepc <= {WrBase, 2'b00};
                     scause:     Scause <= CsrWriteData;
                     stval:      Stval <= CsrWriteData;
-                    mtvec:      Mtvec <= {CsrWriteData[DATA_WIDTH-1:2], 1'b0, CsrWriteData[0]};
-                    mcounteren: Mcounteren <= CsrWriteData[2:0];
+                    mtvec:      Mtvec <= {WrBase, 1'b0, WrMode0};
+                    mcounteren: Mcounteren <= WrCounteren;
                     mscratch:   Mscratch <= CsrWriteData;
-                    mepc:       Mepc <= {CsrWriteData[DATA_WIDTH-1:2], 2'b00};
+                    mepc:       Mepc <= {WrBase, 2'b00};
                     mcause:     Mcause <= CsrWriteData;
                     mtval:      Mtval <= CsrWriteData;
                     mcycle:     Mcycle[DATA_WIDTH-1:0] <= CsrWriteData;
@@ -728,18 +851,18 @@ module csr_file
                     // Writes to the read-only space trap in decode.
                     default:
                     begin
-                        if (CsrIndex >= pmpcfg0 && int'(CsrIndex) < int'(pmpcfg0) + PMP_ENTRIES/4)
+                        if (CsrIndex >= pmpcfg0 && int'(CsrIndex) < int'(pmpcfg0) + PMP_COUNT/4)
                         begin
                             for (int k = 0; k < DATA_WIDTH/8; k++)
                             begin
-                                if (!PmpCfg[4'(PmpCfgFirst + 6'(k))][`PMP_L])
+                                if (!PmpLock[4'(PmpCfgFirst + 6'(k))])
                                     PmpCfg[4'(PmpCfgFirst + 6'(k))] <= PmpCfgWrByte[k];
                             end
                         end
-                        if (CsrIndex >= pmpaddr0 && int'(CsrIndex) < int'(pmpaddr0) + PMP_ENTRIES)
+                        if (CsrIndex >= pmpaddr0 && int'(CsrIndex) < int'(pmpaddr0) + PMP_COUNT)
                         begin
-                            if (!PmpCfg[PmpAddrIdx][`PMP_L] && !PmpAddrNextTorLock)
-                                PmpAddr[PmpAddrIdx] <= CsrWriteData[PMP_ADDR_W-1:0];
+                            if (!PmpLock[PmpAddrIdx] && !PmpAddrNextTorLock)
+                                PmpAddr[PmpAddrIdx] <= CsrWriteData[PMPADDR_W-1:0];
                         end
                     end
                 endcase
@@ -747,6 +870,9 @@ module csr_file
         end
     end:CSR_File
 
-    assign RoundingMode = round_mode_t'(Frm);
+    always_comb
+    begin
+        RoundingMode = round_mode_t'(Frm);
+    end
 
 endmodule

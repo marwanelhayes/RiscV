@@ -12,9 +12,8 @@
 //   mtime hi    @0xBFFC  RW, volatile
 //
 // Volatile registers are excluded from uvm_reg_bit_bash_seq and from the
-// uvm_reg_hw_reset_seq compare BY THE CARD (Documentation/Notes/blocks/B7.md, W3
-// "Unit envs": "Registers that are volatile by spec are excluded from bit-bash and
-// reset compare by this card: mtime (counts)"). The fields are declared volatile,
+// uvm_reg_hw_reset_seq compare (registers that are volatile by spec are excluded;
+// here mtime, which counts). The fields are declared volatile,
 // so a mirror check does not compare them.
 // =============================================================================
 package clint_reg_block_pkg;
@@ -103,7 +102,7 @@ package clint_reg_block_pkg;
             mtimecmp_hi = make("mtimecmp_hi", 32, 32'hFFFF_FFFF, 0, "TimeCmp", 32, 16'h4004);
             mtime_lo    = make("mtime_lo",    32, 32'h0,        1, "TimeCnt", 0,  16'hBFF8);
             mtime_hi    = make("mtime_hi",    32, 32'h0,        1, "TimeCnt", 32, 16'hBFFC);
-            // The card excludes the counting register from bit-bash and the reset compare
+            // The counting register from bit-bash and the reset compare
             uvm_resource_db #(bit)::set({"REG::", mtime_lo.get_full_name()}, "NO_REG_BIT_BASH_TEST", 1, this);
             uvm_resource_db #(bit)::set({"REG::", mtime_hi.get_full_name()}, "NO_REG_BIT_BASH_TEST", 1, this);
             uvm_resource_db #(bit)::set({"REG::", mtime_lo.get_full_name()}, "NO_REG_HW_RESET_TEST", 1, this);

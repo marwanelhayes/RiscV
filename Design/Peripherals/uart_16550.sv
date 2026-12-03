@@ -3,7 +3,7 @@
 // -----------------------------------------------------------------------------
 // 16550-compatible console UART (subset) behind an APB4 slave port. Register
 // set as used by Linux serial_reg.h / 8250_of.c and OpenSBI (ns16550a), see
-// Documentation/Spec/linux/modules/UART_16550.md and card B7 (W3c).
+// the 16550 datasheet.
 //
 // reg-shift = 0: byte register n (offset n, 0..7) sits in byte lane n%4 of
 // PRData / PWData, word n/4 = PAddr[2]. A write stores every register whose
@@ -27,8 +27,8 @@ import shared_pkg::*;
 
 module uart_16550
 #(
-    parameter int OFF_W    = 8,                 // 256 B window
-    parameter int RX_DEPTH = UART_RX_DEPTH
+    parameter int OFF_W    = 8,   // 256 B window
+    parameter int RX_DEPTH = 16
 )
 (
     // ─── Clock and reset ──────────────────────────────────────────────────────
@@ -57,10 +57,14 @@ module uart_16550
     localparam int                PTR_W     = $clog2(RX_DEPTH);
     localparam int                CNT_W     = $clog2(RX_DEPTH) + 1;
     localparam logic [CNT_W-1:0]  FULL      = CNT_W'(RX_DEPTH);
+
     localparam logic [7:0]        MSR_VALUE = 8'hB0;           // CTS, DSR, DCD set
 
-    assign PReady  = 1'b1;
-    assign PSlvErr = 1'b0;
+    always_comb
+    begin
+        PReady  = 1'b1;
+        PSlvErr = 1'b0;
+    end
 
     // ─── State ────────────────────────────────────────────────────────────────
     logic [3:0]         Ier;                    // 3 EDSSI, 2 ELSI, 1 ETBEI, 0 ERBFI
@@ -82,21 +86,29 @@ module uart_16550
     logic IerEtbei;
     logic Dr;
 
-    assign Dlab     = Lcr[7];
-    assign IerErbfi = Ier[0];
-    assign IerEtbei = Ier[1];
-    assign Dr       = (RxCount != '0);
+    always_comb
+    begin
+        Dlab     = Lcr[7];
+        IerErbfi = Ier[0];
+        IerEtbei = Ier[1];
+        Dr       = (RxCount != '0);
+    end
 
     // ─── Access decode ────────────────────────────────────────────────────────
     logic       Access;                         // APB access cycle
     logic       InWin;                          // offset 0..7
     logic       WordSel;                        // 0: registers 0..3, 1: registers 4..7
     logic [2:0] RegSel;                         // register of a read (side effects)
+    logic [OFF_W-4:0] AddrHigh;                 // PAddr bits above the 8-byte register window
 
-    assign Access  = PSel && PEnable;
-    assign InWin   = (PAddr[OFF_W-1:3] == '0);
-    assign WordSel = PAddr[2];
-    assign RegSel  = PAddr[2:0];
+    always_comb
+    begin
+        AddrHigh = PAddr[OFF_W-1:3];
+        Access   = PSel && PEnable;
+        InWin    = (AddrHigh == '0);
+        WordSel  = PAddr[2];
+        RegSel   = PAddr[2:0];
+    end
 
     // Register n is written from lane n%4 of word n/4 when PStrb[n%4] is set
     logic [7:0]       WrEn;
@@ -117,9 +129,12 @@ module uart_16550
     logic [3:0] NewIer;
     logic       NewFifoEn;
 
-    assign NewIerEtbei = WrByte[1][1];
-    assign NewIer      = WrByte[1][3:0];
-    assign NewFifoEn   = WrByte[2][0];
+    always_comb
+    begin
+        NewIerEtbei = WrByte[1][1];
+        NewIer      = WrByte[1][3:0];
+        NewFifoEn   = WrByte[2][0];
+    end
 
     // ─── Read side ────────────────────────────────────────────────────────────
     logic [7:0] RbrData;
@@ -129,23 +144,45 @@ module uart_16550
     logic       RxIntr;
     logic       ThreIntr;
 
-    assign RxIntr   = IerErbfi && Dr;
-    assign ThreIntr = IerEtbei && ThrePending;
-    assign Irq      = RxIntr || ThreIntr;
+    logic [3:0] IirId;
 
-    assign RbrData = Dr ? RxMem[RdPtr] : 8'h00;
-    // IIR: ID 0x04 RX data > 0x02 THR empty > 0x01 none; [7:6] = 11 with FIFOs on
-    assign Iir     = {FifoEn, FifoEn, 2'b00, (RxIntr ? 4'h4 : (ThreIntr ? 4'h2 : 4'h1))};
-    // LSR = {0, TEMT, THRE, 0000, DR}; TX is instantaneous so TEMT = THRE = 1
-    assign Lsr     = {1'b0, 1'b1, 1'b1, 4'b0000, Dr};
-    assign Msr     = MSR_VALUE;
+    always_comb
+    begin
+        RxIntr   = IerErbfi && Dr;
+        ThreIntr = IerEtbei && ThrePending;
+        Irq      = RxIntr || ThreIntr;
+
+        if (Dr)
+            RbrData = RxMem[RdPtr];
+        else
+            RbrData = 8'h00;
+        // IIR: ID 0x04 RX data > 0x02 THR empty > 0x01 none; [7:6] = 11 with FIFOs on
+        if (RxIntr)
+            IirId = 4'h4;
+        else if (ThreIntr)
+            IirId = 4'h2;
+        else
+            IirId = 4'h1;
+        Iir = {FifoEn, FifoEn, 2'b00, IirId};
+        // LSR = {0, TEMT, THRE, 0000, DR}; TX is instantaneous so TEMT = THRE = 1
+        Lsr = {1'b0, 1'b1, 1'b1, 4'b0000, Dr};
+        Msr = MSR_VALUE;
+    end
 
     logic [7:0][7:0] RegRd;
 
     always_comb
     begin
-        RegRd[0] = Dlab ? Dll : RbrData;
-        RegRd[1] = Dlab ? Dlm : {4'h0, Ier};
+        if (Dlab)
+        begin
+            RegRd[0] = Dll;
+            RegRd[1] = Dlm;
+        end
+        else
+        begin
+            RegRd[0] = RbrData;
+            RegRd[1] = {4'h0, Ier};
+        end
         RegRd[2] = Iir;
         RegRd[3] = Lcr;
         RegRd[4] = Mcr;
@@ -155,8 +192,10 @@ module uart_16550
         PRData   = '0;
         if (InWin)
         begin
-            PRData = WordSel ? {RegRd[7], RegRd[6], RegRd[5], RegRd[4]}
-                             : {RegRd[3], RegRd[2], RegRd[1], RegRd[0]};
+            if (WordSel)
+                PRData = {RegRd[7], RegRd[6], RegRd[5], RegRd[4]};
+            else
+                PRData = {RegRd[3], RegRd[2], RegRd[1], RegRd[0]};
         end
     end
 
@@ -168,15 +207,21 @@ module uart_16550
     logic IerWrite;
     logic ClrThre;
 
-    assign RdAccess = Access && !PWrite && InWin;
-    assign RxPop    = RdAccess && (RegSel == 3'd0) && !Dlab && Dr;
-    assign RxPush   = RxValid && (RxCount != FULL);      // full: byte dropped
-    assign ThrWrite = WrEn[0] && !Dlab;
-    assign IerWrite = WrEn[1] && !Dlab;
-    assign ClrThre  = RdAccess && (RegSel == 3'd2) && !RxIntr && ThreIntr;
+    always_comb
+    begin
+        RdAccess = Access && !PWrite && InWin;
+        RxPop    = RdAccess && (RegSel == 3'd0) && !Dlab && Dr;
+        RxPush   = RxValid && (RxCount != FULL);      // full: byte dropped
+        ThrWrite = WrEn[0] && !Dlab;
+        IerWrite = WrEn[1] && !Dlab;
+        ClrThre  = RdAccess && (RegSel == 3'd2) && !RxIntr && ThreIntr;
+    end
 
     function automatic logic [PTR_W-1:0] next_ptr (input logic [PTR_W-1:0] Ptr);
-        return (Ptr == PTR_W'(RX_DEPTH - 1)) ? '0 : Ptr + 1'b1;
+        if (Ptr == PTR_W'(RX_DEPTH - 1))
+            return '0;
+        else
+            return Ptr + 1'b1;
     endfunction
 
     // ─── Control state (reset) ────────────────────────────────────────────────
@@ -275,6 +320,10 @@ module uart_16550
 
     // Registers 5, 6 are read only; FCR bits 7:1 are accepted and not stored
     logic unused_bits;
-    assign unused_bits = ^{WrEn[6:5], WrByte[2][7:1]};
+
+    always_comb
+    begin
+        unused_bits = ^{WrEn[6:5], WrByte[2][7:1]};
+    end
 
 endmodule

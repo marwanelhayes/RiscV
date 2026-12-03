@@ -25,9 +25,15 @@ import shared_pkg::*;
 
 module axi_decoder
 #(
-    parameter int DATA_WIDTH = FINAL_DATA_WIDTH,
-    parameter int ADDR_WIDTH = SOC_ADDR_WIDTH,
-    parameter int AXI_SIZE   = CACHE_AXI_SIZE
+    parameter int DATA_WIDTH = 32,
+    parameter int ADDR_WIDTH = 32,
+    parameter int AXI_SIZE   = 4,
+    parameter logic [63:0] IO_BASE   = 64'h0010_0000,   // I/O window [IO_BASE, IO_LIMIT)
+    parameter logic [63:0] IO_LIMIT  = 64'h1000_1000,
+    parameter logic [63:0] ROM_BASE  = 64'h0000_1000,
+    parameter int          ROM_LOG2  = 12,
+    parameter logic [63:0] DRAM_BASE = 64'h8000_0000,
+    parameter int          DRAM_LOG2 = 26
 )
 (
     // ─── Clock and reset ──────────────────────────────────────────────────────
@@ -155,11 +161,11 @@ module axi_decoder
     // ─── Address decode ───────────────────────────────────────────────────────
     function automatic target_t decode (input logic [ADDR_WIDTH-1:0] Addr);
         decode = TgtErr;
-        if ((Addr >= ADDR_WIDTH'(SOC_IO_BASE)) && (Addr < ADDR_WIDTH'(SOC_IO_LIMIT)))
+        if ((Addr >= ADDR_WIDTH'(IO_BASE)) && (Addr < ADDR_WIDTH'(IO_LIMIT)))
             decode = TgtApb;
-        else if ((Addr >> SOC_ROM_LOG2) == (ADDR_WIDTH'(SOC_ROM_BASE) >> SOC_ROM_LOG2))
+        else if ((Addr >> ROM_LOG2) == (ADDR_WIDTH'(ROM_BASE) >> ROM_LOG2))
             decode = TgtRom;
-        else if ((Addr >> SOC_DRAM_LOG2) == (ADDR_WIDTH'(SOC_DRAM_BASE) >> SOC_DRAM_LOG2))
+        else if ((Addr >> DRAM_LOG2) == (ADDR_WIDTH'(DRAM_BASE) >> DRAM_LOG2))
             decode = TgtDram;
     endfunction:decode
 
@@ -196,70 +202,88 @@ module axi_decoder
     logic [NTGT-1:0][2:0]            BRespT;
 
     // ─── Target ports ─────────────────────────────────────────────────────────
-    assign DramAWAddr  = MAWAddr;
-    assign DramAWLen   = MAWLen;
-    assign DramAWSize  = MAWSize;
-    assign DramAWBurst = MAWBurst;
-    assign DramWData   = MWData;
-    assign DramWStrb   = MWStrb;
-    assign DramWLast   = MWLast;
-    assign DramARAddr  = MARAddr;
-    assign DramARLen   = MARLen;
-    assign DramARSize  = MARSize;
-    assign DramARBurst = MARBurst;
-    assign RomAWAddr  = MAWAddr;
-    assign RomAWLen   = MAWLen;
-    assign RomAWSize  = MAWSize;
-    assign RomAWBurst = MAWBurst;
-    assign RomWData   = MWData;
-    assign RomWStrb   = MWStrb;
-    assign RomWLast   = MWLast;
-    assign RomARAddr  = MARAddr;
-    assign RomARLen   = MARLen;
-    assign RomARSize  = MARSize;
-    assign RomARBurst = MARBurst;
-    assign ApbAWAddr  = MAWAddr;
-    assign ApbAWLen   = MAWLen;
-    assign ApbAWSize  = MAWSize;
-    assign ApbAWBurst = MAWBurst;
-    assign ApbWData   = MWData;
-    assign ApbWStrb   = MWStrb;
-    assign ApbWLast   = MWLast;
-    assign ApbARAddr  = MARAddr;
-    assign ApbARLen   = MARLen;
-    assign ApbARSize  = MARSize;
-    assign ApbARBurst = MARBurst;
+    always_comb
+    begin
+        DramAWAddr  = MAWAddr;
+        DramAWLen   = MAWLen;
+        DramAWSize  = MAWSize;
+        DramAWBurst = MAWBurst;
+        DramWData   = MWData;
+        DramWStrb   = MWStrb;
+        DramWLast   = MWLast;
+        DramARAddr  = MARAddr;
+        DramARLen   = MARLen;
+        DramARSize  = MARSize;
+        DramARBurst = MARBurst;
+        RomAWAddr  = MAWAddr;
+        RomAWLen   = MAWLen;
+        RomAWSize  = MAWSize;
+        RomAWBurst = MAWBurst;
+        RomWData   = MWData;
+        RomWStrb   = MWStrb;
+        RomWLast   = MWLast;
+        RomARAddr  = MARAddr;
+        RomARLen   = MARLen;
+        RomARSize  = MARSize;
+        RomARBurst = MARBurst;
+        ApbAWAddr  = MAWAddr;
+        ApbAWLen   = MAWLen;
+        ApbAWSize  = MAWSize;
+        ApbAWBurst = MAWBurst;
+        ApbWData   = MWData;
+        ApbWStrb   = MWStrb;
+        ApbWLast   = MWLast;
+        ApbARAddr  = MARAddr;
+        ApbARLen   = MARLen;
+        ApbARSize  = MARSize;
+        ApbARBurst = MARBurst;
 
-    assign DramARValid = ArValidT[0];
-    assign DramAWValid = AwValidT[0];
-    assign DramWValid  = WValidT[0];
-    assign DramBReady  = BReadyT[0];
-    assign DramRReady  = RReadyT[0];
-    assign RomARValid = ArValidT[1];
-    assign RomAWValid = AwValidT[1];
-    assign RomWValid  = WValidT[1];
-    assign RomBReady  = BReadyT[1];
-    assign RomRReady  = RReadyT[1];
-    assign ApbARValid = ArValidT[2];
-    assign ApbAWValid = AwValidT[2];
-    assign ApbWValid  = WValidT[2];
-    assign ApbBReady  = BReadyT[2];
-    assign ApbRReady  = RReadyT[2];
+    end
 
-    assign ArReadyT = {ApbARReady, RomARReady, DramARReady};
-    assign AwReadyT = {ApbAWReady, RomAWReady, DramAWReady};
-    assign WReadyT  = {ApbWReady, RomWReady, DramWReady};
-    assign BValidT  = {ApbBValid, RomBValid, DramBValid};
-    assign RValidT  = {ApbRValid, RomRValid, DramRValid};
-    assign RLastT   = {ApbRLast, RomRLast, DramRLast};
-    assign RDataT   = {ApbRData, RomRData, DramRData};
-    assign RRespT   = {ApbRResp, RomRResp, DramRResp};
-    assign BRespT   = {ApbBResp, RomBResp, DramBResp};
+    always_comb
+    begin
+        DramARValid = ArValidT[0];
+        DramAWValid = AwValidT[0];
+        DramWValid  = WValidT[0];
+        DramBReady  = BReadyT[0];
+        DramRReady  = RReadyT[0];
+        RomARValid = ArValidT[1];
+        RomAWValid = AwValidT[1];
+        RomWValid  = WValidT[1];
+        RomBReady  = BReadyT[1];
+        RomRReady  = RReadyT[1];
+        ApbARValid = ArValidT[2];
+        ApbAWValid = AwValidT[2];
+        ApbWValid  = WValidT[2];
+        ApbBReady  = BReadyT[2];
+        ApbRReady  = RReadyT[2];
 
-    assign RdSel = decode(MARAddr);
-    assign AwSel = decode(MAWAddr);
-    assign WrSel = WrBusy ? WrTgt : AwSel;
-    assign WrSelOk = WrBusy || MAWValid;
+    end
+
+    always_comb
+    begin
+        ArReadyT = {ApbARReady, RomARReady, DramARReady};
+        AwReadyT = {ApbAWReady, RomAWReady, DramAWReady};
+        WReadyT  = {ApbWReady, RomWReady, DramWReady};
+        BValidT  = {ApbBValid, RomBValid, DramBValid};
+        RValidT  = {ApbRValid, RomRValid, DramRValid};
+        RLastT   = {ApbRLast, RomRLast, DramRLast};
+        RDataT   = {ApbRData, RomRData, DramRData};
+        RRespT   = {ApbRResp, RomRResp, DramRResp};
+        BRespT   = {ApbBResp, RomBResp, DramBResp};
+
+    end
+
+    always_comb
+    begin
+        RdSel = decode(MARAddr);
+        AwSel = decode(MAWAddr);
+        if (WrBusy)
+            WrSel = WrTgt;
+        else
+            WrSel = AwSel;
+        WrSelOk = WrBusy || MAWValid;
+    end
 
     // ─── Read address ─────────────────────────────────────────────────────────
     always_comb
@@ -376,11 +400,14 @@ module axi_decoder
         end
     end
 
-    assign ArHs   = MARValid && MARReady;
-    assign AwHs   = MAWValid && MAWReady;
-    assign RHs    = MRRValid && MRReady;
-    assign BHs    = MBValid && MBReady;
-    assign ErrWHs = MWValid && MWReady && (WrSel == TgtErr);
+    always_comb
+    begin
+        ArHs   = MARValid && MARReady;
+        AwHs   = MAWValid && MAWReady;
+        RHs    = MRRValid && MRReady;
+        BHs    = MBValid && MBReady;
+        ErrWHs = MWValid && MWReady && (WrSel == TgtErr);
+    end
 
     // ─── Transaction state (control, reset) ──────────────────────────────────
     always_ff @(posedge clk or negedge rst)

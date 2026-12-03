@@ -56,8 +56,7 @@ RiscV/
 ├── Scripts/                    # Questa do files, regress.sh, synth.sh, untrack.sh
 │
 ├── Documentation/
-│   ├── Spec/                    # Reference PDFs, Linux-boot specs
-│   ├── Notes/                   # Plans, CODE_STYLE.md, COMMENTING_STYLE.md, verification notes
+│   ├── Spec/                    # Reference PDFs
 │   └── RiscV block diagram.png
 │
 ├── ThirdParty/                 # External sources (gitignored)
@@ -117,5 +116,4 @@ See `Scripts/README.md` (`Scripts/compile.do` + one `sim_*.do` per environment).
 
 ## Documentation
 
-- `Documentation/Notes/COMMENTING_STYLE.md`: Detailed commenting conventions
-- `Documentation/Notes/CODE_STYLE.md`: Code style guide
+- `Documentation/Spec/`: reference PDFs

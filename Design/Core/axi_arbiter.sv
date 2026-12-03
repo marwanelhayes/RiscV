@@ -2,7 +2,7 @@
 // axi_arbiter.sv
 // -----------------------------------------------------------------------------
 // Merges the I-cache read channels and the D side (D-cache + uncached port)
-// into the core's single AXI4 master port (card B7 W1). One transaction at a
+// into the core's single AXI4 master port. One transaction at a
 // time: a read owns the bus from its AR to the R beat with RLAST, a write from
 // its AW to its B. D beats I when both wait (the core is blocking: a D request
 // comes from a frozen M stage, so I cannot starve).
@@ -117,11 +117,14 @@ module axi_arbiter
     logic       ReadDone;                       // R beat with RLAST accepted
     logic       WriteDone;                      // B accepted
 
-    assign ReadI     = (State == ArbReadI);
-    assign ReadD     = (State == ArbReadD);
-    assign WriteD    = (State == ArbWriteD);
-    assign ReadDone  = (ReadI || ReadD) && MRRValid && MRReady && MRRLast;
-    assign WriteDone = WriteD && MBValid && MBReady;
+    always_comb
+    begin
+        ReadI     = (State == ArbReadI);
+        ReadD     = (State == ArbReadD);
+        WriteD    = (State == ArbWriteD);
+        ReadDone  = (ReadI || ReadD) && MRRValid && MRReady && MRRLast;
+        WriteDone = WriteD && MBValid && MBReady;
+    end
 
     always_ff @(posedge clk or negedge rst)
     begin
@@ -172,10 +175,20 @@ module axi_arbiter
     // ─── Read address and data: owner's channels only ────────────────────────
     always_comb
     begin
-        MARAddr   = ReadI ? IMARAddr  : DMARAddr;
-        MARLen    = ReadI ? IMARLen   : DMARLen;
-        MARSize   = ReadI ? IMARSize  : DMARSize;
-        MARBurst  = ReadI ? IMARBurst : DMARBurst;
+        if (ReadI)
+        begin
+            MARAddr  = IMARAddr;
+            MARLen   = IMARLen;
+            MARSize  = IMARSize;
+            MARBurst = IMARBurst;
+        end
+        else
+        begin
+            MARAddr  = DMARAddr;
+            MARLen   = DMARLen;
+            MARSize  = DMARSize;
+            MARBurst = DMARBurst;
+        end
         MARValid  = (ReadI && IMARValid) || (ReadD && DMARValid);
         MRReady   = (ReadI && IMRReady) || (ReadD && DMRReady);
         IMARReady = ReadI && MARReady;

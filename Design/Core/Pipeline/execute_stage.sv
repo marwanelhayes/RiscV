@@ -24,11 +24,16 @@ import shared_pkg::*;
 
 module execute_stage
 #(
-    parameter int DATA_WIDTH = 32,                  // XLEN
-    parameter int ADDR_WIDTH = 32,                  // Physical address width
+    parameter int DATA_WIDTH = 32,   // XLEN
+    parameter int ADDR_WIDTH = 32,   // Physical address width
     parameter int ALU_SUB_CONTROL_WIDTH = 2,
     parameter int STAGES = 4,
-    parameter int FLP_WIDTH = FINAL_FLP_WIDTH       // FLEN
+    parameter flp_t PRECISION = SINGLE,   // FPU precision
+    parameter int PMP_COUNT = 16,   // PMP entries
+    parameter int PMPADDR_W = 32,   // pmpaddr width: 32 / 54
+    parameter int ASID_W    = 9,   // ASIDMAX: 9 / 16
+    parameter int PPN_W     = 22,   // satp.PPN bits: 22 / 44
+    parameter int VPN_W     = 20    // widest VPN: 20 / 45
 )
 (
     // ─── Clock and reset ───────────────────────────────────────────────────────
@@ -99,8 +104,8 @@ module execute_stage
 
     // ── FPR inputs from decode stage ─────────────────────────────────────────
     input fpr_t RdFE,                          // FPR destination index
-    input [FLP_WIDTH-1:0] RD1FE,              // FPR rs1 value
-    input [FLP_WIDTH-1:0] RD2FE,              // FPR rs2 value
+    input [(PRECISION == SINGLE ? 32 : 64)-1:0] RD1FE,              // FPR rs1 value
+    input [(PRECISION == SINGLE ? 32 : 64)-1:0] RD2FE,              // FPR rs2 value
     input fpu_operation_t FPUControlE,         // FPU operation type
     input round_mode_t RoundModeE,             // Rounding mode
     input FPURegWriteE,                        // FPR write enable
@@ -110,7 +115,7 @@ module execute_stage
     input fpr_t Rs2FE,                         // FPR source register 2 index
 
     // ── FPU forwarding inputs ────────────────────────────────────────────────
-    input logic [FLP_WIDTH-1:0] FPUOutW,       // FPU write-back result
+    input logic [(PRECISION == SINGLE ? 32 : 64)-1:0] FPUOutW,       // FPU write-back result
     input logic [1:0] ForwardFloatingAE,      // FPU forward select A
     input logic [1:0] ForwardFloatingBE,      // FPU forward select B
 
@@ -148,7 +153,7 @@ module execute_stage
     output logic InfM,                              // Infinity flag
     output logic ZeroM,                            // Zero result flag
     output logic InvalidDivM,                       // Invalid division flag
-    output logic [FLP_WIDTH-1:0] FPUOutM,           // FPU result
+    output logic [(PRECISION == SINGLE ? 32 : 64)-1:0] FPUOutM,           // FPU result
     output logic FPURegWriteM,                     // FPR write enable
     output move_operation_t MoveOperationM,         // FPU move operation
     output logic FPUBusyE,                          // FPU busy flag
@@ -156,21 +161,23 @@ module execute_stage
     output logic DivWaitE,                          // Divide in EX, result not ready
     output priv_mode_t PrivMode,
     output priv_mode_t DataMode,
-    output logic [7:0] PmpCfg [PMP_ENTRIES],
-    output logic [PMP_ADDR_W-1:0] PmpAddr [PMP_ENTRIES],
+    output logic [7:0] PmpCfg [PMP_COUNT],
+    output logic [PMPADDR_W-1:0] PmpAddr [PMP_COUNT],
     output vm_mode_t SatpMode,                      // satp.MODE
-    output logic [MMU_ASID_W-1:0] SatpAsid,         // satp.ASID
-    output logic [MMU_PPN_W-1:0] SatpPpn,           // satp.PPN
+    output logic [ASID_W-1:0] SatpAsid,         // satp.ASID
+    output logic [PPN_W-1:0] SatpPpn,           // satp.PPN
     output logic MStatusSUM,                        // mstatus.SUM
     output logic MStatusMXR,                        // mstatus.MXR
     output logic TLBFlush,                          // Flush both TLBs (SFENCE.VMA or satp MODE change)
     output logic TLBFlushAnyVA,                     // ... every address
     output logic TLBFlushAnyAsid,                   // ... every ASID, global pages too
-    output logic [MMU_VPN_W-1:0] TLBFlushVPN,       // ... else this page (SFENCE.VMA rs1 >> 12)
-    output logic [MMU_ASID_W-1:0] TLBFlushAsid,     // ... else this ASID (SFENCE.VMA rs2)
+    output logic [VPN_W-1:0] TLBFlushVPN,       // ... else this page (SFENCE.VMA rs1 >> 12)
+    output logic [ASID_W-1:0] TLBFlushAsid,     // ... else this ASID (SFENCE.VMA rs2)
     output logic WfiStallE                          // Hold EX after WFI until an interrupt is pending
 );
 
+
+    localparam int FLP_WIDTH = (PRECISION == SINGLE) ? 32 : 64;   // FLEN
     localparam bit IS_RV64 = (DATA_WIDTH == 64);
     localparam int LOG_WIDTH = $clog2(DATA_WIDTH);
 
@@ -208,6 +215,16 @@ module execute_stage
     logic [DATA_WIDTH-1:0] QuotientE, RemainderE;     // Divider results
     round_mode_t DynRoundMode,ActualRoundMode;
 
+    logic [FLP_WIDTH-1:0] FPUInBSelE;                 // FPU operand B after held-result select
+
+    always_comb
+    begin
+        if(UseHeldFpBE)
+            FPUInBSelE = HeldFPUOutW;
+        else
+            FPUInBSelE = FPUInBE;
+    end
+
     risc_alu #(.DATA_WIDTH(DATA_WIDTH)) ALU
     (
         .SrcA(SrcAALUE),
@@ -220,14 +237,14 @@ module execute_stage
 
     // The FPU is a blocking EX-stage unit: an FP instruction stays in EX
     // (the hazard unit stalls it) until done, then moves on with its result.
-    risc_fpu #(.PRECISION(FINAL_PRECISION),.STAGES(STAGES)) FPU
+    risc_fpu #(.PRECISION(PRECISION),.STAGES(STAGES)) FPU
     (
         .clk(clk),
         .rst(rst),
         .valid(FPUValidE & ValidE & !FPUDoneE & !ValidM),
         .hold(StallE),                // A freeze in the done cycle keeps the result
         .InA(FPUInAE),
-        .InB(UseHeldFpBE ? HeldFPUOutW : FPUInBE),
+        .InB(FPUInBSelE),
         .round_mode(ActualRoundMode),
         .operation(FPUControlE),
         .Overflow(FPUOverflowE),
@@ -323,14 +340,31 @@ module execute_stage
     );
 
 
-    csr_file #(.DATA_WIDTH(DATA_WIDTH),.ADDR_WIDTH(ADDR_WIDTH)) CSR 
+    exc_cause_t CsrExcCauseM;                          // Cause presented to the CSR file
+    logic [DATA_WIDTH-1:0] CsrAddressM;                // Faulting address presented to the CSR file
+
+    always_comb
+    begin
+        if(ExcValidM)
+        begin
+            CsrExcCauseM = ExcCauseM;
+            CsrAddressM = ExcTvalM;
+        end
+        else
+        begin
+            CsrExcCauseM = DataExcCauseM;
+            CsrAddressM = ALUOutM;
+        end
+    end
+
+    csr_file #(.DATA_WIDTH(DATA_WIDTH),.ADDR_WIDTH(ADDR_WIDTH),.PMP_COUNT(PMP_COUNT),.PMPADDR_W(PMPADDR_W),.ASID_W(ASID_W),.PPN_W(PPN_W)) CSR 
     (
         .clk(clk),
         .rst(rst),
         .CsrOperation(CsrOperationM),
         .Rs(Rs1M),
         .ExcValid(ExcValidM || DataExcM),
-        .ExcCause(ExcValidM ? ExcCauseM : DataExcCauseM),
+        .ExcCause(CsrExcCauseM),
         .mret(MRetM),
         .sret(SRetM),
         .Wfi(WfiM),
@@ -340,7 +374,7 @@ module execute_stage
         .FpRegWrite(FpOpM && FPURegWriteM),
         .MTime(MTimeM),
         .PC(PCPlus4M - DATA_WIDTH'(4)),
-        .Address(ExcValidM ? ExcTvalM : ALUOutM),
+        .Address(CsrAddressM),
         .CsrAccess(CsrAccessM),
         .Commit(ValidM && !StallM),
         .ExternalInterrupt(ExternalInterruptM),
@@ -370,10 +404,13 @@ module execute_stage
         .WfiStall(WfiStallE)
     );
 
-    assign TrapPendingM = ExcValidM || IrqPendingM;
-    assign TLBFlushVPN  = CsrInM[MMU_VPN_W+11:12];          // SFENCE.VMA rs1 value (forwarded), its VPN
-    assign TLBFlushAsid = WriteDataM[MMU_ASID_W-1:0];       // SFENCE.VMA rs2 value (forwarded)
-    assign SerializeM = ValidM && !StallM && !TrapIsSet && (CsrAccessM || WfiM || SFenceVmaM);
+    always_comb
+    begin
+        TrapPendingM = ExcValidM || IrqPendingM;
+        TLBFlushVPN  = CsrInM[VPN_W+11:12];          // SFENCE.VMA rs1 value (forwarded), its VPN
+        TLBFlushAsid = WriteDataM[ASID_W-1:0];       // SFENCE.VMA rs2 value (forwarded)
+        SerializeM = ValidM && !StallM && !TrapIsSet && (CsrAccessM || WfiM || SFenceVmaM);
+    end
 
     // Sample before any D-cache request. Bubbles still sample the lines to wake WFI.
     // MTime is sampled with them: STIP (stimecmp compare) cannot change mid-access either.
@@ -539,9 +576,19 @@ module execute_stage
     // RV64 word operations (OP-32 / OP-IMM-32) work on the low 32 bits: the
     // operands are sign- (or, for SRLW/DIVUW/REMUW, zero-) extended from bit
     // 31, shifts use shamt[4:0], and the result is sign-extended from bit 31.
+    logic [4:0] Shamt;                                // RV64 word-op shift amount (Unprivileged §4.2)
+
     always_comb
     begin
-        SrcAALUE = AuipcE ? signed'(PCE) : SrcAE;
+        Shamt = SrcBE[4:0];
+    end
+
+    always_comb
+    begin
+        if(AuipcE)
+            SrcAALUE = signed'(PCE);
+        else
+            SrcAALUE = SrcAE;
         SrcBALUE = SrcBE;
         if(IS_RV64 && WordOpE)
         begin
@@ -552,7 +599,7 @@ module execute_stage
             if(ALUControlE inside {DIVU, REMU})
                 SrcBALUE = signed'(DATA_WIDTH'(SrcBE[31:0]));
             else if(ALUControlE inside {SLL, SRL, SRA})
-                SrcBALUE = DATA_WIDTH'(SrcBE[4:0]);
+                SrcBALUE = DATA_WIDTH'(Shamt);
             else
                 SrcBALUE = DATA_WIDTH'(signed'(SrcBE[31:0]));
         end
@@ -591,13 +638,15 @@ module execute_stage
     always_comb
     begin
         PCE = PCPlus4E - DATA_WIDTH'(4);
-        PCTargetE = JalrE ? {AddressE[DATA_WIDTH-1:1], 1'b0} : PCBranchE;
+        if(JalrE)
+            PCTargetE = {AddressE[DATA_WIDTH-1:1], 1'b0};
+        else
+            PCTargetE = PCBranchE;
         TakenE = (BranchE & branch_true) | JumpE;
         AdvanceE = ValidE && !StallE;
+        PCSrcE = AdvanceE && TakenE && !ExcValidE;
+        FenceIStartE = AdvanceE && FenceIE && !TrapIsSet && !SerializeM;
     end
-
-    assign PCSrcE = AdvanceE && TakenE && !ExcValidE;
-    assign FenceIStartE = AdvanceE && FenceIE && !TrapIsSet && !SerializeM;
 
 
     // ─── Synchronous exceptions of the EX instruction ───────────────────────
@@ -628,7 +677,10 @@ module execute_stage
         else if(MemReadE || MemWriteE)
         begin
             // AMOs read and write, so a misaligned AMO takes the store exception.
-            ExcCauseE = MemWriteE ? StoreAddrMisaligned : LoadAddrMisaligned;
+            if(MemWriteE)
+                ExcCauseE = StoreAddrMisaligned;
+            else
+                ExcCauseE = LoadAddrMisaligned;
             ExcTvalE = AddressE;
             case(load_store_t'(funct3E))
                 HW:      ExcValidE = AddressE[0];
@@ -645,7 +697,10 @@ module execute_stage
 
     always_comb
     begin
-        FPUInAE = UseHeldFpAE ? HeldFPUOutW : FPUInAETemp;
+        if(UseHeldFpAE)
+            FPUInAE = HeldFPUOutW;
+        else
+            FPUInAE = FPUInAETemp;
         if(MoveOperationE == RegToFPU)
             FPUInAE = SrcAE[FLP_WIDTH-1:0];
     end

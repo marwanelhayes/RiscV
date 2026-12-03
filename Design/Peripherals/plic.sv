@@ -4,7 +4,7 @@
 // Platform-level interrupt controller (RISC-V PLIC v1.0.0), APB4 slave.
 // 31 level-sensitive sources, PRIO_W priority bits, two contexts of hart 0:
 // context 0 = M mode -> MExtIrq (mip.MEIP), context 1 = S mode -> SExtIrq (mip.SEIP).
-// Register map (offsets, PLIC spec ch. 3-9; block card B7 W3b):
+// Register map (offsets, PLIC spec ch. 3-9):
 //   0x000004 + 4*(id-1)  priority of source id (WARL, upper bits read 0; id 0 reserved)
 //   0x001000             pending bits (read-only, bit 0 reserved)
 //   0x002000 + 0x80*c    enable bits of context c
@@ -25,8 +25,8 @@ import shared_pkg::*;
 
 module plic
 #(
-    parameter int SOURCES = PLIC_SOURCES,
-    parameter int PRIO_W  = PLIC_PRIO_W,
+    parameter int SOURCES = 31,
+    parameter int PRIO_W  = 3,
     parameter int OFF_W   = 26
 )
 (
@@ -51,8 +51,9 @@ module plic
     output logic                SExtIrq         // context 1
 );
 
-    localparam int CTX           = 2;
     localparam int ID_W          = $clog2(SOURCES + 1);
+
+    localparam int CTX           = 2;
     localparam int PENDING_OFF   = 32'h001000;
     localparam int ENABLE_OFF    = 32'h002000;
     localparam int ENABLE_STRIDE = 32'h80;
@@ -68,6 +69,9 @@ module plic
     logic [PRIO_W-1:0] Prio      [1:SOURCES];
 
     // ─── APB decode ───────────────────────────────────────────────────────────
+    logic [OFF_W-3:0]   WordIdx;                // PAddr word index
+    logic [1:0]         ByteOff;                // PAddr byte offset inside a word
+    logic [OFF_W-ID_W-3:0] PrioHigh;            // PAddr bits above a priority register ID
     logic [OFF_W-1:0]   WordAddr;               // word-aligned offset
     logic [ID_W-1:0]    PrioIdx;                // source ID of a priority access
     logic               PrioRegion;             // offset 0x00 .. 0x7C
@@ -79,13 +83,19 @@ module plic
     logic [CTX-1:0]     ThresholdHit;
     logic [CTX-1:0]     ClaimHit;
 
-    assign WordAddr    = {PAddr[OFF_W-1:2], 2'b00};
-    assign PrioIdx     = PAddr[ID_W+1:2];
-    assign PrioRegion  = (PAddr[OFF_W-1:ID_W+2] == '0);
-    assign Access      = PSel && PEnable;
-    assign WriteAccess = Access && PWrite;
-    assign ReadAccess  = Access && !PWrite;
-    assign PendingHit  = (WordAddr == OFF_W'(PENDING_OFF));
+    always_comb
+    begin
+        WordIdx     = PAddr[OFF_W-1:2];
+        ByteOff     = PAddr[1:0];
+        PrioIdx     = PAddr[ID_W+1:2];
+        PrioHigh    = PAddr[OFF_W-1:ID_W+2];
+        WordAddr    = {WordIdx, 2'b00};
+        PrioRegion  = (PrioHigh == '0);
+        Access      = PSel && PEnable;
+        WriteAccess = Access && PWrite;
+        ReadAccess  = Access && !PWrite;
+        PendingHit  = (WordAddr == OFF_W'(PENDING_OFF));
+    end
 
     always_comb
     begin
@@ -102,7 +112,10 @@ module plic
         logic [31:0] Merged;
         for (int b = 0; b < 4; b++)
         begin
-            Merged[8*b +: 8] = Strb[b] ? PWData[8*b +: 8] : Old[8*b +: 8];
+            if (Strb[b])
+                Merged[8*b +: 8] = PWData[8*b +: 8];
+            else
+                Merged[8*b +: 8] = Old[8*b +: 8];
         end
         return Merged;
     endfunction
@@ -134,8 +147,11 @@ module plic
         end
     end
 
-    assign MExtIrq = Eip[0];
-    assign SExtIrq = Eip[1];
+    always_comb
+    begin
+        MExtIrq = Eip[0];
+        SExtIrq = Eip[1];
+    end
 
     // ─── Gateway events of this cycle ─────────────────────────────────────────
     logic [31:0]      CompleteData;             // write data of a claim/complete write
@@ -144,7 +160,7 @@ module plic
 
     always_comb
     begin
-        CompleteData = strb_merge(32'd0, PStrb);    // always_comb: the function reads PWData, a continuous assign would miss it
+        CompleteData = strb_merge(32'd0, PStrb);    // always_comb: the function reads PWData
     end
 
     always_comb
@@ -245,6 +261,10 @@ module plic
     end
 
     logic unused_bits;
-    assign unused_bits = ^{PAddr[1:0]};
+
+    always_comb
+    begin
+        unused_bits = ^ByteOff;
+    end
 
 endmodule

@@ -3,7 +3,7 @@
 // -----------------------------------------------------------------------------
 // UART assertions, bound by module type (uart_top):
 //   bind uart_16550 uart_sva #(.OFF_W(OFF_W), .RX_DEPTH(RX_DEPTH)) UartSva (.*);
-// Contract: card B7 (W3c) and UART_16550.md. Bus rules are read from the pins; the
+// Bus rules are read from the pins; the
 // FIFO count and the interrupt state are the DUT's registers.
 //   a_dr            LSR.DR == (FIFO count != 0), constant LSR bits
 //   a_tx_once       TxValid exactly one cycle after each THR write, never otherwise

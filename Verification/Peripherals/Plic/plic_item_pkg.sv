@@ -6,7 +6,7 @@
 // the source lines and the outputs.
 //
 // Kinds (K_<NAME>) pick the stimulus class; the constraints turn a kind into
-// an offset of the register map in the block card (B7 W3b) and the PLIC spec.
+// an offset of the register map of the PLIC spec.
 // "Right" and "wrong" complete are relative to the ID the sequence last
 // claimed on that context (ClaimedId0/1, set by the sequence, not random).
 //

@@ -9,7 +9,7 @@
 //   - a read drives PStrb low (APB4 PSTRB rule)
 //   - no X on the control signals while selected
 //
-// Bound on every bridge -> device port (B7 W4, bus_top; the SoC bench later):
+// Bound on every bridge -> device port (bus_top; the SoC bench later):
 //   bind axi_apb_bridge APB_Assertions #(.OFF_W(OFF_W)) ApbUart
 //       (.clk, .rst, .PSelAny(|{PSelFinisher, PSelClint, PSelPlic, PSelUart}), .PSel(PSelUart), .PEnable, .PWrite, .PAddr, .PWData, .PStrb, .PReady(PReadyUart), .PSlvErr(PSlvErrUart));
 // Every a_* has a matching *_cover.

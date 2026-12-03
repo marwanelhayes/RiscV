@@ -32,10 +32,18 @@ import shared_pkg::*;
 
 module axi_apb_bridge
 #(
-    parameter int DATA_WIDTH = FINAL_DATA_WIDTH,
-    parameter int ADDR_WIDTH = SOC_ADDR_WIDTH,
-    parameter int AXI_SIZE   = CACHE_AXI_SIZE,
-    parameter int OFF_W      = 26                 // widest device window (PLIC, 64 MiB)
+    parameter int DATA_WIDTH = 32,
+    parameter int ADDR_WIDTH = 32,
+    parameter int AXI_SIZE   = 4,
+    parameter int OFF_W      = 26,                // widest device window (PLIC, 64 MiB)
+    parameter int FINISHER_LOG2 = 12,             // device windows (log2 bytes)
+    parameter int CLINT_LOG2    = 16,
+    parameter int PLIC_LOG2     = 26,
+    parameter int UART_LOG2     = 8,
+    parameter logic [31:0] FINISHER_BASE = 32'h0010_0000,
+    parameter logic [31:0] CLINT_BASE    = 32'h0200_0000,
+    parameter logic [31:0] PLIC_BASE     = 32'h0C00_0000,
+    parameter logic [31:0] UART_BASE     = 32'h1000_0000
 )
 (
     // ─── Clock and reset ──────────────────────────────────────────────────────
@@ -95,12 +103,7 @@ module axi_apb_bridge
     input  logic                  PSlvErrUart
 );
 
-    // Device window sizes (log2 bytes), Documentation/Notes/blocks/B7.md
-    localparam int FINISHER_LOG2 = 12;
-    localparam int CLINT_LOG2    = 16;
-    localparam int PLIC_LOG2     = 26;
-    localparam int UART_LOG2     = 8;
-    localparam bit WIDE          = (DATA_WIDTH == 64);   // two 32-bit APB lanes per beat
+    localparam bit WIDE      = (DATA_WIDTH == 64); // two 32-bit APB lanes per beat
 
     typedef enum logic [1:0] {
         BrIdle,
@@ -147,82 +150,151 @@ module axi_apb_bridge
     logic [OFF_W-1:0]      OffMask;
     logic                  RespRd;
     logic                  RespWr;
+    logic                  ARWordSel;       // MARAddr[2]: word within an 8-byte beat
+    logic [3:0]            WStrbHi;
+    logic [3:0]            WStrbLo;
+    logic [OFF_W-4:0]      BaseIdx;         // Base[OFF_W-1:3]
+    logic                  BaseWord;        // Base[2]
+    logic [1:0]            BaseByte;        // Base[1:0]
+    logic                  PAddrWord;
+    logic [31:0]           WDataRHi;
+    logic [31:0]           WDataRLo;
+    logic [3:0]            WStrbRHi;
+    logic [3:0]            WStrbRLo;
 
     function automatic logic [3:0] dev_of (input logic [ADDR_WIDTH-1:0] Addr);
         dev_of = '0;
-        if ((Addr >> FINISHER_LOG2) == (ADDR_WIDTH'(SOC_FINISHER_BASE) >> FINISHER_LOG2))
+        if ((Addr >> FINISHER_LOG2) == (ADDR_WIDTH'(FINISHER_BASE) >> FINISHER_LOG2))
             dev_of[0] = 1'b1;
-        if ((Addr >> CLINT_LOG2) == (ADDR_WIDTH'(SOC_CLINT_BASE) >> CLINT_LOG2))
+        if ((Addr >> CLINT_LOG2) == (ADDR_WIDTH'(CLINT_BASE) >> CLINT_LOG2))
             dev_of[1] = 1'b1;
-        if ((Addr >> PLIC_LOG2) == (ADDR_WIDTH'(SOC_PLIC_BASE) >> PLIC_LOG2))
+        if ((Addr >> PLIC_LOG2) == (ADDR_WIDTH'(PLIC_BASE) >> PLIC_LOG2))
             dev_of[2] = 1'b1;
-        if ((Addr >> UART_LOG2) == (ADDR_WIDTH'(SOC_UART_BASE) >> UART_LOG2))
+        if ((Addr >> UART_LOG2) == (ADDR_WIDTH'(UART_BASE) >> UART_LOG2))
             dev_of[3] = 1'b1;
     endfunction:dev_of
 
     // ─── Accept: reads first, a write needs AW and its first W beat together ─
-    assign TakeRd   = (State == BrIdle) && MARValid;
-    assign TakeWr   = (State == BrIdle) && !MARValid && MAWValid && MWValid;
-    assign Accept   = TakeRd || TakeWr;
-    assign MARReady = (State == BrIdle);
-    assign MAWReady = TakeWr;
-    assign RespRd   = (State == BrResp) && !IsWrite;
-    assign RespWr   = (State == BrResp) && IsWrite;
-    assign MWReady  = TakeWr || (RespWr && WDrain);
+    always_comb
+    begin
+        TakeRd   = (State == BrIdle) && MARValid;
+        TakeWr   = (State == BrIdle) && !MARValid && MAWValid && MWValid;
+        Accept   = TakeRd || TakeWr;
+        MARReady = (State == BrIdle);
+        MAWReady = TakeWr;
+        RespRd   = (State == BrResp) && !IsWrite;
+        RespWr   = (State == BrResp) && IsWrite;
+        MWReady  = TakeWr || (RespWr && WDrain);
+    end
 
-    assign AccAddr  = TakeRd ? MARAddr : MAWAddr;
-    assign AccLen   = TakeRd ? MARLen : MAWLen;
-    assign AccDev   = dev_of(AccAddr);
-    assign Bad      = (AccDev == 4'd0) || (AccLen != 8'd0);
-    assign WData64  = 64'(MWData);
-    assign WStrb8   = 8'(MWStrb);
+    always_comb
+    begin
+        if (TakeRd)
+        begin
+            AccAddr = MARAddr;
+            AccLen  = MARLen;
+        end
+        else
+        begin
+            AccAddr = MAWAddr;
+            AccLen  = MAWLen;
+        end
+        AccDev  = dev_of(AccAddr);
+        Bad     = (AccDev == 4'd0) || (AccLen != 8'd0);
+        WData64 = 64'(MWData);
+        WStrb8  = 8'(MWStrb);
+    end
+
+    // ─── Field splits (AXI4 A3.4.1 address, W strobes per byte lane) ──────────
+    always_comb
+    begin
+        ARWordSel = MARAddr[2];
+        WStrbHi   = WStrb8[7:4];
+        WStrbLo   = WStrb8[3:0];
+        BaseIdx   = Base[OFF_W-1:3];
+        BaseWord  = Base[2];
+        BaseByte  = Base[1:0];
+        WDataRHi  = WData64R[63:32];
+        WDataRLo  = WData64R[31:0];
+        WStrbRHi  = WStrb8R[7:4];
+        WStrbRLo  = WStrb8R[3:0];
+    end
 
     // Halves a beat uses (WIDE only): a write by its strobes, a read by size and address
     always_comb
     begin
         if (TakeRd)
         begin
-            AccUseHi = WIDE && (MARSize == AXI_SIZE'(3) || MARAddr[2]);
-            AccUseLo = !WIDE || (MARSize == AXI_SIZE'(3) || !MARAddr[2]);
+            AccUseHi = WIDE && (MARSize == AXI_SIZE'(3) || ARWordSel);
+            AccUseLo = !WIDE || (MARSize == AXI_SIZE'(3) || !ARWordSel);
         end
         else
         begin
-            AccUseHi = WIDE && (|WStrb8[7:4]);
-            AccUseLo = !AccUseHi || (|WStrb8[3:0]);
+            AccUseHi = WIDE && (|WStrbHi);
+            AccUseLo = !AccUseHi || (|WStrbLo);
         end
     end
 
     // ─── APB master outputs ───────────────────────────────────────────────────
-    assign OffMask = ({OFF_W{Dev[0]}} & OFF_W'((64'd1 << FINISHER_LOG2) - 64'd1))
-                   | ({OFF_W{Dev[1]}} & OFF_W'((64'd1 << CLINT_LOG2) - 64'd1))
-                   | ({OFF_W{Dev[2]}} & OFF_W'((64'd1 << PLIC_LOG2) - 64'd1))
-                   | ({OFF_W{Dev[3]}} & OFF_W'((64'd1 << UART_LOG2) - 64'd1));
-    assign PAddr   = {Base[OFF_W-1:3], (WIDE ? Half : Base[2]), Base[1:0]} & OffMask;
-    assign PWrite  = IsWrite;
-    assign PWData  = Half ? WData64R[63:32] : WData64R[31:0];
-    assign PStrb   = !IsWrite ? 4'd0 : (Half ? WStrb8R[7:4] : WStrb8R[3:0]);
-    assign PEnable = (State == BrAccess);
+    always_comb
+    begin
+        OffMask = ({OFF_W{Dev[0]}} & OFF_W'((64'd1 << FINISHER_LOG2) - 64'd1))
+                | ({OFF_W{Dev[1]}} & OFF_W'((64'd1 << CLINT_LOG2) - 64'd1))
+                | ({OFF_W{Dev[2]}} & OFF_W'((64'd1 << PLIC_LOG2) - 64'd1))
+                | ({OFF_W{Dev[3]}} & OFF_W'((64'd1 << UART_LOG2) - 64'd1));
+        if (WIDE)
+            PAddrWord = Half;
+        else
+            PAddrWord = BaseWord;
+        PAddr   = {BaseIdx, PAddrWord, BaseByte} & OffMask;
+        PWrite  = IsWrite;
+        if (Half)
+            PWData = WDataRHi;
+        else
+            PWData = WDataRLo;
+        if (!IsWrite)
+            PStrb = 4'd0;
+        else if (Half)
+            PStrb = WStrbRHi;
+        else
+            PStrb = WStrbRLo;
+        PEnable = (State == BrAccess);
 
-    assign PSelFinisher = ((State == BrSetup) || (State == BrAccess)) && Dev[0];
-    assign PSelClint    = ((State == BrSetup) || (State == BrAccess)) && Dev[1];
-    assign PSelPlic     = ((State == BrSetup) || (State == BrAccess)) && Dev[2];
-    assign PSelUart     = ((State == BrSetup) || (State == BrAccess)) && Dev[3];
+        PSelFinisher = ((State == BrSetup) || (State == BrAccess)) && Dev[0];
+        PSelClint    = ((State == BrSetup) || (State == BrAccess)) && Dev[1];
+        PSelPlic     = ((State == BrSetup) || (State == BrAccess)) && Dev[2];
+        PSelUart     = ((State == BrSetup) || (State == BrAccess)) && Dev[3];
 
-    assign PRDataSel  = ({32{Dev[0]}} & PRDataFinisher) | ({32{Dev[1]}} & PRDataClint)
-                      | ({32{Dev[2]}} & PRDataPlic)     | ({32{Dev[3]}} & PRDataUart);
-    assign PReadySel  = (Dev[0] && PReadyFinisher) || (Dev[1] && PReadyClint)
-                      || (Dev[2] && PReadyPlic)    || (Dev[3] && PReadyUart);
-    assign PSlvErrSel = (Dev[0] && PSlvErrFinisher) || (Dev[1] && PSlvErrClint)
-                      || (Dev[2] && PSlvErrPlic)    || (Dev[3] && PSlvErrUart);
-    assign AccessDone = (State == BrAccess) && PReadySel;
+        PRDataSel  = ({32{Dev[0]}} & PRDataFinisher) | ({32{Dev[1]}} & PRDataClint)
+                   | ({32{Dev[2]}} & PRDataPlic)     | ({32{Dev[3]}} & PRDataUart);
+        PReadySel  = (Dev[0] && PReadyFinisher) || (Dev[1] && PReadyClint)
+                   || (Dev[2] && PReadyPlic)    || (Dev[3] && PReadyUart);
+        PSlvErrSel = (Dev[0] && PSlvErrFinisher) || (Dev[1] && PSlvErrClint)
+                   || (Dev[2] && PSlvErrPlic)    || (Dev[3] && PSlvErrUart);
+        AccessDone = (State == BrAccess) && PReadySel;
+    end
 
     // ─── AXI responses ────────────────────────────────────────────────────────
-    assign MRRValid = RespRd;
-    assign MRRData  = WIDE ? DATA_WIDTH'({RDataHi, RDataLo}) : DATA_WIDTH'(RDataLo);
-    assign MRRResp  = ErrR ? AXI_SLVERR : AXI_OKAY;
-    assign MRRLast  = (BeatsLeft == 8'd0);
-    assign MBValid  = RespWr && !WDrain;
-    assign MBResp   = ErrR ? AXI_SLVERR : AXI_OKAY;
+    always_comb
+    begin
+        MRRValid = RespRd;
+        if (WIDE)
+            MRRData = DATA_WIDTH'({RDataHi, RDataLo});
+        else
+            MRRData = DATA_WIDTH'(RDataLo);
+        if (ErrR)
+        begin
+            MRRResp = AXI_SLVERR;
+            MBResp  = AXI_SLVERR;
+        end
+        else
+        begin
+            MRRResp = AXI_OKAY;
+            MBResp  = AXI_OKAY;
+        end
+        MRRLast = (BeatsLeft == 8'd0);
+        MBValid = RespWr && !WDrain;
+    end
 
     // ─── FSM (control, reset) ─────────────────────────────────────────────────
     always_ff @(posedge clk or negedge rst)
@@ -237,7 +309,12 @@ module axi_apb_bridge
                 BrIdle:
                 begin
                     if (Accept)
-                        State <= Bad ? BrResp : BrSetup;
+                    begin
+                        if (Bad)
+                            State <= BrResp;
+                        else
+                            State <= BrSetup;
+                    end
                 end
                 BrSetup:
                 begin
@@ -246,7 +323,12 @@ module axi_apb_bridge
                 BrAccess:
                 begin
                     if (AccessDone)
-                        State <= (!Half && UseLo && UseHi) ? BrSetup : BrResp;
+                    begin
+                        if (!Half && UseLo && UseHi)
+                            State <= BrSetup;
+                        else
+                            State <= BrResp;
+                    end
                 end
                 BrResp:
                 begin
@@ -301,6 +383,10 @@ module axi_apb_bridge
     // ─── Unused AXI fields ────────────────────────────────────────────────────
     // Burst type (single beats), AW size (writes use strobes)
     logic unused_bits;
-    assign unused_bits = ^{MARBurst, MAWBurst, MAWSize};
+
+    always_comb
+    begin
+        unused_bits = ^{MARBurst, MAWBurst, MAWSize};
+    end
 
 endmodule

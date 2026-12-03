@@ -1,9 +1,9 @@
 // =============================================================================
 // axi_arbiter_sva.sv
 // -----------------------------------------------------------------------------
-// Timing assertions for axi_arbiter (card B7 W1): the core's one AXI4 master
+// Timing assertions for axi_arbiter: the core's one AXI4 master
 // carries one transaction at a time, owned by I (read) or D (read or write).
-// Checked against the card's contract, not against the RTL's internals beyond
+// Checked against the AXI4 contract, not against the RTL's internals beyond
 // its owner register:
 //   - nothing is forwarded while no master owns the bus (registered grant)
 //   - the owner holds the bus until its transaction ends (RLAST beat / B)

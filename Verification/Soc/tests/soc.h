@@ -1,4 +1,4 @@
-# B7 W6 SoC directed tests: shared header. Valid at both XLEN. No compressed instructions.
+# SoC directed tests: shared header. Valid at both XLEN. No compressed instructions.
 # Exit: a0 = 0 pass, a0 = n (1..65535) fail code n.
 #   SoC bench     : sifive,test0 finisher at 0x100000: 0x5555 pass, (n << 16) | 0x3333 fail.
 #   SPIKE_STANDALONE: HTIF tohost: 1 pass, (n << 1) | 1 fail (Spike has no finisher).

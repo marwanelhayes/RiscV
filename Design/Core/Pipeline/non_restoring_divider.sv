@@ -36,7 +36,7 @@ module non_restoring_divider
     output logic [WIDTH-1:0] remainder
 );
 
-    localparam int STEPS = WIDTH / 2;      // Cycles of two quotient bits each
+    localparam int STEPS = WIDTH / 2;   // Cycles of two quotient bits each
 
     // ─── Internal registers – iteration state ─────────────────────────────────
     logic signed [WIDTH:0] A;              // Partial remainder
@@ -97,8 +97,14 @@ module non_restoring_divider
         else if(start)
         begin
             A <= '0;
-            Q <= (sign && dividend[WIDTH-1]) ? -dividend : dividend;
-            M <= (sign && divisor[WIDTH-1]) ? -divisor : divisor;
+            if(sign && dividend[WIDTH-1])
+                Q <= -dividend;
+            else
+                Q <= dividend;
+            if(sign && divisor[WIDTH-1])
+                M <= -divisor;
+            else
+                M <= divisor;
             NegQ <= sign && (dividend[WIDTH-1] ^ divisor[WIDTH-1]) && (divisor != '0);
             NegR <= sign && dividend[WIDTH-1];
             Count <= STEPS;
@@ -109,9 +115,18 @@ module non_restoring_divider
     // ─── Results ──────────────────────────────────────────────────────────────
     always_comb
     begin
-        R = A[WIDTH] ? (A + {1'b0, M}) : A;   // Final restoration
-        quotient = NegQ ? -Q : Q;
-        remainder = NegR ? -R[WIDTH-1:0] : R[WIDTH-1:0];
+        if(A[WIDTH])
+            R = A + {1'b0, M};                // Final restoration
+        else
+            R = A;
+        if(NegQ)
+            quotient = -Q;
+        else
+            quotient = Q;
+        if(NegR)
+            remainder = -R[WIDTH-1:0];
+        else
+            remainder = R[WIDTH-1:0];
     end
 
 endmodule

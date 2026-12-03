@@ -62,7 +62,7 @@ package execute_subscriber_pkg;
                 bins sv48 = {[0:15]} with (item == 9 && FINAL_DATA_WIDTH == 64);
                 bins sv57 = {[0:15]} with (item == 10 && FINAL_DATA_WIDTH == 64);
             }
-            // B5.4 forwarded operands: SFENCE.VMA rs1 / rs2 and the satp write value come through the forwarding muxes
+            // Forwarded operands: SFENCE.VMA rs1 / rs2 and the satp write value come through the forwarding muxes
             SfenceFwdA_cg: coverpoint (sub_item.ForwardAE != 0) iff(sub_item.rst && sub_item.SFenceVmaE) { bins no = {0}; bins yes = {1}; }
             SfenceFwdB_cg: coverpoint (sub_item.ForwardBE != 0) iff(sub_item.rst && sub_item.SFenceVmaE) { bins no = {0}; bins yes = {1}; }
             SatpFwdA_cg:   coverpoint (sub_item.ForwardAE != 0) iff(sub_item.rst && sub_item.CsrAccessE && sub_item.CsrIndexE == satp) { bins no = {0}; bins yes = {1}; }

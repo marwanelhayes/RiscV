@@ -11,7 +11,7 @@
 // shared RAM of 2^ADDR_BITS bytes at PA 0; an access outside it is an access
 // fault, like the core.
 //
-// SoC map (spike_soc before spike_init; commit_checker at VIRT_MAP, card B7 W6):
+// SoC map (spike_soc before spike_init; commit_checker at VIRT_MAP):
 // DRAM at mem_base, the boot ROM (words from spike_rom_word, read-only), the
 // device list (spike_device) and the reset PC. Devices are not modelled; the
 // MMIO feed (spike_mmio, before each step) carries the DUT's uncached access:
@@ -43,7 +43,7 @@
 //   - misa is read-only; mvendorid = the core's value, marchid = 0
 //   - mtval/stval = 0 for illegal-instruction and breakpoint traps
 //   - mstatus.FS is real (reset Off); only an FP register or fcsr write dirties it
-//   - FP operations do not accrue fflags (known core gap B9.1)
+//   - FP operations do not accrue fflags (known core gap)
 //   - mcycle/cycle(h) reads return the DUT's value (not predictable)
 //   - time/timeh read the TB's mtime: spike_step syncs it into Spike's time
 //     CSR before every step, so Spike's own read path (mcounteren gate,

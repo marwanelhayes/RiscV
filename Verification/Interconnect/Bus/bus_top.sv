@@ -41,7 +41,9 @@ module bus_top;
     logic        PSlvErrFinisher, PSlvErrClint, PSlvErrPlic, PSlvErrUart;
 
     // ─── DUT ──────────────────────────────────────────────────────────────────
-    axi_decoder #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(SOC_ADDR_WIDTH), .AXI_SIZE(CACHE_AXI_SIZE)) DUT
+    axi_decoder #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(SOC_ADDR_WIDTH), .AXI_SIZE(CACHE_AXI_SIZE),
+        .IO_BASE(SOC_IO_BASE), .IO_LIMIT(SOC_IO_LIMIT), .ROM_BASE(SOC_ROM_BASE), .ROM_LOG2(SOC_ROM_LOG2),
+        .DRAM_BASE(SOC_DRAM_BASE), .DRAM_LOG2(SOC_DRAM_LOG2)) DUT
     (
         .clk(clk),
         .rst(intf.rst),
@@ -268,7 +270,7 @@ module bus_top;
         .MRRValid(dram_tgt.MRRValid)
     );
 
-    boot_rom #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(SOC_ADDR_WIDTH), .AXI_SIZE(CACHE_AXI_SIZE)) Rom
+    boot_rom #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(SOC_ADDR_WIDTH), .AXI_SIZE(CACHE_AXI_SIZE), .ROM_LOG2(SOC_ROM_LOG2)) Rom
     (
         .clk(clk),
         .rst(intf.rst),
@@ -299,7 +301,9 @@ module bus_top;
         .MRRValid(rom_tgt.MRRValid)
     );
 
-    axi_apb_bridge #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(SOC_ADDR_WIDTH), .AXI_SIZE(CACHE_AXI_SIZE), .OFF_W(26)) Bridge
+    axi_apb_bridge #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(SOC_ADDR_WIDTH), .AXI_SIZE(CACHE_AXI_SIZE), .OFF_W(SOC_PLIC_LOG2),
+        .FINISHER_LOG2(SOC_FINISHER_LOG2), .CLINT_LOG2(SOC_CLINT_LOG2), .PLIC_LOG2(SOC_PLIC_LOG2), .UART_LOG2(SOC_UART_LOG2),
+        .FINISHER_BASE(SOC_FINISHER_BASE), .CLINT_BASE(SOC_CLINT_BASE), .PLIC_BASE(SOC_PLIC_BASE), .UART_BASE(SOC_UART_BASE)) Bridge
     (
         .clk(clk),
         .rst(intf.rst),

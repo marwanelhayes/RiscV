@@ -41,7 +41,7 @@ package bus_item_pkg;
         bit [3:0]  strb;        // PSTRB (zero on a read)
     } bus_apb_t;
 
-    // Address range of each kind (Documentation/Notes/blocks/B7.md address map)
+    // Address range of each kind (SoC address map)
     function automatic bit [31:0] kind_lo (bus_kind_t k);
         case (k)
             K_DRAM:           return 32'h8000_0000;

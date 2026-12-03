@@ -23,7 +23,9 @@ module decode_stage
     parameter int DATA_WIDTH = 32,                  // XLEN
     parameter int ADDR_WIDTH = 32,                  // Physical address width (unused here)
     parameter int ALU_SUB_CONTROL_WIDTH = 2,
-    parameter int FLP_WIDTH = FINAL_FLP_WIDTH       // FLEN
+    parameter int FLP_WIDTH = 32,                   // FLEN
+    parameter int INSTR_W = 32,                 // Instructions are 32-bit at any XLEN
+    parameter int REG_ADDR_W = 5                // Register index width (32 integer / 32 FP registers)
 )
 (
     // ─── Clock and reset ───────────────────────────────────────────────────────
@@ -32,7 +34,7 @@ module decode_stage
 
     // ── ID/EX register inputs ─────────────────────────────────────────────────
     input [DATA_WIDTH-1:0] PCPlus4D,        // PC+4 from fetch stage
-    input [INSTR_WIDTH-1:0] InstructionD,   // Fetched instruction
+    input [INSTR_W-1:0] InstructionD,   // Fetched instruction
     input ValidD,                           // IF/ID holds a real instruction
     input FetchExcD,                        // IF/ID holds a fetch access fault
     input exc_cause_t FetchExcCauseD,       // Cause of that fault
@@ -168,12 +170,44 @@ module decode_stage
     logic FPURegWriteD;
     logic FPUValidD;
 
+    // Instruction fields, split once (Unprivileged §2.2 base formats, §2.3 immediates)
+    logic [6:0]  Opcode;
+    logic [4:0]  Rd;
+    logic [2:0]  Funct3;
+    logic [4:0]  Rs1;
+    logic [4:0]  Rs2;
+    logic [6:0]  Funct7;
+    logic [4:0]  Funct5;                   // AMO funct5 (A extension, Instr[31:27])
+    logic [11:0] CsrAddr;                  // SYSTEM csr field, Instr[31:20]
+    logic [11:0] ImmI;
+    logic [11:0] ImmS;
+    logic [12:0] ImmB;
+    logic [19:0] ImmU;
+    logic [20:0] ImmJ;
+
+    always_comb
+    begin
+        Opcode = InstructionD[6:0];
+        Rd     = InstructionD[11:7];
+        Funct3 = InstructionD[14:12];
+        Rs1    = InstructionD[19:15];
+        Rs2    = InstructionD[24:20];
+        Funct7 = InstructionD[31:25];
+        Funct5 = InstructionD[31:27];
+        CsrAddr = InstructionD[31:20];
+        ImmI   = InstructionD[31:20];
+        ImmS   = {InstructionD[31:25], InstructionD[11:7]};
+        ImmB   = {InstructionD[31], InstructionD[7], InstructionD[30:25], InstructionD[11:8], 1'b0};
+        ImmU   = InstructionD[31:12];
+        ImmJ   = {InstructionD[31], InstructionD[19:12], InstructionD[20], InstructionD[30:21], 1'b0};
+    end
+
     risc_control_unit #(.ALU_SUB_CONTROL_WIDTH(ALU_SUB_CONTROL_WIDTH),.DATA_WIDTH(DATA_WIDTH)) CU(
         .opcode(opcodeD),
         .funct3(funct3D),
         .funct7(funct7D),
         .BranchD(BranchD),
-        .Rs2(gpr_t'(InstructionD[24:20])),
+        .Rs2(gpr_t'(Rs2)),
         .ALUControlD(ALUControlD),
         .ImmediateD(ImmediateD),
         .UpperD(UpperD),
@@ -199,7 +233,7 @@ module decode_stage
         .FPUValidD(FPUValidD)
     );
 
-    risc_reg_file #(.DATA_WIDTH(DATA_WIDTH),.ADDR_WIDTH(REG_ADDR_WIDTH)) RF(
+    risc_reg_file #(.DATA_WIDTH(DATA_WIDTH),.ADDR_WIDTH(REG_ADDR_W)) RF(
         .clk(clk),
         .rst(rst),
         .Rs1(Rs1D),
@@ -211,7 +245,7 @@ module decode_stage
         .RD2(RD2D)
     );
 
-    fp_reg_file #(.DATA_WIDTH(FLP_WIDTH),.ADDR_WIDTH(REG_ADDR_WIDTH)) FPRF(
+    fp_reg_file #(.DATA_WIDTH(FLP_WIDTH),.ADDR_WIDTH(REG_ADDR_W)) FPRF(
         .clk(clk),
         .rst(rst),
         .Rs1(Rs1FD),
@@ -388,17 +422,17 @@ module decode_stage
     // come from them. FPR indices are always the raw fields.
     always_comb
     begin
-        Rs1D = gpr_t'(InstructionD[19:15]);
-        Rs2D = gpr_t'(InstructionD[24:20]);
-        RdD  = gpr_t'(InstructionD[11:7]);
+        Rs1D = gpr_t'(Rs1);
+        Rs2D = gpr_t'(Rs2);
+        RdD  = gpr_t'(Rd);
         if((opcodeD == LUI) || (opcodeD == AUIPC) || (opcodeD == JAL) || (opcodeD == MISC_MEM))
             Rs1D = zero;
         if(!((opcodeD == R_TYPE) || (opcodeD == OP_32) || (opcodeD == S_TYPE) || (opcodeD == B_TYPE) || (opcodeD == AMO)))
             Rs2D = zero;
 
-        Rs1FD = fpr_t'(InstructionD[19:15]);
-        Rs2FD = fpr_t'(InstructionD[24:20]);
-        RdFD  = fpr_t'(InstructionD[11:7]);
+        Rs1FD = fpr_t'(Rs1);
+        Rs2FD = fpr_t'(Rs2);
+        RdFD  = fpr_t'(Rd);
     end
 
 
@@ -407,15 +441,15 @@ module decode_stage
     begin
         SignImmD = '0;
         if(ImmediateD)
-            SignImmD = {{(DATA_WIDTH-12){InstructionD[31]}}, InstructionD[31:20]};
+            SignImmD = {{(DATA_WIDTH-12){ImmI[11]}}, ImmI};
         else if(UpperD)
-            SignImmD = {{(DATA_WIDTH-32){InstructionD[31]}}, InstructionD[31:12], 12'b0};
+            SignImmD = {{(DATA_WIDTH-32){ImmU[19]}}, ImmU, 12'b0};
         else if(BranchD)
-            SignImmD = {{(DATA_WIDTH-13){InstructionD[31]}}, InstructionD[31], InstructionD[7], InstructionD[30:25], InstructionD[11:8], 1'b0};
+            SignImmD = {{(DATA_WIDTH-13){ImmB[12]}}, ImmB};
         else if(StoreD)
-            SignImmD = {{(DATA_WIDTH-12){InstructionD[31]}}, InstructionD[31:25], InstructionD[11:7]};
+            SignImmD = {{(DATA_WIDTH-12){ImmS[11]}}, ImmS};
         else if(JumpD)
-            SignImmD = {{(DATA_WIDTH-21){InstructionD[31]}}, InstructionD[31], InstructionD[19:12], InstructionD[20], InstructionD[30:21], 1'b0};
+            SignImmD = {{(DATA_WIDTH-21){ImmJ[20]}}, ImmJ};
     end
 
     // PC-relative target: branches, JAL and AUIPC use PC + immediate
@@ -430,23 +464,23 @@ module decode_stage
     // when rs1 / uimm is non-zero.
     always_comb
     begin
-        CsrReadOnlyWriteD = CsrAccessD && (InstructionD[31:30] == 2'b11) &&
+        CsrReadOnlyWriteD = CsrAccessD && (CsrAddr[11:10] == 2'b11) &&
                             (
                                 (CsrOperationD == csrrw) || 
                                 (CsrOperationD == csrrwi) ||
-                                (InstructionD[19:15] != '0)
+                                (Rs1 != '0)
                             );
     end
 
     always_comb
     begin
-        opcodeD = opcode_t'(InstructionD[6:0]);
-        funct3D = InstructionD[14:12];
-        funct7D = InstructionD[31:25];
-        AmoOpD = amo_op_t'(InstructionD[31:27]);
-        CsrOperationD = csr_t'(InstructionD[14:12]);
-        CsrIndexD = csr_index_t'(InstructionD[31:20]); // Extract CSR index from instruction
-        RoundModeD = round_mode_t'(InstructionD[14:12]);
+        opcodeD = opcode_t'(Opcode);
+        funct3D = Funct3;
+        funct7D = Funct7;
+        AmoOpD = amo_op_t'(Funct5);
+        CsrOperationD = csr_t'(Funct3);
+        CsrIndexD = csr_index_t'(CsrAddr); // Extract CSR index from instruction
+        RoundModeD = round_mode_t'(Funct3);
     end
 
     // SYSTEM with funct3 = 000: ECALL, EBREAK, MRET, SRET and WFI;
@@ -464,19 +498,19 @@ module decode_stage
         SystemIllegalD = 0;
         if(MModeD)
         begin
-            if(InstructionD[31:25] == 7'b0001001 && InstructionD[11:7] == '0)
+            if(Funct7 == 7'b0001001 && Rd == '0)
                 SFenceVmaD = 1;
-            else if(InstructionD[19:7] != '0)
+            else if({Rs1, Funct3, Rd} != '0)
                 SystemIllegalD = 1;
-            else if(InstructionD[31:20] == 12'b0011_0000_0010)
+            else if(CsrAddr == 12'b0011_0000_0010)
                 MRetD = 1;
-            else if(InstructionD[31:20] == 12'b0001_0000_0010)
+            else if(CsrAddr == 12'b0001_0000_0010)
                 SRetD = 1;
-            else if(InstructionD[31:20] == 12'b0000_0000_0000)
+            else if(CsrAddr == 12'b0000_0000_0000)
                 EcallD = 1;
-            else if(InstructionD[31:20] == 12'b0000_0000_0001)
+            else if(CsrAddr == 12'b0000_0000_0001)
                 EbreakD = 1;
-            else if(InstructionD[31:20] == 12'b0001_0000_0101)
+            else if(CsrAddr == 12'b0001_0000_0101)
                 WfiD = 1;
             else
                 SystemIllegalD = 1;

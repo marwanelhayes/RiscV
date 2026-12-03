@@ -24,8 +24,8 @@
 // atomic and in order; aq/rl need no action):
 //   - Reservation: LR sets {ResValid, ResAddr}; SC succeeds iff ResValid and
 //     the address equals ResAddr; every SC clears it. Traps and MRET do not
-//     clear it (Spike's policy, so the lock-step stays exact; the kernel
-//     drops a stale reservation itself with an SC on its trap-return path).
+//     clear it (the kernel drops a stale reservation itself with an SC on its
+//     trap-return path).
 //   - AMO*: the read half holds CacheHitM low for one more cycle so the
 //     hazard unit freezes the pipeline while the write half runs.
 //   - Uncached (I/O) accesses (Priv §3.6) bypass the cache through uncached_port:
@@ -46,15 +46,24 @@ import shared_pkg::*;
 
 module memory_stage
 #(
-    parameter int   DATA_WIDTH = 32,                  // XLEN
-    parameter int   ADDR_WIDTH = 32,                  // Physical address width
-    parameter int   CACHE_TOTAL_LINES  = 32,                          
-    parameter int   CACHE_WAY          = 1,                          
-    parameter int   CACHE_LINE_WORDS   = 4,                           
-    parameter bit   CACHE_READ_ONLY    = 0,                         
+    parameter int   DATA_WIDTH = 32,   // XLEN
+    parameter int   ADDR_WIDTH = 32,   // Physical address width
+    parameter int   CACHE_TOTAL_LINES  = 32,
+    parameter int   CACHE_WAY          = 1,
+    parameter int   CACHE_LINE_WORDS   = 4,
+    parameter bit   CACHE_READ_ONLY    = 0,
     parameter int   CACHE_AXI_SIZE     = 4,
-    parameter int   FLP_WIDTH          = FINAL_FLP_WIDTH,  // FLEN
-    parameter pma_map_t PMA_MAP        = BENCH_MAP         // Platform memory map (PMA)
+    parameter int   FLP_WIDTH          = 32,   // FLEN
+    parameter pma_map_t PMA_MAP        = '{MemBase: 64'h0, MemLog2: 6'd17, RomBase: 64'h0, RomLog2: 6'd0,
+                                           IoBase: 64'h0, IoLimit: 64'h0},   // Platform memory map (PMA)
+    parameter int   TLB_COUNT          = 8,   // DTLB entries
+    parameter int   PMP_COUNT          = 16,   // PMP entries
+    parameter int   PMPADDR_W          = 32,   // pmpaddr width: 32 / 54
+    parameter int   ASID_W             = 9,   // ASIDMAX: 9 / 16
+    parameter int   VPN_W              = 20,   // widest VPN: 20 / 45
+    parameter int   VPN_IDX_W          = 10,   // VPN bits per level: 10 / 9
+    parameter int   PPN_W              = 22,   // PTE PPN bits: 22 / 44
+    parameter int   PTE_OFF_W          = 2   // log2 of the PTE size in bytes: 2 / 3
 ) 
 (
     // ─── Clock and reset ───────────────────────────────────────────────────────
@@ -65,33 +74,33 @@ module memory_stage
     input ValidM,                                   // EX/MEM holds a real instruction
     input TrapPendingM,                             // Suppress side effects of a trapping instruction
     input priv_mode_t DataMode,
-    input logic [7:0] PmpCfg [PMP_ENTRIES],
-    input logic [PMP_ADDR_W-1:0] PmpAddr [PMP_ENTRIES],
+    input logic [7:0] PmpCfg [PMP_COUNT],
+    input logic [PMPADDR_W-1:0] PmpAddr [PMP_COUNT],
     output logic DataExcM,                          // Data page or access fault at commit
     output exc_cause_t DataExcCauseM,               // Load/store page or access fault
 
     // ── Translation (Sv32 / Sv39 / Sv48 / Sv57) ───────────────────────────────
     input vm_mode_t SatpMode,                       // satp.MODE
-    input logic [MMU_ASID_W-1:0] SatpAsid,          // satp.ASID
-    input logic [MMU_PPN_W-1:0] SatpPpn,            // Root page table
+    input logic [ASID_W-1:0] SatpAsid,          // satp.ASID
+    input logic [PPN_W-1:0] SatpPpn,            // Root page table
     input logic MStatusSUM,                         // mstatus.SUM
     input logic MStatusMXR,                         // mstatus.MXR
     input logic TLBFlush,                           // SFENCE.VMA or satp MODE change
     input logic TLBFlushAnyVA,                      // ... every address
     input logic TLBFlushAnyAsid,                    // ... every ASID, global pages too
-    input logic [MMU_VPN_W-1:0] TLBFlushVPN,         // ... else this page (rs1 >> 12)
-    input logic [MMU_ASID_W-1:0] TLBFlushAsid,      // ... else this ASID
+    input logic [VPN_W-1:0] TLBFlushVPN,         // ... else this page (rs1 >> 12)
+    input logic [ASID_W-1:0] TLBFlushAsid,      // ... else this ASID
     input logic ITLBMissF,                          // Fetch needs a walk
     input logic [DATA_WIDTH-1:0] VAddrI,            // Its address (PCF)
     input logic FaultClearI,                        // Fetch side consumed FaultI
     output logic PTWBusy,                           // Walk in progress or starting: freeze
     output logic ITLBWaitF,                         // ITLB miss waits for MEM to drain
     output logic RefillI,                           // Refill the ITLB
-    output logic [MMU_VPN_W-1:0] RefillVPN,
-    output logic [MMU_PPN_W-1:0] RefillPPN,
+    output logic [VPN_W-1:0] RefillVPN,
+    output logic [PPN_W-1:0] RefillPPN,
     output logic [2:0] RefillLevel,                 // Page level (0 = 4 KiB)
     output logic [6:0] RefillFlags,                 // {G, D, A, U, X, W, R}
-    output logic [MMU_ASID_W-1:0] RefillAsid,       // ASID of the walk
+    output logic [ASID_W-1:0] RefillAsid,       // ASID of the walk
     output logic FaultI,                            // Held fetch-side walk fault
     output logic FaultAccI,                         // ... is an access fault
     input FenceIM,                                  // Instruction-fetch fence in MEM
@@ -191,9 +200,11 @@ module memory_stage
     output logic                 CacheHitM                     // Cache hit signal for stalling logic
 );
 
+    localparam int  PA_W               = (DATA_WIDTH == 64) ? 64 : 34;   // Bare keeps the full XLEN address on RV64
+    localparam int  TLB_PA_W           = PPN_W + 12;   // translated PA: 34 / 56
+    localparam int  PMPPA_W            = PMPADDR_W + 2;   // PMP physical address width: 34 / 56
     localparam int DATA_BYTES = DATA_WIDTH / 8;
     localparam int BYTE_OFF_W = $clog2(DATA_BYTES);
-    localparam int PA_W = (DATA_WIDTH == 64) ? 64 : 34;     // Bare keeps the full XLEN address on RV64
 
     // ─── Internal wires – data memory interface ──────────────────────────────
     logic [DATA_WIDTH-1:0] ReadDataM;           // Word returned by the cache
@@ -216,12 +227,12 @@ module memory_stage
     logic MemAccM;                              // Real load/store/AMO that may access memory
     logic TranslateM;                           // ALUOutM is a virtual address
     logic DTLBHit, DTLBPageFault, DTLBVAFault, DTLBMissM;
-    logic [MMU_PA_W-1:0] DTLBPAddr;
+    logic [TLB_PA_W-1:0] DTLBPAddr;
     logic [PA_W-1:0] PAddrM;                    // Physical data address
     logic DataPageM;                            // Data page fault
     logic PtwFreeM;                             // No memory instruction or FENCE.I in MEM
     logic PtwReadEn, PtwAddrFault;
-    logic [MMU_PA_W-1:0] PtwAddr;
+    logic [TLB_PA_W-1:0] PtwAddr;
     logic RefillD, FaultD, FaultAccD;
     logic IsLrM, IsScM, IsRmwM;                 // Which atomic is in MEM
     logic ScOkM;                                // SC holds a matching reservation
@@ -258,7 +269,7 @@ module memory_stage
     logic CPUFlushAll, CPUFlushDone;
 
     // ─── Data translation (DTLB) ──────────────────────────────────────────────
-    tlb #(.DATA_WIDTH(DATA_WIDTH), .ENTRIES(TLB_ENTRIES)) DTLB
+    tlb #(.DATA_WIDTH(DATA_WIDTH), .ENTRIES(TLB_COUNT), .VPN_W(VPN_W), .VPN_IDX_W(VPN_IDX_W), .PPN_W(PPN_W), .ASID_W(ASID_W)) DTLB
     (
         .clk(clk),
         .rst(rst),
@@ -287,16 +298,26 @@ module memory_stage
         .FlushAsid(TLBFlushAsid)
     );
 
-    assign AccessM    = !TrapPendingM;
-    assign MemAccM    = ValidM && (MemReadM || MemWriteM) && AccessM;
-    assign TranslateM = (SatpMode != Bare) && (DataMode != MachineMode);
-    assign PAddrM     = TranslateM ? PA_W'(DTLBPAddr) : PA_W'($unsigned(ALUOutM));
-    assign DTLBMissM  = MemAccM && TranslateM && !DTLBHit && !DTLBVAFault && !FaultD;
-    assign PtwFreeM   = !(ValidM && (MemReadM || MemWriteM || FenceIM));
-    assign ITLBWaitF  = ITLBMissF && !PtwFreeM;
+    always_comb
+    begin
+        AccessM    = !TrapPendingM;
+        MemAccM    = ValidM && (MemReadM || MemWriteM) && AccessM;
+        TranslateM = (SatpMode != Bare) && (DataMode != MachineMode);
+        if (TranslateM)
+        begin
+            PAddrM = PA_W'(DTLBPAddr);
+        end
+        else
+        begin
+            PAddrM = PA_W'($unsigned(ALUOutM));
+        end
+        DTLBMissM  = MemAccM && TranslateM && !DTLBHit && !DTLBVAFault && !FaultD;
+        PtwFreeM   = !(ValidM && (MemReadM || MemWriteM || FenceIM));
+        ITLBWaitF  = ITLBMissF && !PtwFreeM;
+    end
 
     // ─── Page-table walker (owns the D-cache port and the PMP while busy) ────
-    ptw #(.DATA_WIDTH(DATA_WIDTH)) PTW
+    ptw #(.DATA_WIDTH(DATA_WIDTH), .VPN_W(VPN_W), .VPN_IDX_W(VPN_IDX_W), .PPN_W(PPN_W), .ASID_W(ASID_W), .PTE_OFF_W(PTE_OFF_W)) PTW
     (
         .clk(clk),
         .rst(rst),
@@ -328,14 +349,41 @@ module memory_stage
         .PTWBusy(PTWBusy)
     );
 
+    // ─── PMP / PMA / D-cache request: the M access, or a PTE read while the walker is busy ─
+    logic [PMPPA_W-1:0] PmpPAddrM;
+    logic PmpDoubleM;
+    priv_mode_t PmpModeM;
+    logic [PA_W-1:0] PmaPAddrM;
+    logic [ADDR_WIDTH-1:0] CacheAddrC;
+    logic CacheReadEnC;
+
+    always_comb
+    begin
+        PmpPAddrM    = PMPPA_W'(PAddrM);
+        PmpDoubleM   = (load_store_t'(funct3M) == D);
+        PmpModeM     = DataMode;
+        PmaPAddrM    = PAddrM;
+        CacheAddrC   = PAddrM[ADDR_WIDTH-1:0];
+        CacheReadEnC = CacheReadEnM;
+        if (PTWBusy)
+        begin
+            PmpPAddrM    = PMPPA_W'(PtwAddr);
+            PmpDoubleM   = (DATA_WIDTH == 64);         // RV64 PTE: 8 B (Priv §12.4)
+            PmpModeM     = SupervisorMode;
+            PmaPAddrM    = PA_W'(PtwAddr);
+            CacheAddrC   = PtwAddr[ADDR_WIDTH-1:0];
+            CacheReadEnC = PtwReadEn;
+        end
+    end
+
     // ─── Data PMP: the M access, or a PTE read (S-mode load of the PTE size) ─
-    pmp #(.DATA_WIDTH(DATA_WIDTH), .ENTRIES(PMP_ENTRIES)) DataPmp
+    pmp #(.DATA_WIDTH(DATA_WIDTH), .ENTRIES(PMP_COUNT), .ADDR_W(PMPADDR_W)) DataPmp
     (
-        .PAddr(PTWBusy ? PMP_PA_W'(PtwAddr) : PMP_PA_W'(PAddrM)),
-        .Double(PTWBusy ? (DATA_WIDTH == 64) : (load_store_t'(funct3M) == D)),   // RV64 PTE: 8 B (Priv §12.4)
+        .PAddr(PmpPAddrM),
+        .Double(PmpDoubleM),
         .IsFetch(1'b0),
         .IsStore(!PTWBusy && MemWriteM),
-        .Mode(PTWBusy ? SupervisorMode : DataMode),
+        .Mode(PmpModeM),
         .PmpCfg(PmpCfg),
         .PmpAddr(PmpAddr),
         .Allow(DataPmpAllow)
@@ -344,39 +392,57 @@ module memory_stage
     // ─── Data PMA: same address as the PMP (Priv §3.6) ───────────────────────
     pma #(.PA_W(PA_W), .MAP(PMA_MAP)) DataPma
     (
-        .PAddr(PTWBusy ? PA_W'(PtwAddr) : PAddrM),
+        .PAddr(PmaPAddrM),
         .Exists(DataPmaExists),
         .Cacheable(DataPmaCacheable),
         .Executable(DataPmaExecutable),
         .Writable(DataPmaWritable),
         .AmoOk(DataPmaAmoOk)
     );
-    assign unused_data_pma = DataPmaExecutable;
-    // A PTE lives in cacheable main memory (Ssccptr); Cacheable implies Exists
-    assign PtwAddrFault  = !DataPmpAllow || !DataPmaCacheable;
-    // Missing region, store to the ROM, or LR/SC/AMO outside main memory (Priv §3.6.3.1-2):
-    // AMO* and SC carry MemWriteM, so the cause below is a store access fault; LR is a load
-    assign DataPmaFaultM = !DataPmaExists || (MemWriteM && !DataPmaWritable) || (AmoM && !DataPmaAmoOk);
+    always_comb
+    begin
+        unused_data_pma = DataPmaExecutable;
+        // A PTE lives in cacheable main memory (Ssccptr); Cacheable implies Exists
+        PtwAddrFault  = !DataPmpAllow || !DataPmaCacheable;
+        // Missing region, store to the ROM, or LR/SC/AMO outside main memory (Priv §3.6.3.1-2):
+        // AMO* and SC carry MemWriteM, so the cause below is a store access fault; LR is a load
+        DataPmaFaultM = !DataPmaExists || (MemWriteM && !DataPmaWritable) || (AmoM && !DataPmaAmoOk);
 
-    // A non-canonical address, a walk fault or a page fault beats the PMP/PMA check of
-    // the final address (Priv §12.4 / §12.3.2; Spike mmu.cc:736-741 checks the VA before the walk)
-    assign DataPageM     = MemAccM && ((TranslateM && DTLBVAFault) || (TranslateM && DTLBHit && DTLBPageFault) ||
-                                       (FaultD && !FaultAccD));
-    // UcDone && UcErr: the bus answered this M instruction with an error (precise access fault).
-    // UcErr is a register, so DataExcM -> AccessOkM -> UncachedM is not a loop.
-    assign DataExcM      = DataPageM || (UcDone && UcErr) ||
-                           (MemAccM && ((FaultD && FaultAccD) ||
-                                        ((!TranslateM || DTLBHit) && (!DataPmpAllow || DataPmaFaultM))));
-    assign DataExcCauseM = MemWriteM ? (DataPageM ? StorePageFault : StoreAccessFault)
-                                     : (DataPageM ? LoadPageFault : LoadAccessFault);
-    assign AccessOkM     = AccessM && !DataExcM && !DTLBMissM;
+        // A non-canonical address, a walk fault or a page fault beats the PMP/PMA check of
+        // the final address (Priv §12.4 / §12.3.2)
+        DataPageM     = MemAccM && ((TranslateM && DTLBVAFault) || (TranslateM && DTLBHit && DTLBPageFault) ||
+                                    (FaultD && !FaultAccD));
+        // UcDone && UcErr: the bus answered this M instruction with an error (precise access fault).
+        // UcErr is a register, so DataExcM -> AccessOkM -> UncachedM is not a loop.
+        DataExcM      = DataPageM || (UcDone && UcErr) ||
+                        (MemAccM && ((FaultD && FaultAccD) ||
+                                     ((!TranslateM || DTLBHit) && (!DataPmpAllow || DataPmaFaultM))));
+        if (MemWriteM)
+        begin
+            if (DataPageM)
+                DataExcCauseM = StorePageFault;
+            else
+                DataExcCauseM = StoreAccessFault;
+        end
+        else
+        begin
+            if (DataPageM)
+                DataExcCauseM = LoadPageFault;
+            else
+                DataExcCauseM = LoadAccessFault;
+        end
+        AccessOkM     = AccessM && !DataExcM && !DTLBMissM;
+    end
 
     // ─── Uncached (I/O) access: a PTE read is cacheable by construction (PtwAddrFault) ──
-    assign UncachedM = AccessOkM && (MemReadM || MemWriteM) && !PTWBusy && !DataPmaCacheable;
-    // The cache can finish a refill burst after its CacheHit (read-through): the uncached
-    // port starts only when the cache has no AXI transfer pending or in flight.
-    assign CacheAxiBusy = CARValid || CAWValid || CWValid || CRdOut || CWrOut;
-    assign UcReq        = UncachedM && !UcBusy && !CacheAxiBusy;
+    always_comb
+    begin
+        UncachedM = AccessOkM && (MemReadM || MemWriteM) && !PTWBusy && !DataPmaCacheable;
+        // The cache can finish a refill burst after its CacheHit (read-through): the uncached
+        // port starts only when the cache has no AXI transfer pending or in flight.
+        CacheAxiBusy = CARValid || CAWValid || CWValid || CRdOut || CWrOut;
+        UcReq        = UncachedM && !UcBusy && !CacheAxiBusy;
+    end
     always_ff @(posedge clk or negedge rst)
     begin
         if (!rst)
@@ -396,7 +462,17 @@ module memory_stage
                 CWrOut <= 1'b0;
         end
     end
-    assign ReadDataM = UncachedM ? UcRData : CacheDataC;
+    always_comb
+    begin
+        if (UncachedM)
+        begin
+            ReadDataM = UcRData;
+        end
+        else
+        begin
+            ReadDataM = CacheDataC;
+        end
+    end
     always_comb
     begin
         case (load_store_t'(funct3M))
@@ -408,10 +484,13 @@ module memory_stage
     end
 
     // ─── FENCE.I: write back data before invalidating instructions ────────────
-    assign CPUFlushAll = AccessM && ValidM && FenceIM && (FenceState == FENCE_IDLE);
-    assign CPUInvalidateAll = (FenceState == FENCE_FLUSH) && CPUFlushDone;
-    assign FenceIRestartM = (FenceState == FENCE_INVALIDATE) && CPUInvalidateDone;
-    assign FenceIBusyM = AccessM && ValidM && FenceIM && !FenceIRestartM;
+    always_comb
+    begin
+        CPUFlushAll = AccessM && ValidM && FenceIM && (FenceState == FENCE_IDLE);
+        CPUInvalidateAll = (FenceState == FENCE_FLUSH) && CPUFlushDone;
+        FenceIRestartM = (FenceState == FENCE_INVALIDATE) && CPUInvalidateDone;
+        FenceIBusyM = AccessM && ValidM && FenceIM && !FenceIRestartM;
+    end
 
     always_ff @(posedge clk or negedge rst)
     begin
@@ -475,21 +554,30 @@ module memory_stage
         IsLrM = AccessOkM && AmoM && (AmoOpM == AMO_LR); // Load-Reserved instruction
         IsScM = AccessOkM && AmoM && (AmoOpM == AMO_SC); // Store-Conditional instruction
         IsRmwM = AccessOkM && AmoM && !IsLrM && !IsScM; // Read-Modify-Write AMO* instruction
-        ScOkM = ResValid && (ResAddr == PAddrM);                  // Spike reserves the PA
+        ScOkM = ResValid && (ResAddr == PAddrM);                  // Reservation is on the physical address
 
         // AMO* reads first, then writes; a failed SC does not write; nothing
         // touches the cache again once an SC / AMO* is done.
         CacheReadEnM = AccessOkM && MemReadM && !UncachedM && !AtomicDone && !(IsRmwM && AmoWritePhase);
-        CacheWriteEnM = AccessOkM && MemWriteM && !UncachedM && !AtomicDone &&
-                        (IsRmwM ? AmoWritePhase : (!IsScM || ScOkM));
+        CacheWriteEnM = AccessOkM && MemWriteM && !UncachedM && !AtomicDone;
+        if (IsRmwM)
+            CacheWriteEnM = CacheWriteEnM && AmoWritePhase;
+        else
+            CacheWriteEnM = CacheWriteEnM && (!IsScM || ScOkM);
 
         RmwReadDoneM = IsRmwM && !AtomicDone && !AmoWritePhase && CacheHitC;
         AtomicDoneNowM = (IsScM || (IsRmwM && AmoWritePhase)) && !AtomicDone && CacheHitC;
 
         // The read half of an AMO* is never the last cycle in MEM
-        CacheHitM = UncachedM ? UcDone : (CacheHitC && !(IsRmwM && !AmoWritePhase && !AtomicDone));
+        if (UncachedM)
+            CacheHitM = UcDone;
+        else
+            CacheHitM = CacheHitC && !(IsRmwM && !AmoWritePhase && !AtomicDone);
 
-        StoreSrcM = IsRmwM ? AmoNewM : WriteDataM;
+        if (IsRmwM)
+            StoreSrcM = AmoNewM;
+        else
+            StoreSrcM = WriteDataM;
 
         if(IsRmwM || AtomicDone)
             ResultDataM = AtomicResult;
@@ -564,11 +652,11 @@ module memory_stage
                     
         .clk(clk),
         .rst(rst),
-        .CPUAddr(PTWBusy ? PtwAddr[ADDR_WIDTH-1:0] : PAddrM[ADDR_WIDTH-1:0]),
+        .CPUAddr(CacheAddrC),
         .CPUWriteData(StoreDataM),
         .CPUByteEn(ByteEnM),
         .CPUWriteEn(CacheWriteEnM),
-        .CPUReadEn(PTWBusy ? PtwReadEn : CacheReadEnM),
+        .CPUReadEn(CacheReadEnC),
         .CPUFlushAll(CPUFlushAll),
         .CPUFlushDone(CPUFlushDone),
         .CPUInvalidateAll(1'b0),
@@ -648,22 +736,47 @@ module memory_stage
         .MRRValid(MRRValid)
     );
 
-    assign MAWAddr  = UcBusy ? UAWAddr  : CAWAddr;
-    assign MAWLen   = UcBusy ? UAWLen   : CAWLen;
-    assign MAWSize  = UcBusy ? UAWSize  : CAWSize;
-    assign MAWBurst = UcBusy ? UAWBurst : CAWBurst;
-    assign MAWValid = UcBusy ? UAWValid : CAWValid;
-    assign MWData   = UcBusy ? UWData   : CWData;
-    assign MWStrb   = UcBusy ? UWStrb   : CWStrb;
-    assign MWLast   = UcBusy ? UWLast   : CWLast;
-    assign MWValid  = UcBusy ? UWValid  : CWValid;
-    assign MBReady  = UcBusy ? UBReady  : CBReady;
-    assign MARAddr  = UcBusy ? UARAddr  : CARAddr;
-    assign MARLen   = UcBusy ? UARLen   : CARLen;
-    assign MARSize  = UcBusy ? UARSize  : CARSize;
-    assign MARBurst = UcBusy ? UARBurst : CARBurst;
-    assign MARValid = UcBusy ? UARValid : CARValid;
-    assign MRReady  = UcBusy ? URReady  : CRReady;
+    always_comb
+    begin
+        if (UcBusy)
+        begin
+            MAWAddr = UAWAddr;
+            MAWLen = UAWLen;
+            MAWSize = UAWSize;
+            MAWBurst = UAWBurst;
+            MAWValid = UAWValid;
+            MWData = UWData;
+            MWStrb = UWStrb;
+            MWLast = UWLast;
+            MWValid = UWValid;
+            MBReady = UBReady;
+            MARAddr = UARAddr;
+            MARLen = UARLen;
+            MARSize = UARSize;
+            MARBurst = UARBurst;
+            MARValid = UARValid;
+            MRReady = URReady;
+        end
+        else
+        begin
+            MAWAddr = CAWAddr;
+            MAWLen = CAWLen;
+            MAWSize = CAWSize;
+            MAWBurst = CAWBurst;
+            MAWValid = CAWValid;
+            MWData = CWData;
+            MWStrb = CWStrb;
+            MWLast = CWLast;
+            MWValid = CWValid;
+            MBReady = CBReady;
+            MARAddr = CARAddr;
+            MARLen = CARLen;
+            MARSize = CARSize;
+            MARBurst = CARBurst;
+            MARValid = CARValid;
+            MRReady = CRReady;
+        end
+    end
 
     // ─── MEM/WB pipeline register ─────────────────────────────────────────────
     always_ff @(posedge clk or negedge rst)

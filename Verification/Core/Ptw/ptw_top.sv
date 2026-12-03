@@ -15,7 +15,8 @@ module ptw_top;
 
     ptw_interface intf (clk);
 
-    ptw #(FINAL_DATA_WIDTH) DUT
+    ptw #(.DATA_WIDTH(FINAL_DATA_WIDTH), .VPN_W(MMU_VPN_W), .VPN_IDX_W(MMU_IDX_W), .PPN_W(MMU_PPN_W),
+        .ASID_W(MMU_ASID_W), .PTE_OFF_W(MMU_PTE_OFF_W)) DUT
     (
         .clk(intf.clk),
         .rst(intf.rst),

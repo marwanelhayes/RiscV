@@ -1,8 +1,7 @@
 // =============================================================================
 // plic_reg_block_pkg.sv
 // -----------------------------------------------------------------------------
-// UVM RAL model of the PLIC register map (offsets from the device base, block
-// card B7 W3b). Accessed frontdoor through apb_reg_adapter_pkg; the stored
+// UVM RAL model of the PLIC register map (offsets from the device base). Accessed frontdoor through apb_reg_adapter_pkg; the stored
 // registers also carry a backdoor path into the DUT for uvm_reg_access_seq.
 //
 // Registers (32 bits, every bit outside the named field is a read-only 0 field):
@@ -12,9 +11,8 @@
 //   threshold[c]  0x200000 + 0x1000*c             field value  [PRIO_W-1:0] RW
 //   claim[c]      0x200004 + 0x1000*c             field id     [31:0]       RW, volatile
 //
-// Excluded from the RAL built-in sequences BY THE CARD (Documentation/Notes/
-// blocks/B7.md, W3 "Unit envs": registers that are volatile by spec are excluded
-// from bit-bash and reset compare: PLIC pending and claim): pending (set by
+// Excluded from the RAL built-in sequences (registers that are volatile by spec are excluded
+// from bit-bash and reset compare): pending (set by
 // the gateways) and claim/complete (a read has a side effect, a write is not a
 // stored value). They are also left out of uvm_reg_access_seq: that sequence
 // needs a backdoor path and claim/complete has no storage. Their frontdoor

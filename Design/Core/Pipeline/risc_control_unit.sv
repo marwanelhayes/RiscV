@@ -81,11 +81,18 @@ module risc_control_unit
                                (FPUD && !FPUValidD);
     end
 
+    amo_op_t Funct5;                       // AMO funct5 (A extension, Instr[31:27])
+
+    always_comb
+    begin
+        Funct5 = amo_op_t'(funct7[6:2]);
+    end
+
     // ─── risc_control_unit: opcode decoder ────────────────────────────────────
     opcode_decoder #(.ALU_SUB_CONTROL_WIDTH(ALU_SUB_CONTROL_WIDTH),.DATA_WIDTH(DATA_WIDTH)) opdec(
         .opcode(opcode),
         .funct3(funct3),
-        .funct5(amo_op_t'(funct7[6:2])),
+        .funct5(Funct5),
         .Rs2(Rs2),
         .ALUControl(ALUControl),
         .Jump(JumpD),

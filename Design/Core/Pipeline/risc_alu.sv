@@ -42,6 +42,12 @@ module risc_alu
     // ─── Internal wires – arithmetic units ───────────────────────────────────
     logic signed [2*DATA_WIDTH - 1:0] MulOutput;  // Multiplication result
     mul_sel_t mul_sel;                             // Multiplication select
+    logic [LOG_WIDTH-1:0] Shamt;                   // Shift amount (Unprivileged §2.4)
+
+    always_comb
+    begin
+        Shamt = SrcB[LOG_WIDTH-1:0];
+    end
 
     // ─── Multiplication operand selection ───────────────────────────────────
     always_comb 
@@ -90,9 +96,9 @@ module risc_alu
                                 Y[0] = 1'b0;
                         end
             // ── Shift ────────────────────────────────────────────────────────
-            SLL     :   Y = $unsigned(SrcA) << $unsigned(SrcB[LOG_WIDTH-1:0]);
-            SRL     :   Y = $unsigned(SrcA) >> $unsigned(SrcB[LOG_WIDTH-1:0]);
-            SRA     :   Y = $signed(SrcA) >>> $unsigned(SrcB[LOG_WIDTH-1:0]);
+            SLL     :   Y = $unsigned(SrcA) << $unsigned(Shamt);
+            SRL     :   Y = $unsigned(SrcA) >> $unsigned(Shamt);
+            SRA     :   Y = $signed(SrcA) >>> $unsigned(Shamt);
             // ── Multiply ─────────────────────────────────────────────────────
             MUL     :   Y = MulOutput[DATA_WIDTH-1:0];
             MULH    :   Y = MulOutput[2*DATA_WIDTH-1:DATA_WIDTH];

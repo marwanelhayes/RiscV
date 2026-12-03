@@ -11,7 +11,7 @@
 // so they take the same driver, monitor, predictor and scoreboard path as the
 // random traffic. auto_predict keeps the mirror of the RAL's own accesses.
 //
-// Exclusions by the card (B7, W3 "Unit envs", registers volatile by spec): RBR,
+// Exclusions (registers volatile by spec): RBR,
 // IIR, LSR, MSR are left out of uvm_reg_bit_bash_seq and of the reset compare of
 // uvm_reg_hw_reset_seq (NO_REG_BIT_BASH_TEST, NO_REG_HW_RESET_TEST). Nothing else
 // is excluded. Why: RBR pops the FIFO, IIR / LSR / MSR follow the FIFO and

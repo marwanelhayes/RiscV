@@ -2,7 +2,7 @@
 // plic_predictor_pkg.sv
 // -----------------------------------------------------------------------------
 // PLIC reference model, written from the RISC-V PLIC specification (sections
-// cited below) and the block card B7 W3b, never from the RTL. It steps once
+// cited below), never from the RTL. It steps once
 // per sampled bus cycle and emits the expected outputs of that cycle:
 //   - EIP[c] = some source pending, enabled for c and priority > threshold[c]
 //   - claim read: highest priority pending source enabled for c with priority
@@ -151,7 +151,7 @@ package plic_predictor_pkg;
             return old_v;
         endfunction:merge
 
-        // Register read value; offset decode from the register map of the card
+        // Register read value; offset decode from the register map of the PLIC spec
         function bit [31:0] read_reg (bit [PLIC_OFF_W-1:0] a);
             bit [PLIC_OFF_W-1:0] w = {a[PLIC_OFF_W-1:2], 2'b00};
             bit tie;

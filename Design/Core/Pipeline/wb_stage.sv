@@ -18,7 +18,7 @@ module wb_stage
 #(
     parameter int DATA_WIDTH = 32,      // XLEN (also the PC width)
     parameter int ADDR_WIDTH = 32,      // Physical address width (unused here)
-    parameter logic [63:0] RESET_VECTOR = BENCH_RESET_VECTOR   // First fetch after reset
+    parameter logic [63:0] RESET_VECTOR = 64'h0   // First fetch after reset
 ) 
 (
     // ─── Clock and reset ───────────────────────────────────────────────────────

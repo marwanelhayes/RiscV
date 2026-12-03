@@ -43,9 +43,12 @@ module sim_finisher
     localparam logic [15:0] FINISH_PASS = 16'h5555;
     localparam logic [15:0] FINISH_FAIL = 16'h3333;
 
-    assign PRData  = '0;
-    assign PReady  = 1'b1;
-    assign PSlvErr = 1'b0;
+    always_comb
+    begin
+        PRData  = '0;
+        PReady  = 1'b1;
+        PSlvErr = 1'b0;
+    end
 
     logic [15:0] Command;
     logic [15:0] ExitCode;
@@ -53,11 +56,14 @@ module sim_finisher
     logic        IsPass;
     logic        IsFail;
 
-    assign Command     = PWData[15:0];
-    assign ExitCode    = PWData[31:16];
-    assign FinishWrite = PSel && PEnable && PWrite && (PAddr == '0) && (PStrb == 4'hF);
-    assign IsPass      = FinishWrite && (Command == FINISH_PASS);
-    assign IsFail      = FinishWrite && (Command == FINISH_FAIL);
+    always_comb
+    begin
+        Command     = PWData[15:0];
+        ExitCode    = PWData[31:16];
+        FinishWrite = PSel && PEnable && PWrite && (PAddr == '0) && (PStrb == 4'hF);
+        IsPass      = FinishWrite && (Command == FINISH_PASS);
+        IsFail      = FinishWrite && (Command == FINISH_FAIL);
+    end
 
     always_ff @(posedge clk or negedge rst)
     begin
@@ -77,7 +83,10 @@ module sim_finisher
         if (IsPass || IsFail)
         begin
             SimPass <= IsPass;
-            SimCode <= IsFail ? ExitCode : 16'h0000;
+            if (IsFail)
+                SimCode <= ExitCode;
+            else
+                SimCode <= 16'h0000;
         end
     end
 

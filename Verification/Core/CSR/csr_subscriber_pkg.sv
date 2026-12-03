@@ -97,17 +97,17 @@ package csr_subscriber_pkg;
                 bins mret    = {1};
             }
 
-            // Supervisor return, FP instruction and S external line (B4)
+            // Supervisor return, FP instruction and S external line
             sret_cg: coverpoint sub_item.sret iff(sub_item.rst)            { bins no = {0}; bins yes = {1}; }
             FpOp_cg: coverpoint sub_item.FpOp iff(sub_item.rst)            { bins no = {0}; bins yes = {1}; }
             SExternalInterrupt_cg: coverpoint sub_item.SExternalInterrupt iff(sub_item.rst) { bins low = {0}; bins high = {1}; }
 
-            // WFI, privilege mode and the WFI hold (B3; mode crosses are in the predictor)
+            // WFI, privilege mode and the WFI hold (mode crosses are in the predictor)
             Wfi_cg:      coverpoint sub_item.Wfi iff(sub_item.rst)      { bins no = {0}; bins yes = {1}; }
             PrivMode_cg: coverpoint sub_item.PrivMode iff(sub_item.rst) { bins u = {UserMode}; bins s = {SupervisorMode}; bins m = {MachineMode}; }
             WfiStall_cg: coverpoint sub_item.WfiStall iff(sub_item.rst) { bins no = {0}; bins yes = {1}; }
 
-            // B5.3: SFENCE.VMA, the TLB flush, satp / SUM / MXR outputs and the MPRV-effective mode
+            // SFENCE.VMA, the TLB flush, satp / SUM / MXR outputs and the MPRV-effective mode
             SfenceVma_cg: coverpoint sub_item.SfenceVma iff(sub_item.rst)   { bins no = {0}; bins yes = {1}; }
             TLBFlush_cg:  coverpoint sub_item.TLBFlush iff(sub_item.rst)    { bins no = {0}; bins yes = {1}; }
             TLBFlushAnyVA_cg:   coverpoint sub_item.TLBFlushAnyVA iff(sub_item.rst)   { bins no = {0}; bins yes = {1}; }

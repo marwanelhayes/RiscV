@@ -11,7 +11,7 @@ _start:
 1:  FAIL(1)
 2:
 #ifndef SPIKE_STANDALONE
-    beqz a1, 3f                    # a1 = 0 (card open question 4)
+    beqz a1, 3f                    # a1 = 0
     FAIL(2)
 3:
 #endif

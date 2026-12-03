@@ -44,10 +44,34 @@ module amo_unit
             AMO_XOR:  NewData = A ^ B;
             AMO_AND:  NewData = A & B;
             AMO_OR:   NewData = A | B;
-            AMO_MIN:  NewData = ($signed(A) < $signed(B)) ? A : B;
-            AMO_MAX:  NewData = ($signed(A) > $signed(B)) ? A : B;
-            AMO_MINU: NewData = (A < B) ? A : B;
-            AMO_MAXU: NewData = (A > B) ? A : B;
+            AMO_MIN:
+            begin
+                if ($signed(A) < $signed(B))
+                    NewData = A;
+                else
+                    NewData = B;
+            end
+            AMO_MAX:
+            begin
+                if ($signed(A) > $signed(B))
+                    NewData = A;
+                else
+                    NewData = B;
+            end
+            AMO_MINU:
+            begin
+                if (A < B)
+                    NewData = A;
+                else
+                    NewData = B;
+            end
+            AMO_MAXU:
+            begin
+                if (A > B)
+                    NewData = A;
+                else
+                    NewData = B;
+            end
             default:  NewData = B;                  // AMO_SWAP
         endcase
     end

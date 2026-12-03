@@ -286,8 +286,7 @@ interface mem_interface
         begin
             mck.ValidM <= drv.ValidM;
             mck.DataMode <= drv.DataMode;
-            // A PMP write and a satp MODE change come with a full flush (card B5.3 lock-step rule, card B5.4
-            // CSR rule): the DTLB keeps a translation whose PTE reads passed the old PMP, and the PTEs a
+            // A PMP write and a satp MODE change come with a full flush: the DTLB keeps a translation whose PTE reads passed the old PMP, and the PTEs a
             // walk reads depend on the mode
             if (drv.TLBFlush && drv.TLBFlushAnyVA && drv.TLBFlushAnyAsid)
             begin

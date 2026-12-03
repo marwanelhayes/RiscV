@@ -2,7 +2,7 @@
  * soc_test.h
  * -----------------------------------------------------------------------------
  * Constants and end-of-test macros for the SoC directed tests (soc_top, QEMU
- * virt map, card B7 W6). Values mirror Design/Common/shared_pkg.sv (SOC_*) and
+ * virt map). Values mirror Design/Common/shared_pkg.sv (SOC_*) and
  * the register maps of Design/Peripherals/*.sv. Contract: Verification/Soc/README.md.
  * ===========================================================================*/
 #ifndef SOC_TEST_H

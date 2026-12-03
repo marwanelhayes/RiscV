@@ -25,7 +25,7 @@
 //     its address (else 1, no store), and always clears it; AMO* return the
 //     old value and store f(old, rs2). Each commits once, when MEM advances,
 //     however long the DUT holds it in MEM.
-//   - Translation (cards B5.3, B5.4), from Priv §12.3.2 over mem_ref: on RV64 a
+//   - Translation, from Priv §12.3.2 over mem_ref: on RV64 a
 //     non-canonical VA (bits 63:va_bits-1 not all equal, §12.4) is a page fault with
 //     priority over everything else, no walk; else the walk (vm_levels(mode) levels,
 //     PTE reads are S-mode loads of the PTE size, 4 B / 8 B, PMP- and RAM-checked),

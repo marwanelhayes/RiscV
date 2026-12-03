@@ -4,7 +4,7 @@
 // Physical memory attribute checker (Priv §3.6). One combinational lookup of
 // the platform map MAP (shared_pkg pma_map_t): main memory, an optional boot
 // ROM and an optional I/O window. Every address outside them does not exist.
-// The bench map (BENCH_MAP) is today's single RAM at 0; the SoC passes the
+// The bench map is today's single RAM at 0; the SoC passes the
 // QEMU-virt map (VIRT_MAP). Lookup order: I/O, then ROM, then memory, so an
 // I/O window may overlap memory (mem_top uses that).
 //
@@ -18,8 +18,9 @@ import shared_pkg::*;
 
 module pma
 #(
-    parameter int       PA_W = MMU_PA_W,          // Physical address width checked
-    parameter pma_map_t MAP  = BENCH_MAP          // Platform map
+    parameter int       PA_W = 34,                // Physical address width checked
+    parameter pma_map_t MAP  = '{MemBase: 64'h0, MemLog2: 6'd17, RomBase: 64'h0, RomLog2: 6'd0,
+                                 IoBase: 64'h0, IoLimit: 64'h0}   // Platform map (bench: one 128 KiB RAM at 0)
 )
 (
     // ─── Address ──────────────────────────────────────────────────────────────

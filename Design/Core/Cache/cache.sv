@@ -53,10 +53,10 @@ module cache
 #(
     parameter int  DATA_WIDTH   = 32,
     parameter int  ADDR_WIDTH   = 32,
-    parameter int  TOTAL_LINES  = 32,                         // total cache lines, power of 2 recommended. This represents the cache capacity for lines of words. Multiply this value by LINE_WORDS to get the number of words stored in cache
-    parameter int  WAY          = 1,                          // 1=direct, TOTAL_LINES =fully WAY
-    parameter int  LINE_WORDS   = 4,                          // words per cache line, power of 2
-    parameter bit  READ_ONLY    = 1'b0,                       // 1 for I-cache
+    parameter int  TOTAL_LINES  = 32,   // total cache lines, power of 2 recommended. This represents the cache capacity for lines of words. Multiply this value by LINE_WORDS to get the number of words stored in cache
+    parameter int  WAY          = 1,   // 1=direct, TOTAL_LINES =fully WAY
+    parameter int  LINE_WORDS   = 4,   // words per cache line, power of 2
+    parameter bit  READ_ONLY    = 1'b0,   // 1 for I-cache
     parameter int  AXI_SIZE     = 4
 )
 (
@@ -113,12 +113,10 @@ module cache
     input  logic                  MRRValid
 );
 
-
     localparam int DATA_BYTES  = DATA_WIDTH / 8;
     localparam int SETS        = TOTAL_LINES / WAY;
     localparam int LINE_BYTES  = LINE_WORDS * DATA_BYTES;
-    localparam int TRANSFER_SIZE = $clog2(DATA_BYTES); // AXI size encoding (0=1B, 1=2B, 2=4B, ...)
-
+    localparam int TRANSFER_SIZE = $clog2(DATA_BYTES);   // AXI size encoding (0=1B, 1=2B, 2=4B, ...)
     localparam int BYTE_OFF_W  = (DATA_BYTES  > 1)  ? $clog2(DATA_BYTES)  : 0;
     localparam int OFF_W       = (LINE_BYTES  > 1)  ? $clog2(LINE_BYTES)  : 0;
     localparam int IDX_W_RAW   = (SETS        > 1)  ? $clog2(SETS)        : 0;
@@ -180,11 +178,13 @@ module cache
     logic [IDX_W-1:0] CpuIdx;
     logic [TAG_W-1:0] CpuTag;
     logic [OFF_W-1:0] CpuOffset;
+    logic [OFF_W-1:BYTE_OFF_W] CpuWordOffset;       // word index inside the line (offset above the byte lane)
 
 
     logic [IDX_W-1:0] CpuIdx_reg;
     logic [TAG_W-1:0] CpuTag_reg;
     logic [OFF_W-1:0] CpuOffset_reg;
+    logic [OFF_W-1:BYTE_OFF_W] CpuWordOffset_reg;
 
     logic read_through_hit_reg;
     logic read_through_hit;
@@ -220,15 +220,18 @@ module cache
 
     axi_state_t state, next_state;
 
-    assign flush_requested = CPUFlushAll || flush_pending;
-    assign invalidate_requested = CPUInvalidateAll || invalidate_pending;
-    assign maintenance_active = flush_requested || invalidate_requested;
-    assign flush_start = !READ_ONLY && (state == AXI_IDLE) && flush_requested;
-    assign flush_last = (CpuIdx_reg == IDX_W'(SETS - 1)) &&
-                        (victim_way_reg == WAY_W'(WAY - 1));
-    assign flush_done = (READ_ONLY && (state == AXI_IDLE) && flush_requested) ||
-                        (flush_advance && flush_last);
-    assign invalidate_done = (state == AXI_IDLE) && !flush_requested && invalidate_requested;
+    always_comb
+    begin
+        flush_requested = CPUFlushAll || flush_pending;
+        invalidate_requested = CPUInvalidateAll || invalidate_pending;
+        maintenance_active = flush_requested || invalidate_requested;
+        flush_start = !READ_ONLY && (state == AXI_IDLE) && flush_requested;
+        flush_last = (CpuIdx_reg == IDX_W'(SETS - 1)) &&
+                     (victim_way_reg == WAY_W'(WAY - 1));
+        flush_done = (READ_ONLY && (state == AXI_IDLE) && flush_requested) ||
+                     (flush_advance && flush_last);
+        invalidate_done = (state == AXI_IDLE) && !flush_requested && invalidate_requested;
+    end
 
     always_ff @(posedge clk or negedge rst)
     begin
@@ -266,6 +269,7 @@ module cache
     always_comb
     begin
         CpuOffset = CPUAddr[OFF_W-1:0];
+        CpuWordOffset = CPUAddr[OFF_W-1:BYTE_OFF_W];
         if(WAY == TOTAL_LINES)
         begin
             CpuIdx = '0;
@@ -278,6 +282,11 @@ module cache
         end
     end
 
+
+    always_comb
+    begin
+        CpuWordOffset_reg = CpuOffset_reg[OFF_W-1:BYTE_OFF_W];
+    end
 
     always_comb
     begin
@@ -536,25 +545,36 @@ module cache
             state <= next_state;
             foreach (valid_reg[i, j]) valid_reg[i][j] <= !invalidate_done && valid[i][j];
             foreach (lru_way_empty_reg[i])
-                lru_way_empty_reg[i] <= invalidate_done ? '0 : lru_way_empty[i];
+            begin
+                if (invalidate_done)
+                    lru_way_empty_reg[i] <= '0;
+                else
+                    lru_way_empty_reg[i] <= lru_way_empty[i];
+            end
         end
     end
 
     // ─── Data and tag storage (no reset: valid_reg qualifies every line) ─────────
     always_comb
     begin
-        fill_way = (WAY == 1) ? '0 : victim_way_reg;
+        if(WAY == 1)
+            fill_way = '0;
+        else
+            fill_way = victim_way_reg;
         if(state == AXI_IDLE)
         begin
             rd_idx  = CpuIdx;                                   // CPU read
             rd_way  = hit_way;
-            rd_word = CpuOffset[OFF_W-1:BYTE_OFF_W];
+            rd_word = CpuWordOffset;
         end
         else
         begin
             rd_idx  = CpuIdx_reg;                               // Write-back read
             rd_way  = fill_way;
-            rd_word = (state == AXI_WR_ADDR) ? '0 : WORD_W'(counter_reg + 1'b1);
+            if(state == AXI_WR_ADDR)
+                rd_word = '0;
+            else
+                rd_word = WORD_W'(counter_reg + 1'b1);
         end
         rd_data = data_reg[rd_idx][rd_way][rd_word];
     end
@@ -624,10 +644,16 @@ module cache
         begin:gen_read_only_cache
             for(genvar s = 0; s < SETS; s++) begin : gen_clean_set
                 for(genvar w = 0; w < WAY; w++) begin : gen_clean_way
-                    assign dirty_reg[s][w] = 1'b0;
+                    always_comb
+                    begin
+                        dirty_reg[s][w] = 1'b0;
+                    end
                 end
             end
-            assign flush_advance = 1'b0;
+            always_comb
+            begin
+                flush_advance = 1'b0;
+            end
 
             always_comb
             begin
@@ -740,7 +766,7 @@ module cache
                                 begin
                                     refill_error = 1'b1;
                                 end
-                                if((MRRResp == AXI_OKAY) && (counter == (CpuOffset_reg[OFF_W-1:BYTE_OFF_W])))
+                                if((MRRResp == AXI_OKAY) && (counter == (CpuWordOffset_reg)))
                                 begin
                                     read_through_hit = 1'b1;
                                 end
@@ -773,7 +799,7 @@ module cache
                                 begin
                                     refill_error = 1'b1;
                                 end
-                                if((MRRResp == AXI_OKAY) && (counter == (CpuOffset_reg[OFF_W-1:BYTE_OFF_W])))
+                                if((MRRResp == AXI_OKAY) && (counter == (CpuWordOffset_reg)))
                                 begin
                                     read_through_hit = 1'b1;
                                 end
@@ -907,9 +933,10 @@ module cache
                                 begin
                                     next_state = AXI_WR_ADDR;
                                     MAWValid_next = 1'b1;
-                                    MAWAddr_next = (WAY == TOTAL_LINES)
-                                                 ? {tags_reg[CpuIdx][victim_way], {OFF_W{1'b0}}}
-                                                 : {tags_reg[CpuIdx][victim_way], CpuIdx, {OFF_W{1'b0}}};
+                                    if(WAY == TOTAL_LINES)
+                                        MAWAddr_next = ADDR_WIDTH'({tags_reg[CpuIdx][victim_way], {OFF_W{1'b0}}});   // fully associative: no index field
+                                    else
+                                        MAWAddr_next = {tags_reg[CpuIdx][victim_way], CpuIdx, {OFF_W{1'b0}}};
                                     MAWLen_next = LINE_WORDS - 1;
                                     MAWSize_next = TRANSFER_SIZE;
                                     MAWBurst_next = INCR;
@@ -957,7 +984,7 @@ module cache
                                 data_we = 1'b1;
                                 data_idx = CpuIdx;
                                 data_way = '0;
-                                data_word = CpuOffset[OFF_W-1:BYTE_OFF_W];
+                                data_word = CpuWordOffset;
                                 data_wdata = CPUWriteData;
                                 data_be = CPUByteEn;
                                 dirty[CpuIdx][0] = 1'b1;
@@ -967,7 +994,7 @@ module cache
                                 data_we = 1'b1;
                                 data_idx = CpuIdx;
                                 data_way = hit_way;
-                                data_word = CpuOffset[OFF_W-1:BYTE_OFF_W];
+                                data_word = CpuWordOffset;
                                 data_wdata = CPUWriteData;
                                 data_be = CPUByteEn;
                                 dirty[CpuIdx][hit_way] = 1'b1;
@@ -1007,9 +1034,10 @@ module cache
                                 begin
                                     next_state = AXI_WR_ADDR;
                                     MAWValid_next = 1'b1;
-                                    MAWAddr_next = (WAY == TOTAL_LINES)
-                                                 ? {tags_reg[CpuIdx][victim_way], {OFF_W{1'b0}}}
-                                                 : {tags_reg[CpuIdx][victim_way], CpuIdx, {OFF_W{1'b0}}};
+                                    if(WAY == TOTAL_LINES)
+                                        MAWAddr_next = ADDR_WIDTH'({tags_reg[CpuIdx][victim_way], {OFF_W{1'b0}}});   // fully associative: no index field
+                                    else
+                                        MAWAddr_next = {tags_reg[CpuIdx][victim_way], CpuIdx, {OFF_W{1'b0}}};
                                     MAWLen_next = LINE_WORDS - 1;
                                     MAWSize_next = TRANSFER_SIZE;
                                     MAWBurst_next = INCR;
@@ -1160,7 +1188,7 @@ module cache
                                 if(MRRResp == AXI_OKAY)
                                 begin
                                     data_we = 1'b1;
-                                    if(pending_write && (counter == CpuOffset_reg[OFF_W-1:BYTE_OFF_W]))
+                                    if(pending_write && (counter == CpuWordOffset_reg))
                                         data_wdata = MergeBytes(MRRData, pending_write_data, pending_write_be);  // Store miss
                                 end
                                 else
@@ -1168,7 +1196,7 @@ module cache
                                     refill_error = 1'b1;
                                 end
                                 if((MRRResp == AXI_OKAY) && !pending_write &&
-                                   (counter == (CpuOffset_reg[OFF_W-1:BYTE_OFF_W])))
+                                   (counter == (CpuWordOffset_reg)))
                                 begin
                                     read_through_hit = 1'b1;
                                 end
@@ -1204,7 +1232,7 @@ module cache
                                 if(MRRResp == AXI_OKAY)
                                 begin
                                     data_we = 1'b1;
-                                    if(pending_write && (counter == CpuOffset_reg[OFF_W-1:BYTE_OFF_W]))
+                                    if(pending_write && (counter == CpuWordOffset_reg))
                                         data_wdata = MergeBytes(MRRData, pending_write_data, pending_write_be);  // Store miss
                                 end
                                 else
@@ -1212,7 +1240,7 @@ module cache
                                     refill_error = 1'b1;
                                 end
                                 if((MRRResp == AXI_OKAY) && !pending_write &&
-                                   (counter == (CpuOffset_reg[OFF_W-1:BYTE_OFF_W])))
+                                   (counter == (CpuWordOffset_reg)))
                                 begin
                                     read_through_hit = 1'b1;
                                 end

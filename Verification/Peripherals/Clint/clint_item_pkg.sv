@@ -6,7 +6,7 @@
 // The driver turns a randomized item into one APB transfer (setup cycle, access
 // cycle, Gap idle cycles); the monitor publishes one item per clock, so the
 // predictor and the scoreboard follow the DUT cycle by cycle. The kind picks
-// the register the transfer targets (ACLINT layout, card B7 W3a).
+// the register the transfer targets (ACLINT layout).
 // =============================================================================
 package clint_item_pkg;
 

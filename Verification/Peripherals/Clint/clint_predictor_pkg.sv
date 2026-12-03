@@ -2,7 +2,7 @@
 // clint_predictor_pkg.sv
 // -----------------------------------------------------------------------------
 // Reference model (predictor) of the CLINT, written from RISC-V ACLINT v1.0
-// (MSWI, MTIMER) and the card Documentation/Notes/blocks/B7.md (W3a), not from the RTL.
+// (MSWI, MTIMER), not from the RTL.
 //
 // Models:
 //   - msip @0x0000: bit 0 is the register, bits 31:1 read 0, MSoftIrq = msip
@@ -11,7 +11,7 @@
 //   - APB4 byte strobes: only the strobed bytes of a write change
 //   - every other offset reads 0, writes are ignored; PReady = 1, PSlvErr = 0
 //
-// Choices the spec leaves open (same as the card):
+// Choices the spec leaves open:
 //   - the tick divider counts clocks from reset release; the tick is the TIMEBASE_DIV-th clock
 //   - a write to mtime replaces the tick of that clock; a write elsewhere does not
 //   - PRData is checked in the access phase of a read

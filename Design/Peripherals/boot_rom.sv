@@ -6,7 +6,7 @@
 // 32-bit word index (no file, synthesizable). On RV64 one beat holds two
 // instructions, little-endian. Words that are not listed read 0.
 //
-// Program (Documentation/Notes/blocks/B7.md, W4), valid at both XLEN:
+// Program, valid at both XLEN:
 //   0x1000: csrr  a0, mhartid     f1402573
 //   0x1004: li    a1, 0           00000593   DTB is embedded by OpenSBI FW_FDT_PATH
 //   0x1008: li    t0, 1           00100293
@@ -24,9 +24,10 @@ import shared_pkg::*;
 
 module boot_rom
 #(
-    parameter int DATA_WIDTH = FINAL_DATA_WIDTH,
-    parameter int ADDR_WIDTH = SOC_ADDR_WIDTH,
-    parameter int AXI_SIZE   = CACHE_AXI_SIZE
+    parameter int DATA_WIDTH = 32,
+    parameter int ADDR_WIDTH = 32,
+    parameter int AXI_SIZE   = 4,
+    parameter int ROM_LOG2   = 12                  // 4 KiB boot ROM
 )
 (
     // ─── Clock and reset ──────────────────────────────────────────────────────
@@ -70,16 +71,18 @@ module boot_rom
 );
 
     localparam int WORDS_PER_BEAT = DATA_WIDTH / 32;
-    localparam int WORD_IDX_W     = SOC_ROM_LOG2 - 2;
+    localparam int WORD_IDX_W     = ROM_LOG2 - 2;
 
     logic                    RdActive;          // a read burst is in progress (RValid)
     logic                    WrActive;          // AW taken, W beats still due
-    logic [SOC_ROM_LOG2-1:0] RAddr;             // address of the beat on R
+    logic [ROM_LOG2-1:0] RAddr;             // address of the beat on R
     logic [7:0]              RLen;
     logic [7:0]              RCnt;              // beat number on R
     logic [AXI_SIZE-1:0]     RSize;
     axi_burst_t              RBurst;
-    logic [SOC_ROM_LOG2-1:0] RAddrNext;
+    logic [ROM_LOG2-1:0] RAddrNext;
+    logic [WORD_IDX_W-1:0]   RWordIdx;          // RAddr word index
+    logic [1:0]              RByteOff;          // RAddr byte offset inside a word
     logic [WORD_IDX_W-1:0]   BeatWord;          // index of the first 32-bit word of the beat
 
     // The program, one 32-bit word per index
@@ -94,8 +97,16 @@ module boot_rom
         endcase
     endfunction:rom_word
 
-    assign BeatWord  = WORD_IDX_W'(RAddr >> 2) & ~WORD_IDX_W'(WORDS_PER_BEAT - 1);
-    assign RAddrNext = (RBurst == FIXED) ? RAddr : RAddr + (SOC_ROM_LOG2'(1) << RSize);
+    always_comb
+    begin
+        RWordIdx = RAddr[ROM_LOG2-1:2];
+        RByteOff = RAddr[1:0];
+        BeatWord = RWordIdx & ~WORD_IDX_W'(WORDS_PER_BEAT - 1);
+        if (RBurst == FIXED)
+            RAddrNext = RAddr;
+        else
+            RAddrNext = RAddr + (ROM_LOG2'(1) << RSize);
+    end
 
     always_comb
     begin
@@ -105,13 +116,16 @@ module boot_rom
         end
     end
 
-    assign MRRValid = RdActive;
-    assign MRRResp  = AXI_OKAY;
-    assign MRRLast  = (RCnt == RLen);
-    assign MARReady = !RdActive;
-    assign MAWReady = !WrActive && !MBValid;
-    assign MWReady  = WrActive;
-    assign MBResp   = AXI_SLVERR;
+    always_comb
+    begin
+        MRRValid = RdActive;
+        MRRResp  = AXI_OKAY;
+        MRRLast  = (RCnt == RLen);
+        MARReady = !RdActive;
+        MAWReady = !WrActive && !MBValid;
+        MWReady  = WrActive;
+        MBResp   = AXI_SLVERR;
+    end
 
     // ─── Control (reset) ──────────────────────────────────────────────────────
     always_ff @(posedge clk or negedge rst)
@@ -146,7 +160,7 @@ module boot_rom
     begin
         if (MARValid && MARReady)
         begin
-            RAddr  <= MARAddr[SOC_ROM_LOG2-1:0];
+            RAddr  <= MARAddr[ROM_LOG2-1:0];
             RLen   <= MARLen;
             RSize  <= MARSize;
             RBurst <= MARBurst;
@@ -162,6 +176,10 @@ module boot_rom
     // ─── Unused AXI fields ────────────────────────────────────────────────────
     // Write payload (writes only fail), address bits above the ROM, RAddr byte bits inside a word
     logic unused_bits;
-    assign unused_bits = ^{MAWAddr, MAWLen, MAWSize, MAWBurst, MWData, MWStrb, MARAddr[ADDR_WIDTH-1:SOC_ROM_LOG2], RAddr[1:0]};
+
+    always_comb
+    begin
+        unused_bits = ^{MAWAddr, MAWLen, MAWSize, MAWBurst, MWData, MWStrb, MARAddr[ADDR_WIDTH-1:ROM_LOG2], RByteOff};
+    end
 
 endmodule

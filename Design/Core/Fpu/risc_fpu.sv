@@ -34,8 +34,8 @@ module risc_fpu #(
     // ─── Operand inputs ───────────────────────────────────────────────────────
     input  logic valid,                      // Operation valid signal
     input  logic hold,                       // Consumer stalled: keep done/Result until it takes them
-    input  logic [ (PRECISION == SINGLE) ? 31 : 63 :0] InA,  // Operand A
-    input  logic [ (PRECISION == SINGLE) ? 31 : 63 :0] InB,  // Operand B
+    input  logic [(PRECISION == SINGLE ? 32 : 64)-1:0] InA,  // Operand A
+    input  logic [(PRECISION == SINGLE ? 32 : 64)-1:0] InB,  // Operand B
     input  fpr_t RdF,                       // Destination FPR index
 
     // ─── Control inputs ───────────────────────────────────────────────────────
@@ -50,27 +50,29 @@ module risc_fpu #(
     output logic Overflow, Underflow, NaN, Inf, Zero, InvalidDiv,  // Status flags
 
     // ─── Result outputs ─────────────────────────────────────────────────────
-    output logic [ (PRECISION == SINGLE) ? 31 : 63 :0] Result,  // Result
+    output logic [(PRECISION == SINGLE ? 32 : 64)-1:0] Result,  // Result
     output fpr_t RdFOut,                    // Destination FPR index (output)
     output logic RegWriteOut,               // FPR write enable (output)
     output move_operation_t MoveOperationOut // Move operation (output)
 );
 
-    // ─── Internal wires – operand routing ──────────────────────────────────
-    logic [ (PRECISION == SINGLE) ? 31 : 63 :0] InAddSubA, InAddSubB;
-    logic [ (PRECISION == SINGLE) ? 31 : 63 :0] InMulA, InMulB;
-    logic [ (PRECISION == SINGLE) ? 31 : 63 :0] InDivA, InDivB;
-    logic [ (PRECISION == SINGLE) ? 31 : 63 :0] InSqrt;
-    logic [ (PRECISION == SINGLE) ? 31 : 63 :0] ResultAddSub, ResultMul, ResultDiv, ResultSqrt;
-    logic [ (PRECISION == SINGLE) ? 31 : 63 :0] InA_reg, InB_reg;
-    logic [ (PRECISION == SINGLE) ? 31 : 63 :0] Result_reg, Result_selected;
 
-    localparam int WIDTH        = (PRECISION == SINGLE) ? 32 : 64;
+    localparam int  WIDTH       = (PRECISION == SINGLE) ? 32 : 64;
     localparam int EXP_BITS     = (PRECISION == SINGLE) ? 8  : 11;
     localparam int FRAC_BITS    = (PRECISION == SINGLE) ? 23 : 52;
     localparam int BIAS         = (PRECISION == SINGLE) ? 127: 1023;
     localparam int WIDTHBITS    = $clog2(WIDTH);
-    
+    localparam logic [WIDTH-1:0] CanonicalNaN = {1'b0, {EXP_BITS{1'b1}}, 1'b1, {(FRAC_BITS-1){1'b0}}};
+
+    // ─── Internal wires – operand routing ──────────────────────────────────
+    logic [WIDTH-1:0] InAddSubA, InAddSubB;
+    logic [WIDTH-1:0] InMulA, InMulB;
+    logic [WIDTH-1:0] InDivA, InDivB;
+    logic [WIDTH-1:0] InSqrt;
+    logic [WIDTH-1:0] ResultAddSub, ResultMul, ResultDiv, ResultSqrt;
+    logic [WIDTH-1:0] InA_reg, InB_reg;
+    logic [WIDTH-1:0] Result_reg, Result_selected;
+
     mode_t add_sub_mode;
     logic UseAddSub;
     logic UseMul;
@@ -92,7 +94,9 @@ module risc_fpu #(
     logic Overflow_selected, Underflow_selected, NaN_selected, Inf_selected, Zero_selected, InvalidDiv_selected;
     logic ClassNaN, ClassInf, ClassZero;
     logic ANaN, BNaN;                       // Operand is a NaN (FMIN/FMAX and compares)
-    localparam logic [(PRECISION == SINGLE) ? 31 : 63 :0] CanonicalNaN = {1'b0, {EXP_BITS{1'b1}}, 1'b1, {(FRAC_BITS-1){1'b0}}};
+    logic ASign, BSign;                     // IEEE 754 Sign of the operands
+    logic [EXP_BITS-1:0] AExponent, BExponent;   // IEEE 754 Exponent of the operands
+    logic [FRAC_BITS-1:0] AFraction, BFraction;  // IEEE 754 trailing significand (Mantissa) of the operands
     round_mode_t round_mode_reg;
     fpu_operation_t operation_reg;
     fpr_t RdF_reg;
@@ -111,6 +115,7 @@ module risc_fpu #(
     );
         logic sign;
         logic [EXP_BITS-1:0] exponent;
+        logic [FRAC_BITS-1:0] fraction;
         logic [FRAC_BITS:0] mantissa;       // Including hidden bit
         int exp_unbiased;
         int shift;
@@ -123,22 +128,36 @@ module risc_fpu #(
 
         sign     = float_in[WIDTH-1];
         exponent = float_in[WIDTH-2 -: EXP_BITS];
-        mantissa = {(exponent != 0), float_in[FRAC_BITS-1:0]};
-        nan      = (exponent == {EXP_BITS{1'b1}}) && (|float_in[FRAC_BITS-1:0]);
-        inf      = (exponent == {EXP_BITS{1'b1}}) && !(|float_in[FRAC_BITS-1:0]);
-        exp_unbiased = (exponent == 0) ? (1 - BIAS) : (int'(exponent) - BIAS);
+        fraction = float_in[FRAC_BITS-1:0];
+        mantissa = {(exponent != 0), fraction};
+        nan      = (exponent == {EXP_BITS{1'b1}}) && (|fraction);
+        inf      = (exponent == {EXP_BITS{1'b1}}) && !(|fraction);
+        if(exponent == 0)
+            exp_unbiased = 1 - BIAS;
+        else
+            exp_unbiased = int'(exponent) - BIAS;
         magnitude = '0;
         guard_bit = 1'b0;
         sticky_bit = 1'b0;
         round_increment = 1'b0;
 
         if(nan)
-            return SignOrUnsign ? 32'h7FFF_FFFF : 32'hFFFF_FFFF;
+        begin
+            if(SignOrUnsign)
+                return 32'h7FFF_FFFF;
+            return 32'hFFFF_FFFF;
+        end
         if(inf || (exp_unbiased >= 32))
         begin
             if(sign)
-                return SignOrUnsign ? 32'h8000_0000 : 32'h0000_0000;
-            return SignOrUnsign ? 32'h7FFF_FFFF : 32'hFFFF_FFFF;
+            begin
+                if(SignOrUnsign)
+                    return 32'h8000_0000;
+                return 32'h0000_0000;
+            end
+            if(SignOrUnsign)
+                return 32'h7FFF_FFFF;
+            return 32'hFFFF_FFFF;
         end
 
         // |value| = mantissa * 2^(exp_unbiased - FRAC_BITS)
@@ -175,7 +194,9 @@ module risc_fpu #(
                 return 32'h7FFF_FFFF;
             if(sign && (magnitude > 33'h0_8000_0000))
                 return 32'h8000_0000;
-            return sign ? -magnitude[31:0] : magnitude[31:0];
+            if(sign)
+                return -magnitude[31:0];
+            return magnitude[31:0];
         end
         if(sign)
             return 32'h0000_0000;                        // negative -> 0
@@ -203,7 +224,10 @@ module risc_fpu #(
         logic round_increment;
 
         sign    = SignOrUnsign && int_in[31];
-        abs_val = sign ? -int_in : int_in;
+        if(sign)
+            abs_val = -int_in;
+        else
+            abs_val = int_in;
         guard_bit = 1'b0;
         sticky_bit = 1'b0;
         round_increment = 1'b0;
@@ -348,6 +372,16 @@ module risc_fpu #(
 
     always_comb
     begin
+        ASign     = InA_reg[WIDTH-1];
+        AExponent = InA_reg[WIDTH-2 -: EXP_BITS];
+        AFraction = InA_reg[FRAC_BITS-1:0];
+        BSign     = InB_reg[WIDTH-1];
+        BExponent = InB_reg[WIDTH-2 -: EXP_BITS];
+        BFraction = InB_reg[FRAC_BITS-1:0];
+    end
+
+    always_comb
+    begin
         InAddSubA   = '0;
         InAddSubB   = '0;
         InMulA      = '0;
@@ -372,8 +406,8 @@ module risc_fpu #(
         Zero_selected = 1'b0;
         InvalidDiv_selected = 1'b0;
         req_uses_module = 1'b0;
-        ANaN = (InA_reg[WIDTH-2 -: EXP_BITS] == {EXP_BITS{1'b1}}) && (|InA_reg[FRAC_BITS-1:0]);
-        BNaN = (InB_reg[WIDTH-2 -: EXP_BITS] == {EXP_BITS{1'b1}}) && (|InB_reg[FRAC_BITS-1:0]);
+        ANaN = (AExponent == {EXP_BITS{1'b1}}) && (|AFraction);
+        BNaN = (BExponent == {EXP_BITS{1'b1}}) && (|BFraction);
 
         case(operation_reg)
                 FADD_S:
@@ -443,15 +477,15 @@ module risc_fpu #(
                 end
                 FSGNJ_S:
                 begin
-                    Result_selected = {InB_reg[(PRECISION == SINGLE) ? 31 : 63], InA_reg[(PRECISION == SINGLE) ? 30 : 62 :0]};
+                    Result_selected = {BSign, AExponent, AFraction};
                 end
                 FSGNJN_S:
                 begin
-                    Result_selected = {~InB_reg[(PRECISION == SINGLE) ? 31 : 63], InA_reg[(PRECISION == SINGLE) ? 30 : 62 :0]};
+                    Result_selected = {~BSign, AExponent, AFraction};
                 end
                 FSGNJX_S:
                 begin
-                    Result_selected = {InA_reg[(PRECISION == SINGLE) ? 31 : 63] ^ InB_reg[(PRECISION == SINGLE) ? 31 : 63], InA_reg[(PRECISION == SINGLE) ? 30 : 62 :0]};
+                    Result_selected = {ASign ^ BSign, AExponent, AFraction};
                 end
                 FMIN_S, FMAX_S:
                 begin
@@ -463,9 +497,19 @@ module risc_fpu #(
                     else if(BNaN)
                         Result_selected = InA_reg;
                     else if(operation_reg == FMIN_S)
-                        Result_selected = FpLessSignedZero(InA_reg, InB_reg) ? InA_reg : InB_reg;
+                    begin
+                        if(FpLessSignedZero(InA_reg, InB_reg))
+                            Result_selected = InA_reg;
+                        else
+                            Result_selected = InB_reg;
+                    end
                     else
-                        Result_selected = FpLessSignedZero(InB_reg, InA_reg) ? InA_reg : InB_reg;
+                    begin
+                        if(FpLessSignedZero(InB_reg, InA_reg))
+                            Result_selected = InA_reg;
+                        else
+                            Result_selected = InB_reg;
+                    end
                 end
                 FCVT_W_S:
                 begin
@@ -481,32 +525,35 @@ module risc_fpu #(
                 end
                 FEQ_S:
                 begin
-                    Result_selected = (!ANaN && !BNaN &&
-                                       ((InA_reg == InB_reg) ||
-                                        ((InA_reg[WIDTH-2:0] == 0) && (InB_reg[WIDTH-2:0] == 0)))) ? 1 : 0;
+                    if(!ANaN && !BNaN &&
+                       ((InA_reg == InB_reg) ||
+                        ((InA_reg[WIDTH-2:0] == 0) && (InB_reg[WIDTH-2:0] == 0))))
+                        Result_selected = 1;
                 end
                 FLT_S:
                 begin
-                    Result_selected = (!ANaN && !BNaN && FpLess(InA_reg, InB_reg)) ? 1 : 0;
+                    if(!ANaN && !BNaN && FpLess(InA_reg, InB_reg))
+                        Result_selected = 1;
                 end
                 FLE_S:
                 begin
-                    Result_selected = (!ANaN && !BNaN &&
-                                       (FpLess(InA_reg, InB_reg) || (InA_reg == InB_reg) ||
-                                        ((InA_reg[WIDTH-2:0] == 0) && (InB_reg[WIDTH-2:0] == 0)))) ? 1 : 0;
+                    if(!ANaN && !BNaN &&
+                       (FpLess(InA_reg, InB_reg) || (InA_reg == InB_reg) ||
+                        ((InA_reg[WIDTH-2:0] == 0) && (InB_reg[WIDTH-2:0] == 0))))
+                        Result_selected = 1;
                 end
                 FCLASS_S:
                 begin
-                    if(!InA_reg[WIDTH-2 -: EXP_BITS])
+                    if(AExponent == '0)
                     begin
-                        if(!InA_reg[FRAC_BITS-1:0])
+                        if(AFraction == '0)
                             ClassZero = 1'b1;
                         else
                             Subnormal = 1'b1;
                     end
-                    if(InA_reg[WIDTH-2 -: EXP_BITS] == {EXP_BITS{1'b1}})
+                    if(AExponent == {EXP_BITS{1'b1}})
                     begin
-                        if(!InA_reg[FRAC_BITS-1:0])
+                        if(AFraction == '0)
                             ClassInf = 1'b1;
                         else
                             ClassNaN = 1'b1;
@@ -514,16 +561,16 @@ module risc_fpu #(
                     Zero_selected = ClassZero;
                     Inf_selected = ClassInf;
                     NaN_selected = ClassNaN;
-                    Result_selected[0] = ClassInf & (InA_reg[(PRECISION == SINGLE) ? 31 : 63]);
-                    Result_selected[1] = (InA_reg[(PRECISION == SINGLE) ? 31 : 63]) && !(ClassNaN | ClassInf | ClassZero | Subnormal);
-                    Result_selected[2] = Subnormal & (InA_reg[(PRECISION == SINGLE) ? 31 : 63]);
-                    Result_selected[3] = ClassZero & (InA_reg[(PRECISION == SINGLE) ? 31 : 63]);
-                    Result_selected[4] = ClassZero & !(InA_reg[(PRECISION == SINGLE) ? 31 : 63]);
-                    Result_selected[5] = Subnormal & !(InA_reg[(PRECISION == SINGLE) ? 31 : 63]);
-                    Result_selected[6] = !(ClassNaN | ClassInf | ClassZero | Subnormal) & !(InA_reg[(PRECISION == SINGLE) ? 31 : 63]);
-                    Result_selected[7] = ClassInf & !(InA_reg[(PRECISION == SINGLE) ? 31 : 63]);
-                    Result_selected[8] = ClassNaN & !(InA_reg[(PRECISION == SINGLE) ? 22 : 51]);   // signaling NaN
-                    Result_selected[9] = ClassNaN & (InA_reg[(PRECISION == SINGLE) ? 22 : 51]);    // quiet NaN
+                    Result_selected[0] = ClassInf & ASign;
+                    Result_selected[1] = ASign && !(ClassNaN | ClassInf | ClassZero | Subnormal);
+                    Result_selected[2] = Subnormal & ASign;
+                    Result_selected[3] = ClassZero & ASign;
+                    Result_selected[4] = ClassZero & !ASign;
+                    Result_selected[5] = Subnormal & !ASign;
+                    Result_selected[6] = !(ClassNaN | ClassInf | ClassZero | Subnormal) & !ASign;
+                    Result_selected[7] = ClassInf & !ASign;
+                    Result_selected[8] = ClassNaN & !AFraction[FRAC_BITS-1];   // signaling NaN
+                    Result_selected[9] = ClassNaN & AFraction[FRAC_BITS-1];    // quiet NaN
                 end
                 FCVT_S_W:
                 begin
@@ -560,16 +607,19 @@ module risc_fpu #(
         end
     end
 
-    assign busy = req_valid_reg;
-    assign done = done_reg;
-    assign Overflow = Overflow_reg;
-    assign Underflow = Underflow_reg;
-    assign NaN = NaN_reg;
-    assign Inf = Inf_reg;
-    assign Zero = Zero_reg;
-    assign InvalidDiv = InvalidDiv_reg;
-    assign Result = Result_reg;
-    
+    always_comb
+    begin
+        busy = req_valid_reg;
+        done = done_reg;
+        Overflow = Overflow_reg;
+        Underflow = Underflow_reg;
+        NaN = NaN_reg;
+        Inf = Inf_reg;
+        Zero = Zero_reg;
+        InvalidDiv = InvalidDiv_reg;
+        Result = Result_reg;
+    end
+
     always_comb
     begin
         MoveOperationOut = FPUToFPU;

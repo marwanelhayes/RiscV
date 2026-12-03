@@ -120,7 +120,14 @@ module wallace_tree #(
         // Generate partial products
         foreach(ops[j]) 
         begin: gen_pp
-            ops[j] = multiplier[j] ? ({{WIDTH{1'b0}}, multiplicand} << j) : '0;
+            if (multiplier[j])
+            begin
+                ops[j] = {{WIDTH{1'b0}}, multiplicand} << j;
+            end
+            else
+            begin
+                ops[j] = '0;
+            end
         end:gen_pp
 
         // Iterative Wallace reduction (compress groups of 3 via CSA)

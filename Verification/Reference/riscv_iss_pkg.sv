@@ -9,12 +9,12 @@
 //   - Unprivileged: RV32I / RV64I (incl. the RV64-only W/LD/SD/LWU forms),
 //     M, A (Zalrsc + Zaamo, .W and RV64 .D), Zicsr, the F subset the FPU
 //     implements, FENCE and Zifencei
-//   - Privileged: M, S and U modes (B3, B4) - mstatus/mie/mip/mtvec/mepc/
+//   - Privileged: M, S and U modes - mstatus/mie/mip/mtvec/mepc/
 //     mcause/mtval, mcounteren, menvcfg(h), the S CSRs (sstatus/sie/sip are
 //     views), medeleg/mideleg trap delegation, MRET, SRET, WFI (NOP), ECALL
 //     from U/S/M, CSR privilege and counter checks, synchronous exceptions
 //     and interrupts (M group first, then the S-delegated group)
-//   - Virtual memory (B5.3, B5.4): Sv32 on RV32, Sv39 / Sv48 / Sv57 on RV64
+//   - Virtual memory: Sv32 on RV32, Sv39 / Sv48 / Sv57 on RV64
 //     (satp.MODE WARL; an unsupported MODE changes no field), ASID (9 / 16
 //     bits, no effect without a TLB), SUM/MXR/TVM, SFENCE.VMA; a walk per
 //     access with no TLB (every PTE read PMP-checked as an S-mode load of
@@ -27,7 +27,7 @@
 // mtvec/mepc, mstatus.MPP holds U, S or M (10 -> U) and resets to U,
 // mstatus.FS real (resets Off, FP register or fcsr write sets Dirty), no mcountinhibit,
 // menvcfg/senvcfg hold FIOM (no effect), menvcfg also STCE (Sstc, Priv ch. 19; stimecmp resets to 0), no scontext,
-// the CSR set of B1.6, B3.1 and B4.1). 16 PMP entries, 4-byte granularity, entry 0
+// the documented CSR set). 16 PMP entries, 4-byte granularity, entry 0
 // resets to NAPOT RWX.
 // A extension choices: the reservation set is the exact LR physical address, every SC
 // clears it, traps and MRET do not (Spike's policy); a misaligned LR raises
@@ -38,11 +38,10 @@
 // checker hands the DUT's read value to step(), which uses it. time/timeh
 // read the TB's mtime, also an input of step().
 //
-// Known core gaps tracked in the plan (B9.1) are modelled as gaps so they do
+// Known core gaps are modelled as gaps so they do
 // not hide other errors: FP operations do not accrue fflags.
 //
-// SoC map (card B7 W6; commit_checker sets pma_map = VIRT_MAP, reset_pc, the image at
-// MemBase and the boot ROM words at RomBase): the I/O window holds the devices of
+// SoC map: the I/O window holds the devices of
 // SOC_DEV_*; an I/O address outside them is a hole and an access fault (the bridge
 // answers SLVERR). Devices are not modelled: an I/O load returns what the DUT read
 // (the MMIO feed, set_mmio) and an I/O store is compared with the DUT's access;
@@ -319,7 +318,7 @@ package riscv_iss_pkg;
             bit io, rom, mem;
             io  = in_io(a);
             if(io && !io_device(a))
-                return 0;                       // hole: the bridge answers SLVERR (card B7 W4)
+                return 0;                       // hole: the bridge answers SLVERR
             rom = !io && (pma_map.RomLog2 != 0) && ((a >> pma_map.RomLog2) == (pma_map.RomBase >> pma_map.RomLog2));
             mem = !io && !rom && ((a >> pma_map.MemLog2) == (pma_map.MemBase >> pma_map.MemLog2));
             if(amo)
@@ -451,7 +450,7 @@ package riscv_iss_pkg;
         endfunction
 
         // I/O load: the value the DUT read, from its bus byte lanes; the DUT must have
-        // read exactly this address (card B7 W6 MMIO feed)
+        // read exactly this address
         function automatic xlen_t mmio_load(logic [63:0] a, int size);
             xlen_t v = '0;
             uc_used = 1;
@@ -492,7 +491,7 @@ package riscv_iss_pkg;
             return (v ^ m) - m;
         endfunction
 
-        // ── CSRs (the set documented in B1.6 and B3.1) ──────────────────────
+        // ── CSRs (the documented set) ──────────────────────
         function automatic xlen_t mstatus_value();
             xlen_t v = '0;
             v[3]  = mstatus_mie;

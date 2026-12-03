@@ -3,7 +3,7 @@
 // -----------------------------------------------------------------------------
 // PLIC assertions, bound inside the DUT (state signals by name):
 //   bind plic plic_sva #(.SOURCES(SOURCES), .PRIO_W(PRIO_W), .OFF_W(OFF_W)) PlicSva (.*);
-// Rules (PLIC spec ch. 5-9, block card B7 W3b):
+// Rules (PLIC spec ch. 5-9):
 //   a_eip_m / a_eip_s   EIP[c] <=> exists id: pending & enable[c] & prio > threshold[c]
 //   a_claim_value       a claim returns a pending source enabled for the context with priority > 0
 //   a_claim_clears      the claimed source is not pending and is in flight next cycle

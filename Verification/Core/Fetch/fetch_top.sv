@@ -26,7 +26,15 @@ module fetch_top
     .CACHE_LINE_WORDS(CACHE_LINE_WORDS),
     .CACHE_READ_ONLY(ICACHE_READ_ONLY),
     .CACHE_AXI_SIZE(CACHE_AXI_SIZE),
-    .PMA_MAP(BENCH_MAP)
+    .PMA_MAP(BENCH_MAP),
+    .INSTR_W(INSTR_WIDTH),
+    .TLB_COUNT(TLB_ENTRIES),
+    .PMP_COUNT(PMP_ENTRIES),
+    .PMPADDR_W(PMP_ADDR_W),
+    .ASID_W(MMU_ASID_W),
+    .VPN_W(MMU_VPN_W),
+    .VPN_IDX_W(MMU_IDX_W),
+    .PPN_W(MMU_PPN_W)
     )  DUT
     (
         .clk(intf.clk),
@@ -97,7 +105,7 @@ module fetch_top
     bit program_dir_set = tb_base_pkg::set_program_dir(PROGRAM_DIR);
 
     risc_instruction_memory #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(FINAL_ADDR_WIDTH),
-                              .AXI_SIZE(CACHE_AXI_SIZE), .INIT_FILE({PROGRAM_DIR, "/binary1.txt"})) InstrMem
+                              .AXI_SIZE(CACHE_AXI_SIZE), .INSTR_W(INSTR_WIDTH), .INIT_FILE({PROGRAM_DIR, "/binary1.txt"})) InstrMem
     (
         .clk(intf.clk),
         .rst(intf.rst),

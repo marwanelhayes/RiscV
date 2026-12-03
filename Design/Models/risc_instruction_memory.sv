@@ -14,7 +14,8 @@ module risc_instruction_memory
     parameter int DATA_WIDTH = 32,
     parameter int ADDR_WIDTH = 32,
     parameter int AXI_SIZE   = 4,
-    parameter string INIT_FILE = INSTR_MEM_PATH     // Program image ($readmemb format)
+    parameter string INIT_FILE = "../../Program/Dump/binary1.txt",   // Program image ($readmemb format)
+    parameter int INSTR_W = 32                  // Instructions are 32-bit at any XLEN
 )
 (
     input  logic                  clk,
@@ -58,10 +59,10 @@ module risc_instruction_memory
 
     localparam int BYTE_OFF_W = $clog2(DATA_WIDTH/8);
     localparam int DEPTH = 2**(ADDR_WIDTH-BYTE_OFF_W);
-    localparam int INSTR_PER_WORD = DATA_WIDTH / INSTR_WIDTH;
+    localparam int INSTR_PER_WORD = DATA_WIDTH / INSTR_W;
 
     logic [DATA_WIDTH-1:0] mem [DEPTH];
-    logic [INSTR_WIDTH-1:0] image [DEPTH*INSTR_PER_WORD];
+    logic [INSTR_W-1:0] image [DEPTH*INSTR_PER_WORD];
     logic [ADDR_WIDTH-BYTE_OFF_W-1:0] word_aligned_addr;
     logic [ADDR_WIDTH-BYTE_OFF_W-1:0] raddr, raddr_next;
     logic [AXI_SIZE-1:0]   rsize;
@@ -69,12 +70,18 @@ module risc_instruction_memory
     logic [7:0]            rlen, rcnt, wlen, wcnt;
     logic                  read_active, write_active;
 
-    assign raddr_next = (rburst == FIXED) ? raddr : (raddr + ((1 << rsize) >> BYTE_OFF_W));
-    assign MARReady = !read_active;
-    assign MAWReady = !write_active && !MBValid;
-    assign MWReady  = write_active;
-    assign MBResp   = AXI_SLVERR;
-    assign word_aligned_addr = MARAddr[ADDR_WIDTH-1:BYTE_OFF_W];
+    always_comb
+    begin
+        if (rburst == FIXED)
+            raddr_next = raddr;
+        else
+            raddr_next = raddr + ((1 << rsize) >> BYTE_OFF_W);
+        MARReady = !read_active;
+        MAWReady = !write_active && !MBValid;
+        MWReady  = write_active;
+        MBResp   = AXI_SLVERR;
+        word_aligned_addr = MARAddr[ADDR_WIDTH-1:BYTE_OFF_W];
+    end
 
     initial
     begin
@@ -82,7 +89,7 @@ module risc_instruction_memory
         $readmemb(INIT_FILE, image);
         foreach (mem[i])
             for(int k = 0; k < INSTR_PER_WORD; k++)
-                mem[i][INSTR_WIDTH*k +: INSTR_WIDTH] = image[INSTR_PER_WORD*i + k];
+                mem[i][INSTR_W*k +: INSTR_W] = image[INSTR_PER_WORD*i + k];
     end
 
     always_ff @(posedge clk or negedge rst)

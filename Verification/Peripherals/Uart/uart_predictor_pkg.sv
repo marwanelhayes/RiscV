@@ -1,7 +1,7 @@
 // =============================================================================
 // uart_predictor_pkg.sv
 // -----------------------------------------------------------------------------
-// UART reference model, written from card B7 (W3c) and UART_16550.md, never from
+// UART reference model, written from the 16550 datasheet, never from
 // the RTL. One expected item per monitored clock; outputs are those the DUT
 // shows in this cycle (registers as they stand before the clock edge), then the
 // model state takes the edge ("emit before update").

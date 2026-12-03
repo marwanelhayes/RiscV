@@ -18,7 +18,7 @@
 //   - memory_stage: data memory access
 //   - wb_stage: write-back and PC update
 //   - hazard_unit: hazard detection and forwarding
-//   - axi_arbiter: merges the I-cache and D side into one AXI4 master (B7 W1)
+//   - axi_arbiter: merges the I-cache and D side into one AXI4 master
 // =============================================================================
 import shared_pkg::*;
 
@@ -35,7 +35,18 @@ module riscv_processor
     parameter bit   DCACHE_READ_ONLY    = shared_pkg::DCACHE_READ_ONLY,                         
     parameter int   CACHE_AXI_SIZE     = shared_pkg::CACHE_AXI_SIZE,
     parameter pma_map_t PMA_MAP        = BENCH_MAP,             // Platform memory map (PMA)
-    parameter logic [63:0] RESET_VECTOR = BENCH_RESET_VECTOR    // First fetch after reset
+    parameter logic [63:0] RESET_VECTOR = BENCH_RESET_VECTOR,   // First fetch after reset
+    parameter flp_t PRECISION          = FINAL_PRECISION,       // FPU precision
+    parameter int   INSTR_W        = shared_pkg::INSTR_WIDTH,       // Instructions are 32-bit at any XLEN
+    parameter int   REG_ADDR_W     = shared_pkg::REG_ADDR_WIDTH,    // Register index width
+    parameter int   TLB_COUNT          = TLB_ENTRIES,           // ITLB and DTLB entries each
+    parameter int   PMP_COUNT          = PMP_ENTRIES,           // PMP entries
+    parameter int   PMPADDR_W          = PMP_ADDR_W,            // pmpaddr width: 32 / 54
+    parameter int   ASID_W             = MMU_ASID_W,            // ASIDMAX: 9 / 16
+    parameter int   VPN_W              = MMU_VPN_W,             // widest VPN: 20 / 45
+    parameter int   VPN_IDX_W          = MMU_IDX_W,             // VPN bits per level: 10 / 9
+    parameter int   PPN_W              = MMU_PPN_W,             // PTE PPN bits: 22 / 44
+    parameter int   PTE_OFF_W          = MMU_PTE_OFF_W          // log2 of the PTE size in bytes: 2 / 3
 )
 (
     // ─── Clock and reset ───────────────────────────────────────────────────────
@@ -77,7 +88,7 @@ module riscv_processor
     input  logic                      MRRValid
 );
 
-    localparam int FLP_WIDTH = FINAL_FLP_WIDTH;   // FLEN
+    localparam int  FLP_WIDTH          = (PRECISION == SINGLE) ? 32 : 64;   // FLEN
 
     // ─── Cache AXI channels in front of the arbiter ──────────────────────────
     logic [ADDR_WIDTH-1:0] IMAWAddr;
@@ -139,7 +150,7 @@ module riscv_processor
 
     // ─── ID stage interconnects ───────────────────────────────────────────────
     wire [DATA_WIDTH-1:0] PCPlus4D;        // PC+4 to decode
-    wire [INSTR_WIDTH-1:0] InstructionD;   // Fetched instruction
+    wire [INSTR_W-1:0] InstructionD;   // Fetched instruction
     wire ValidD;                            // IF/ID holds a real instruction
     wire FetchExcD, FetchExcE;              // Fetch access fault in IF/ID, ID/EX
     exc_cause_t FetchExcCauseD, FetchExcCauseE;
@@ -269,25 +280,26 @@ module riscv_processor
     wire TrapTakenM;
     wire TrapPendingM;
     priv_mode_t PrivMode, DataMode;
-    wire [7:0] PmpCfg [PMP_ENTRIES];
-    wire [PMP_ADDR_W-1:0] PmpAddr [PMP_ENTRIES];
+    wire [7:0] PmpCfg [PMP_COUNT];
+    wire [PMPADDR_W-1:0] PmpAddr [PMP_COUNT];
     wire SerializeM;
     vm_mode_t SatpMode;                               // Translation controls (csr_file)
-    wire [MMU_ASID_W-1:0] SatpAsid;
-    wire [MMU_PPN_W-1:0] SatpPpn;
+    wire [ASID_W-1:0] SatpAsid;
+    wire [PPN_W-1:0] SatpPpn;
     wire MStatusSUM, MStatusMXR;
     wire TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid;    // TLB flush request (csr_file)
-    wire [MMU_VPN_W-1:0] TLBFlushVPN;
-    wire [MMU_ASID_W-1:0] TLBFlushAsid;
+    wire [VPN_W-1:0] TLBFlushVPN;
+    wire [ASID_W-1:0] TLBFlushAsid;
     wire ITLBMissF, ITLBWaitF, FaultClearI;           // Fetch-side walk handshake
     wire PTWBusy;                                     // Walk freezes the pipeline
     wire RefillI, FaultI, FaultAccI;                  // Walker → ITLB
-    wire [MMU_VPN_W-1:0] RefillVPN;
-    wire [MMU_PPN_W-1:0] RefillPPN;
+    wire [VPN_W-1:0] RefillVPN;
+    wire [PPN_W-1:0] RefillPPN;
     wire [2:0] RefillLevel;
     wire [6:0] RefillFlags;
-    wire [MMU_ASID_W-1:0] RefillAsid;
-    wire RestartM;
+    wire [ASID_W-1:0] RefillAsid;
+    logic RestartM;
+    logic [DATA_WIDTH-1:0] PCBranchSelE;       // Restart target or branch/jump target
     wire TrapIsSet;                           // Trap/MRET redirect this cycle
     wire [DATA_WIDTH-1:0] CsrOutPC;           // Trap vector or mepc
 
@@ -300,7 +312,15 @@ module riscv_processor
         .CACHE_LINE_WORDS(CACHE_LINE_WORDS),
         .CACHE_READ_ONLY(ICACHE_READ_ONLY),
         .CACHE_AXI_SIZE(CACHE_AXI_SIZE),
-        .PMA_MAP(PMA_MAP)
+        .PMA_MAP(PMA_MAP),
+        .INSTR_W(INSTR_W),
+        .TLB_COUNT(TLB_COUNT),
+        .PMP_COUNT(PMP_COUNT),
+        .PMPADDR_W(PMPADDR_W),
+        .ASID_W(ASID_W),
+        .VPN_W(VPN_W),
+        .VPN_IDX_W(VPN_IDX_W),
+        .PPN_W(PPN_W)
     ) 
     Fetch
     (
@@ -369,7 +389,7 @@ module riscv_processor
     );
 
     // ─── riscv_processor: decode_stage ─────────────────────────────────────────
-    decode_stage #(.DATA_WIDTH(DATA_WIDTH),.ADDR_WIDTH(ADDR_WIDTH),.ALU_SUB_CONTROL_WIDTH(ALU_SUB_CONTROL_WIDTH),.FLP_WIDTH(FINAL_FLP_WIDTH)) 
+    decode_stage #(.DATA_WIDTH(DATA_WIDTH),.ADDR_WIDTH(ADDR_WIDTH),.ALU_SUB_CONTROL_WIDTH(ALU_SUB_CONTROL_WIDTH),.FLP_WIDTH(FLP_WIDTH),.INSTR_W(INSTR_W),.REG_ADDR_W(REG_ADDR_W)) 
     Decode
     (
         .clk(clk),
@@ -438,7 +458,7 @@ module riscv_processor
     );
 
     // ─── riscv_processor: execute_stage ───────────────────────────────────────
-    execute_stage #(.DATA_WIDTH(DATA_WIDTH),.ADDR_WIDTH(ADDR_WIDTH),.ALU_SUB_CONTROL_WIDTH(ALU_SUB_CONTROL_WIDTH),.STAGES(STAGES),.FLP_WIDTH(FINAL_FLP_WIDTH)) 
+    execute_stage #(.DATA_WIDTH(DATA_WIDTH),.ADDR_WIDTH(ADDR_WIDTH),.ALU_SUB_CONTROL_WIDTH(ALU_SUB_CONTROL_WIDTH),.STAGES(STAGES),.PRECISION(PRECISION),.PMP_COUNT(PMP_COUNT),.PMPADDR_W(PMPADDR_W),.ASID_W(ASID_W),.PPN_W(PPN_W),.VPN_W(VPN_W)) 
     Execute
     (
         .PrivMode(PrivMode),
@@ -565,8 +585,16 @@ module riscv_processor
         .CACHE_LINE_WORDS(CACHE_LINE_WORDS),
         .CACHE_READ_ONLY(DCACHE_READ_ONLY),
         .CACHE_AXI_SIZE(CACHE_AXI_SIZE),
-        .FLP_WIDTH(FINAL_FLP_WIDTH),
-        .PMA_MAP(PMA_MAP)
+        .FLP_WIDTH(FLP_WIDTH),
+        .PMA_MAP(PMA_MAP),
+        .TLB_COUNT(TLB_COUNT),
+        .PMP_COUNT(PMP_COUNT),
+        .PMPADDR_W(PMPADDR_W),
+        .ASID_W(ASID_W),
+        .VPN_W(VPN_W),
+        .VPN_IDX_W(VPN_IDX_W),
+        .PPN_W(PPN_W),
+        .PTE_OFF_W(PTE_OFF_W)
     ) 
     Memory
     (
@@ -677,18 +705,28 @@ module riscv_processor
         .MRRValid(DMRRValid)
     );
 
-    assign RestartM = FenceIRestartM || SerializeM;
+    always_comb
+    begin
+        RestartM = FenceIRestartM || SerializeM;
+        if (RestartM)
+            PCBranchSelE = PCPlus4M;
+        else
+            PCBranchSelE = PCTargetE;
+    end
 
-    // ─── riscv_processor: one AXI4 master (card B7 W1) ────────────────────────
+    // ─── riscv_processor: one AXI4 master ────────────────────────
     // The I-cache is read-only (ICACHE_READ_ONLY): its write channels never
     // become valid, so they are tied off here and never reach the bus.
     logic unused_icache_write;
-    assign IMAWReady = 1'b0;
-    assign IMWReady  = 1'b0;
-    assign IMBResp   = AXI_OKAY;
-    assign IMBValid  = 1'b0;
-    assign unused_icache_write = ^{IMAWAddr, IMAWLen, IMAWSize, IMAWBurst, IMAWValid,
-                                   IMWData, IMWStrb, IMWLast, IMWValid, IMBReady};
+    always_comb
+    begin
+        IMAWReady = 1'b0;
+        IMWReady  = 1'b0;
+        IMBResp   = AXI_OKAY;
+        IMBValid  = 1'b0;
+        unused_icache_write = ^{IMAWAddr, IMAWLen, IMAWSize, IMAWBurst, IMAWValid,
+                                IMWData, IMWStrb, IMWLast, IMWValid, IMBReady};
+    end
 
     axi_arbiter #(.DATA_WIDTH(DATA_WIDTH), .ADDR_WIDTH(ADDR_WIDTH), .AXI_SIZE(CACHE_AXI_SIZE)) Arbiter
     (
@@ -767,7 +805,7 @@ module riscv_processor
         .PCPlus4W(PCPlus4W),
         .PCPlus4F(PCPlus4F),
         .CsrOutW(CsrOutW),
-        .PCBranchE(RestartM ? PCPlus4M : PCTargetE),
+        .PCBranchE(PCBranchSelE),
         .ALUOutW(ALUOutW),
         .ReadDataW(ReadDataW),
         .CsrOutPC(CsrOutPC),

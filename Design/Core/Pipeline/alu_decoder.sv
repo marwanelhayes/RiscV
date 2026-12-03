@@ -13,7 +13,7 @@ import shared_pkg::*;
 module alu_decoder
 #(
     parameter int ALU_SUB_CONTROL_WIDTH = 2,
-    parameter int DATA_WIDTH = 32           // XLEN: decides the legal shift amounts
+    parameter int DATA_WIDTH = 32   // XLEN: decides the legal shift amounts
 )
 (
     // ─── Instruction fields ───────────────────────────────────────────────────
@@ -38,7 +38,10 @@ module alu_decoder
     begin
         Unsign = funct3[2] & funct3[1];     // funct3[2:1] = 2'b11 indicates unsigned
         // On RV64, imm[5] (= funct7[0]) of SLLI/SRLI/SRAI is shamt[5]
-        ShiftFunct7 = (IS_RV64 && !WordOp) ? {funct7[6:1], 1'b0} : funct7;
+        if(IS_RV64 && !WordOp)
+            ShiftFunct7 = {funct7[6:1], 1'b0};
+        else
+            ShiftFunct7 = funct7;
     end
 
     // ─── ALU operation decoding ───────────────────────────────────────────────

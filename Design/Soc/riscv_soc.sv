@@ -1,7 +1,7 @@
 // =============================================================================
 // riscv_soc.sv
 // -----------------------------------------------------------------------------
-// The Linux SoC (card B7 W6): the core with the QEMU-virt platform map, the AXI
+// The Linux SoC: the core with the QEMU-virt platform map, the AXI
 // address decoder, the boot ROM, the AXI->APB bridge and the APB peripherals
 // (sifive,test0 finisher, ACLINT-layout CLINT, PLIC, ns16550a UART). DRAM is
 // outside: its AXI port leaves the SoC so the bench can provide a large sparse
@@ -21,7 +21,47 @@ module riscv_soc
     parameter int DATA_WIDTH   = FINAL_DATA_WIDTH,     // XLEN
     parameter int ADDR_WIDTH   = SOC_ADDR_WIDTH,       // physical bus width
     parameter int AXI_SIZE     = CACHE_AXI_SIZE,
-    parameter int TIMEBASE_DIV = SOC_TIMEBASE_DIV      // DT timebase-frequency = clk / TIMEBASE_DIV
+    parameter int TIMEBASE_DIV = SOC_TIMEBASE_DIV,     // DT timebase-frequency = clk / TIMEBASE_DIV
+    // ─── Core ─────────────────────────────────────────────────────────────────
+    parameter int   ALU_SUB_CONTROL_WIDTH = FINAL_ALU_SUB_CONTROL_WIDTH,
+    parameter int   STAGES             = FINAL_FPU_STAGES,
+    parameter flp_t PRECISION          = FINAL_PRECISION,
+    parameter int   CACHE_LINES        = shared_pkg::CACHE_TOTAL_LINES,
+    parameter int   CACHE_WAYS         = shared_pkg::CACHE_WAY,
+    parameter int   CACHE_WORDS        = shared_pkg::CACHE_LINE_WORDS,
+    parameter bit   IC_READ_ONLY       = shared_pkg::ICACHE_READ_ONLY,
+    parameter bit   DC_READ_ONLY       = shared_pkg::DCACHE_READ_ONLY,
+    parameter pma_map_t PMA_MAP        = VIRT_MAP,
+    parameter logic [63:0] RESET_VECTOR = SOC_RESET_VECTOR,
+    parameter int   INSTR_W            = shared_pkg::INSTR_WIDTH,
+    parameter int   REG_ADDR_W         = shared_pkg::REG_ADDR_WIDTH,
+    parameter int   TLB_COUNT          = TLB_ENTRIES,
+    parameter int   PMP_COUNT          = PMP_ENTRIES,
+    parameter int   PMPADDR_W          = PMP_ADDR_W,
+    parameter int   ASID_W             = MMU_ASID_W,
+    parameter int   VPN_W              = MMU_VPN_W,
+    parameter int   VPN_IDX_W          = MMU_IDX_W,
+    parameter int   PPN_W              = MMU_PPN_W,
+    parameter int   PTE_OFF_W          = MMU_PTE_OFF_W,
+    // ─── Memory map and devices ───────────────────────────────────────────────
+    parameter logic [63:0] DRAM_BASE   = SOC_DRAM_BASE,
+    parameter int   DRAM_LOG2          = SOC_DRAM_LOG2,
+    parameter logic [63:0] ROM_BASE    = SOC_ROM_BASE,
+    parameter int   ROM_LOG2           = SOC_ROM_LOG2,
+    parameter logic [63:0] IO_BASE     = SOC_IO_BASE,
+    parameter logic [63:0] IO_LIMIT    = SOC_IO_LIMIT,
+    parameter logic [31:0] FINISHER_BASE = SOC_FINISHER_BASE,
+    parameter logic [31:0] CLINT_BASE  = SOC_CLINT_BASE,
+    parameter logic [31:0] PLIC_BASE   = SOC_PLIC_BASE,
+    parameter logic [31:0] UART_BASE   = SOC_UART_BASE,
+    parameter int   FINISHER_LOG2      = SOC_FINISHER_LOG2,
+    parameter int   CLINT_LOG2         = SOC_CLINT_LOG2,
+    parameter int   PLIC_LOG2          = SOC_PLIC_LOG2,
+    parameter int   UART_LOG2          = SOC_UART_LOG2,
+    parameter int   PLIC_SRCS          = PLIC_SOURCES,
+    parameter int   PRIO_W             = PLIC_PRIO_W,
+    parameter int   RX_DEPTH           = UART_RX_DEPTH,
+    parameter int   UART_IRQ           = UART_PLIC_SOURCE
 )
 (
     // ─── Clock and reset ──────────────────────────────────────────────────────
@@ -72,12 +112,12 @@ module riscv_soc
     logic                    SExtIrq;
     logic [63:0]             MTime;
     logic                    UartIrq;
-    logic [PLIC_SOURCES:1]   IrqSources;
+    logic [PLIC_SRCS:1]   IrqSources;
 
     always_comb
     begin
         IrqSources                   = '0;
-        IrqSources[UART_PLIC_SOURCE] = UartIrq;
+        IrqSources[UART_IRQ] = UartIrq;
     end
 
     // ─── Core master port ─────────────────────────────────────────────────────
@@ -160,7 +200,7 @@ module riscv_soc
     logic                             ApbRValid;
 
     // ─── APB bus (bridge -> devices) ──────────────────────────────────────────
-    logic [SOC_PLIC_LOG2-1:0] PAddr;                 // offset inside the device (widest window)
+    logic [PLIC_LOG2-1:0] PAddr;                 // offset inside the device (widest window)
     logic                     PWrite;
     logic [31:0]              PWData;
     logic [3:0]               PStrb;
@@ -186,16 +226,27 @@ module riscv_soc
     riscv_processor #(
         .DATA_WIDTH(DATA_WIDTH),
         .ADDR_WIDTH(ADDR_WIDTH),
-        .ALU_SUB_CONTROL_WIDTH(FINAL_ALU_SUB_CONTROL_WIDTH),
-        .STAGES(FINAL_FPU_STAGES),
-        .CACHE_TOTAL_LINES(CACHE_TOTAL_LINES),
-        .CACHE_WAY(CACHE_WAY),
-        .CACHE_LINE_WORDS(CACHE_LINE_WORDS),
-        .ICACHE_READ_ONLY(ICACHE_READ_ONLY),
-        .DCACHE_READ_ONLY(DCACHE_READ_ONLY),
+        .ALU_SUB_CONTROL_WIDTH(ALU_SUB_CONTROL_WIDTH),
+        .STAGES(STAGES),
+        .CACHE_TOTAL_LINES(CACHE_LINES),
+        .CACHE_WAY(CACHE_WAYS),
+        .CACHE_LINE_WORDS(CACHE_WORDS),
+        .ICACHE_READ_ONLY(IC_READ_ONLY),
+        .DCACHE_READ_ONLY(DC_READ_ONLY),
         .CACHE_AXI_SIZE(AXI_SIZE),
-        .PMA_MAP(VIRT_MAP),
-        .RESET_VECTOR(SOC_RESET_VECTOR)
+        .PMA_MAP(PMA_MAP),
+        .RESET_VECTOR(RESET_VECTOR),
+        .PRECISION(PRECISION),
+        .INSTR_W(INSTR_W),
+        .REG_ADDR_W(REG_ADDR_W),
+        .TLB_COUNT(TLB_COUNT),
+        .PMP_COUNT(PMP_COUNT),
+        .PMPADDR_W(PMPADDR_W),
+        .ASID_W(ASID_W),
+        .VPN_W(VPN_W),
+        .VPN_IDX_W(VPN_IDX_W),
+        .PPN_W(PPN_W),
+        .PTE_OFF_W(PTE_OFF_W)
     )
     Core
     (
@@ -234,7 +285,17 @@ module riscv_soc
     );
 
     // ─── Address decoder: DRAM, ROM, APB bridge, DECERR ───────────────────────
-    axi_decoder #(.DATA_WIDTH(DATA_WIDTH), .ADDR_WIDTH(ADDR_WIDTH), .AXI_SIZE(AXI_SIZE)) Decoder
+    axi_decoder #(
+        .DATA_WIDTH(DATA_WIDTH),
+        .ADDR_WIDTH(ADDR_WIDTH),
+        .AXI_SIZE(AXI_SIZE),
+        .IO_BASE(IO_BASE),
+        .IO_LIMIT(IO_LIMIT),
+        .ROM_BASE(ROM_BASE),
+        .ROM_LOG2(ROM_LOG2),
+        .DRAM_BASE(DRAM_BASE),
+        .DRAM_LOG2(DRAM_LOG2)
+    ) Decoder
     (
         .clk(clk),
         .rst(rst),
@@ -341,7 +402,7 @@ module riscv_soc
     );
 
     // ─── Boot ROM (reset vector) ──────────────────────────────────────────────
-    boot_rom #(.DATA_WIDTH(DATA_WIDTH), .ADDR_WIDTH(ADDR_WIDTH), .AXI_SIZE(AXI_SIZE)) Rom
+    boot_rom #(.DATA_WIDTH(DATA_WIDTH), .ADDR_WIDTH(ADDR_WIDTH), .AXI_SIZE(AXI_SIZE), .ROM_LOG2(ROM_LOG2)) Rom
     (
         .clk(clk),
         .rst(rst),
@@ -373,7 +434,20 @@ module riscv_soc
     );
 
     // ─── AXI -> APB bridge ────────────────────────────────────────────────────
-    axi_apb_bridge #(.DATA_WIDTH(DATA_WIDTH), .ADDR_WIDTH(ADDR_WIDTH), .AXI_SIZE(AXI_SIZE), .OFF_W(SOC_PLIC_LOG2)) Bridge
+    axi_apb_bridge #(
+        .DATA_WIDTH(DATA_WIDTH),
+        .ADDR_WIDTH(ADDR_WIDTH),
+        .AXI_SIZE(AXI_SIZE),
+        .OFF_W(PLIC_LOG2),
+        .FINISHER_LOG2(FINISHER_LOG2),
+        .CLINT_LOG2(CLINT_LOG2),
+        .PLIC_LOG2(PLIC_LOG2),
+        .UART_LOG2(UART_LOG2),
+        .FINISHER_BASE(FINISHER_BASE),
+        .CLINT_BASE(CLINT_BASE),
+        .PLIC_BASE(PLIC_BASE),
+        .UART_BASE(UART_BASE)
+    ) Bridge
     (
         .clk(clk),
         .rst(rst),
@@ -426,14 +500,14 @@ module riscv_soc
     );
 
     // ─── APB peripherals ──────────────────────────────────────────────────────
-    sim_finisher #(.OFF_W(SOC_FINISHER_LOG2)) Finisher
+    sim_finisher #(.OFF_W(FINISHER_LOG2)) Finisher
     (
         .clk(clk),
         .rst(rst),
         .PSel(PSelFinisher),
         .PEnable(PEnable),
         .PWrite(PWrite),
-        .PAddr(PAddr[SOC_FINISHER_LOG2-1:0]),
+        .PAddr(PAddr[FINISHER_LOG2-1:0]),
         .PWData(PWData),
         .PStrb(PStrb),
         .PRData(PRDataFinisher),
@@ -451,7 +525,7 @@ module riscv_soc
         .PSel(PSelClint),
         .PEnable(PEnable),
         .PWrite(PWrite),
-        .PAddr(PAddr[SOC_CLINT_LOG2-1:0]),
+        .PAddr(PAddr[CLINT_LOG2-1:0]),
         .PWData(PWData),
         .PStrb(PStrb),
         .PRData(PRDataClint),
@@ -462,14 +536,14 @@ module riscv_soc
         .MTime(MTime)
     );
 
-    plic #(.SOURCES(PLIC_SOURCES), .PRIO_W(PLIC_PRIO_W), .OFF_W(SOC_PLIC_LOG2)) Plic
+    plic #(.SOURCES(PLIC_SRCS), .PRIO_W(PRIO_W), .OFF_W(PLIC_LOG2)) Plic
     (
         .clk(clk),
         .rst(rst),
         .PSel(PSelPlic),
         .PEnable(PEnable),
         .PWrite(PWrite),
-        .PAddr(PAddr[SOC_PLIC_LOG2-1:0]),
+        .PAddr(PAddr[PLIC_LOG2-1:0]),
         .PWData(PWData),
         .PStrb(PStrb),
         .PRData(PRDataPlic),
@@ -480,14 +554,14 @@ module riscv_soc
         .SExtIrq(SExtIrq)
     );
 
-    uart_16550 #(.OFF_W(SOC_UART_LOG2), .RX_DEPTH(UART_RX_DEPTH)) Uart
+    uart_16550 #(.OFF_W(UART_LOG2), .RX_DEPTH(RX_DEPTH)) Uart
     (
         .clk(clk),
         .rst(rst),
         .PSel(PSelUart),
         .PEnable(PEnable),
         .PWrite(PWrite),
-        .PAddr(PAddr[SOC_UART_LOG2-1:0]),
+        .PAddr(PAddr[UART_LOG2-1:0]),
         .PWData(PWData),
         .PStrb(PStrb),
         .PRData(PRDataUart),
@@ -502,6 +576,10 @@ module riscv_soc
 
     // Bits a device never reads: the high offset bits of the narrower windows
     logic unused_bits;
-    assign unused_bits = ^PAddr[SOC_PLIC_LOG2-1:SOC_FINISHER_LOG2];
+
+    always_comb
+    begin
+        unused_bits = ^PAddr[PLIC_LOG2-1:FINISHER_LOG2];
+    end
 
 endmodule

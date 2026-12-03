@@ -175,7 +175,10 @@ module hazard_unit
         FlushM = TrapIsSet || SerializeM || ((FPUStall || WfiStallE) && !MemStall);
     end
 
-    assign FlushW = TrapTakenM;
-    assign FlushD = PCSrcE || TrapIsSet || SerializeM || FenceIFlush;
-    assign FlushE = FlushD || ((LWStall || ITLBWaitF) && !StallE);
+    always_comb
+    begin
+        FlushW = TrapTakenM;
+        FlushD = PCSrcE || TrapIsSet || SerializeM || FenceIFlush;
+        FlushE = FlushD || ((LWStall || ITLBWaitF) && !StallE);
+    end
 endmodule

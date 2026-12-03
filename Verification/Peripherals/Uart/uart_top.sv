@@ -12,7 +12,7 @@ module uart_top;
     import shared_pkg::*;
     import uart_test_pkg::*;
 
-    localparam int UART_OFF_W = 8;      // 256 B window (card B7, W3c)
+    localparam int UART_OFF_W = 8;      // 256 B window
 
     bit clk;
 

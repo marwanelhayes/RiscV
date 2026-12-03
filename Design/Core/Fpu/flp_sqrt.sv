@@ -28,10 +28,6 @@ import shared_pkg::*;
 module flp_sqrt
 #(
     parameter flp_t PRECISION   = SINGLE,
-    parameter int   WIDTH       = (PRECISION == SINGLE) ? 32 : 64,
-    parameter int   EXP_BITS    = (PRECISION == SINGLE) ? 8  : 11,
-    parameter int   FRAC_BITS   = (PRECISION == SINGLE) ? 23 : 52,
-    parameter int   BIAS        = (PRECISION == SINGLE) ? 127: 1023,
     parameter int   STAGES      = 4
 )(
     // ─── Clock and reset ───────────────────────────────────────────────────────
@@ -40,7 +36,7 @@ module flp_sqrt
 
     // ─── Control and operand inputs ─────────────────────────────────────────
     input   logic valid,                     // Operation valid (start)
-    input   logic [WIDTH-1:0] a,             // Input operand (radicand)
+    input   logic [(PRECISION == SINGLE ? 32 : 64)-1:0] a,             // Input operand (radicand)
     input   round_mode_t round_mode,         // Rounding mode
 
     // ─── Status outputs ─────────────────────────────────────────────────────
@@ -51,12 +47,17 @@ module flp_sqrt
     output  logic Zero,                      // Result is zero
 
     // ─── Result output ─────────────────────────────────────────────────────
-    output  logic [WIDTH-1:0] result         // Floating-point result
+    output  logic [(PRECISION == SINGLE ? 32 : 64)-1:0] result         // Floating-point result
 );
 
-    localparam int SIG_W  = FRAC_BITS + 1;           // significand incl. hidden bit
-    localparam int ROOT_W = SIG_W + 2;               // root bits: significand + guard + 1
-    localparam int RAD_W  = 2 * ROOT_W;              // radicand bits
+
+    localparam int  WIDTH       = (PRECISION == SINGLE) ? 32 : 64;
+    localparam int  EXP_BITS    = (PRECISION == SINGLE) ? 8  : 11;
+    localparam int  FRAC_BITS   = (PRECISION == SINGLE) ? 23 : 52;
+    localparam int  BIAS        = (PRECISION == SINGLE) ? 127: 1023;
+    localparam int SIG_W  = FRAC_BITS + 1;   // significand incl. hidden bit
+    localparam int ROOT_W = SIG_W + 2;   // root bits: significand + guard + 1
+    localparam int RAD_W  = 2 * ROOT_W;   // radicand bits
     localparam logic [WIDTH-1:0] CANONICAL_NAN = {1'b0, {EXP_BITS{1'b1}}, 1'b1, {(FRAC_BITS-1){1'b0}}};
 
     flp_sqrt_state_t state_reg, state_next;
@@ -130,6 +131,20 @@ module flp_sqrt
         end
     end
 
+    // IEEE 754 fields of the input operand and of the held operand
+    logic SignIn;
+    logic [EXP_BITS-1:0] ExpIn, ExpA;
+    logic [FRAC_BITS-1:0] FracIn, FracA;
+
+    always_comb
+    begin
+        SignIn = a[WIDTH-1];
+        ExpIn  = a[WIDTH-2 -: EXP_BITS];
+        FracIn = a[FRAC_BITS-1:0];
+        ExpA   = a_reg[WIDTH-2 -: EXP_BITS];
+        FracA  = a_reg[FRAC_BITS-1:0];
+    end
+
     always_comb
     begin: comb
         state_next = state_reg;
@@ -146,7 +161,7 @@ module flp_sqrt
         Zero_next = Zero_reg;
         result_next = result_reg;
 
-        class_in = classify_value(a[WIDTH-2 -: EXP_BITS], a[FRAC_BITS-1:0]);
+        class_in = classify_value(ExpIn, FracIn);
         sig = '0;
         exp_unb = '0;
         scale = 0;
@@ -188,7 +203,7 @@ module flp_sqrt
                         result_next = a;                         // sqrt(+-0) = +-0
                         Zero_next = 1'b1;
                     end
-                    else if (a[WIDTH-1])
+                    else if (SignIn)
                     begin
                         result_next = CANONICAL_NAN;             // negative operand
                         NaN_next = 1'b1;
@@ -210,9 +225,9 @@ module flp_sqrt
             // radicand is sig << scale with (exp - FRAC_BITS - scale) even.
             SQRT_NORM:
             begin
-                if (a_reg[WIDTH-2 -: EXP_BITS] == '0)
+                if (ExpA == '0)
                 begin
-                    sig = {1'b0, a_reg[FRAC_BITS-1:0]};
+                    sig = {1'b0, FracA};
                     exp_unb = 1 - BIAS;
                     for (int i = 0; i < SIG_W; i++)
                     begin
@@ -225,8 +240,8 @@ module flp_sqrt
                 end
                 else
                 begin
-                    sig = {1'b1, a_reg[FRAC_BITS-1:0]};
-                    exp_unb = $signed({2'b00, a_reg[WIDTH-2 -: EXP_BITS]}) - BIAS;
+                    sig = {1'b1, FracA};
+                    exp_unb = $signed({2'b00, ExpA}) - BIAS;
                 end
                 scale = RAD_W - SIG_W - 1;
                 if (((exp_unb - FRAC_BITS - scale) % 2) != 0)
