@@ -9,12 +9,12 @@ import uvm_pkg::*;
 
 module pmp_sva #(parameter int ENTRIES = PMP_ENTRIES)
 (
-    input logic [PMP_PA_W-1:0] PAddr,
-    input logic Double, IsFetch, IsStore,
-    input priv_mode_t Mode,
-    input logic [7:0] PmpCfg [ENTRIES],
-    input logic [PMP_ADDR_W-1:0] PmpAddr [ENTRIES],
-    input logic Allow
+    input logic       [PMP_PA_W-1:0]   PAddr,
+    input logic                        Double, IsFetch, IsStore,
+    input priv_mode_t                  Mode,
+    input logic       [7:0]            PmpCfg  [ENTRIES],
+    input logic       [PMP_ADDR_W-1:0] PmpAddr [ENTRIES],
+    input logic                        Allow
 );
 
     int Winner;

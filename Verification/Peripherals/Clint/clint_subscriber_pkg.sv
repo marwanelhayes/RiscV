@@ -20,7 +20,7 @@ package clint_subscriber_pkg;
         clint_item   sub_item;
         logic [63:0] prev_mtime;
         bit          prev_valid;
-        bit          wrap;              // mtime lo went 32'hFFFF_FFFF -> 0 with the carry into hi
+        bit          wrap; // mtime lo went 32'hFFFF_FFFF -> 0 with the carry into hi
 
         // ── Functional coverage model ────────────────────────────────────────
         covergroup cvr_grp();

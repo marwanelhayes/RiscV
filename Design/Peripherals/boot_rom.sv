@@ -27,63 +27,63 @@ module boot_rom
     parameter int DATA_WIDTH = 32,
     parameter int ADDR_WIDTH = 32,
     parameter int AXI_SIZE   = 4,
-    parameter int ROM_LOG2   = 12                  // 4 KiB boot ROM
+    parameter int ROM_LOG2   = 12 // 4 KiB boot ROM
 )
 (
     // ─── Clock and reset ──────────────────────────────────────────────────────
-    input  logic                  clk,
-    input  logic                  rst,          // active low, asynchronous
+    input  logic                            clk,
+    input  logic                            rst, // active low, asynchronous
 
     // ─── AXI4 slave write address channel ─────────────────────────────────────
-    input  logic [ADDR_WIDTH-1:0] MAWAddr,
-    input  logic [7:0]            MAWLen,
-    input  logic [AXI_SIZE-1:0]   MAWSize,
-    input  axi_burst_t            MAWBurst,
-    input  logic                  MAWValid,
-    output logic                  MAWReady,
+    input  logic       [ADDR_WIDTH-1:0]     MAWAddr,
+    input  logic       [7:0]                MAWLen,
+    input  logic       [AXI_SIZE-1:0]       MAWSize,
+    input  axi_burst_t                      MAWBurst,
+    input  logic                            MAWValid,
+    output logic                            MAWReady,
 
     // ─── AXI4 slave write data channel ────────────────────────────────────────
-    input  logic [DATA_WIDTH-1:0] MWData,
-    input  logic [(DATA_WIDTH/8)-1:0] MWStrb,
-    input  logic                  MWLast,
-    input  logic                  MWValid,
-    output logic                  MWReady,
+    input  logic       [DATA_WIDTH-1:0]     MWData,
+    input  logic       [(DATA_WIDTH/8)-1:0] MWStrb,
+    input  logic                            MWLast,
+    input  logic                            MWValid,
+    output logic                            MWReady,
 
     // ─── AXI4 slave write response channel ────────────────────────────────────
-    input  logic                  MBReady,
-    output axi_resp_t             MBResp,
-    output logic                  MBValid,
+    input  logic                            MBReady,
+    output axi_resp_t                       MBResp,
+    output logic                            MBValid,
 
     // ─── AXI4 slave read address channel ──────────────────────────────────────
-    input  logic [ADDR_WIDTH-1:0] MARAddr,
-    input  logic [7:0]            MARLen,
-    input  logic [AXI_SIZE-1:0]   MARSize,
-    input  axi_burst_t            MARBurst,
-    input  logic                  MARValid,
-    output logic                  MARReady,
+    input  logic       [ADDR_WIDTH-1:0]     MARAddr,
+    input  logic       [7:0]                MARLen,
+    input  logic       [AXI_SIZE-1:0]       MARSize,
+    input  axi_burst_t                      MARBurst,
+    input  logic                            MARValid,
+    output logic                            MARReady,
 
     // ─── AXI4 slave read data channel ─────────────────────────────────────────
-    input  logic                  MRReady,
-    output logic [DATA_WIDTH-1:0] MRRData,
-    output axi_resp_t             MRRResp,
-    output logic                  MRRLast,
-    output logic                  MRRValid
+    input  logic                            MRReady,
+    output logic       [DATA_WIDTH-1:0]     MRRData,
+    output axi_resp_t                       MRRResp,
+    output logic                            MRRLast,
+    output logic                            MRRValid
 );
 
     localparam int WORDS_PER_BEAT = DATA_WIDTH / 32;
     localparam int WORD_IDX_W     = ROM_LOG2 - 2;
 
-    logic                    RdActive;          // a read burst is in progress (RValid)
-    logic                    WrActive;          // AW taken, W beats still due
-    logic [ROM_LOG2-1:0] RAddr;             // address of the beat on R
-    logic [7:0]              RLen;
-    logic [7:0]              RCnt;              // beat number on R
-    logic [AXI_SIZE-1:0]     RSize;
+    logic                RdActive;              // a read burst is in progress (RValid)
+    logic                WrActive;              // AW taken, W beats still due
+    logic [ROM_LOG2-1:0] RAddr;                 // address of the beat on R
+    logic [7:0]          RLen;
+    logic [7:0]          RCnt;                  // beat number on R
+    logic [AXI_SIZE-1:0] RSize;
     axi_burst_t              RBurst;
-    logic [ROM_LOG2-1:0] RAddrNext;
-    logic [WORD_IDX_W-1:0]   RWordIdx;          // RAddr word index
-    logic [1:0]              RByteOff;          // RAddr byte offset inside a word
-    logic [WORD_IDX_W-1:0]   BeatWord;          // index of the first 32-bit word of the beat
+    logic [ROM_LOG2-1:0]   RAddrNext;
+    logic [WORD_IDX_W-1:0] RWordIdx;            // RAddr word index
+    logic [1:0]            RByteOff;            // RAddr byte offset inside a word
+    logic [WORD_IDX_W-1:0] BeatWord;            // index of the first 32-bit word of the beat
 
     // The program, one 32-bit word per index
     function automatic logic [31:0] rom_word (input logic [WORD_IDX_W-1:0] Idx);

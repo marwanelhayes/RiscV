@@ -46,163 +46,163 @@ import shared_pkg::*;
 
 module memory_stage
 #(
-    parameter int   DATA_WIDTH = 32,   // XLEN
-    parameter int   ADDR_WIDTH = 32,   // Physical address width
-    parameter int   CACHE_TOTAL_LINES  = 32,
-    parameter int   CACHE_WAY          = 1,
-    parameter int   CACHE_LINE_WORDS   = 4,
-    parameter bit   CACHE_READ_ONLY    = 0,
-    parameter int   CACHE_AXI_SIZE     = 4,
-    parameter int   FLP_WIDTH          = 32,   // FLEN
-    parameter pma_map_t PMA_MAP        = '{MemBase: 64'h0, MemLog2: 6'd17, RomBase: 64'h0, RomLog2: 6'd0,
-                                           IoBase: 64'h0, IoLimit: 64'h0},   // Platform memory map (PMA)
-    parameter int   TLB_COUNT          = 8,   // DTLB entries
-    parameter int   PMP_COUNT          = 16,   // PMP entries
-    parameter int   PMPADDR_W          = 32,   // pmpaddr width: 32 / 54
-    parameter int   ASID_W             = 9,   // ASIDMAX: 9 / 16
-    parameter int   VPN_W              = 20,   // widest VPN: 20 / 45
-    parameter int   VPN_IDX_W          = 10,   // VPN bits per level: 10 / 9
-    parameter int   PPN_W              = 22,   // PTE PPN bits: 22 / 44
-    parameter int   PTE_OFF_W          = 2   // log2 of the PTE size in bytes: 2 / 3
+    parameter int       DATA_WIDTH        = 32,    // XLEN
+    parameter int       ADDR_WIDTH        = 32,    // Physical address width
+    parameter int       CACHE_TOTAL_LINES = 32,
+    parameter int       CACHE_WAY         = 1,
+    parameter int       CACHE_LINE_WORDS  = 4,
+    parameter bit       CACHE_READ_ONLY   = 0,
+    parameter int       CACHE_AXI_SIZE    = 4,
+    parameter int       FLP_WIDTH         = 32,    // FLEN
+    parameter pma_map_t PMA_MAP           = '{MemBase: 64'h0, MemLog2: 6'd17, RomBase: 64'h0, RomLog2: 6'd0,
+                                              IoBase: 64'h0, IoLimit: 64'h0},   // Platform memory map (PMA)
+    parameter int       TLB_COUNT         = 8,     // DTLB entries
+    parameter int       PMP_COUNT         = 16,    // PMP entries
+    parameter int       PMPADDR_W         = 32,    // pmpaddr width: 32 / 54
+    parameter int       ASID_W            = 9,     // ASIDMAX: 9 / 16
+    parameter int       VPN_W             = 20,    // widest VPN: 20 / 45
+    parameter int       VPN_IDX_W         = 10,    // VPN bits per level: 10 / 9
+    parameter int       PPN_W             = 22,    // PTE PPN bits: 22 / 44
+    parameter int       PTE_OFF_W         = 2      // log2 of the PTE size in bytes: 2 / 3
 ) 
 (
     // ─── Clock and reset ───────────────────────────────────────────────────────
-    input clk,
-    input rst,
+    input                                        clk,
+    input                                        rst,
 
     // ── MEM/WB register inputs ────────────────────────────────────────────────
-    input ValidM,                                   // EX/MEM holds a real instruction
-    input TrapPendingM,                             // Suppress side effects of a trapping instruction
-    input priv_mode_t DataMode,
-    input logic [7:0] PmpCfg [PMP_COUNT],
-    input logic [PMPADDR_W-1:0] PmpAddr [PMP_COUNT],
-    output logic DataExcM,                          // Data page or access fault at commit
-    output exc_cause_t DataExcCauseM,               // Load/store page or access fault
+    input                                        ValidM,          // EX/MEM holds a real instruction
+    input                                        TrapPendingM,    // Suppress side effects of a trapping instruction
+    input  priv_mode_t                           DataMode,
+    input  logic            [7:0]                PmpCfg            [PMP_COUNT],
+    input  logic            [PMPADDR_W-1:0]      PmpAddr           [PMP_COUNT],
+    output logic                                 DataExcM,        // Data page or access fault at commit
+    output exc_cause_t                           DataExcCauseM,   // Load/store page or access fault
 
     // ── Translation (Sv32 / Sv39 / Sv48 / Sv57) ───────────────────────────────
-    input vm_mode_t SatpMode,                       // satp.MODE
-    input logic [ASID_W-1:0] SatpAsid,          // satp.ASID
-    input logic [PPN_W-1:0] SatpPpn,            // Root page table
-    input logic MStatusSUM,                         // mstatus.SUM
-    input logic MStatusMXR,                         // mstatus.MXR
-    input logic TLBFlush,                           // SFENCE.VMA or satp MODE change
-    input logic TLBFlushAnyVA,                      // ... every address
-    input logic TLBFlushAnyAsid,                    // ... every ASID, global pages too
-    input logic [VPN_W-1:0] TLBFlushVPN,         // ... else this page (rs1 >> 12)
-    input logic [ASID_W-1:0] TLBFlushAsid,      // ... else this ASID
-    input logic ITLBMissF,                          // Fetch needs a walk
-    input logic [DATA_WIDTH-1:0] VAddrI,            // Its address (PCF)
-    input logic FaultClearI,                        // Fetch side consumed FaultI
-    output logic PTWBusy,                           // Walk in progress or starting: freeze
-    output logic ITLBWaitF,                         // ITLB miss waits for MEM to drain
-    output logic RefillI,                           // Refill the ITLB
-    output logic [VPN_W-1:0] RefillVPN,
-    output logic [PPN_W-1:0] RefillPPN,
-    output logic [2:0] RefillLevel,                 // Page level (0 = 4 KiB)
-    output logic [6:0] RefillFlags,                 // {G, D, A, U, X, W, R}
-    output logic [ASID_W-1:0] RefillAsid,       // ASID of the walk
-    output logic FaultI,                            // Held fetch-side walk fault
-    output logic FaultAccI,                         // ... is an access fault
-    input FenceIM,                                  // Instruction-fetch fence in MEM
-    input signed [DATA_WIDTH-1:0] ALUOutM,          // Address computed by ALU
-    input signed [DATA_WIDTH-1:0] WriteDataM,       // Data to store
-    input [DATA_WIDTH-1:0] PCPlus4M,                // PC+4 from execute
-    input gpr_t RdM,                                // Destination register
-    input logic [2:0] funct3M,                      // Load/store size select
-    input RegWriteM,                               // Register write enable
-    input logic [DATA_WIDTH-1:0] CsrOutM,          // CSR read data
-    input selector_t SelectorM,                    // Write-back data select
-    input MemWriteM,                               // Memory write enable
-    input MemReadM,                                // Memory read enable
-    input AmoM,                                    // A extension instruction
-    input amo_op_t AmoOpM,                         // A extension operation
+    input  vm_mode_t                             SatpMode,        // satp.MODE
+    input  logic            [ASID_W-1:0]         SatpAsid,        // satp.ASID
+    input  logic            [PPN_W-1:0]          SatpPpn,         // Root page table
+    input  logic                                 MStatusSUM,      // mstatus.SUM
+    input  logic                                 MStatusMXR,      // mstatus.MXR
+    input  logic                                 TLBFlush,        // SFENCE.VMA or satp MODE change
+    input  logic                                 TLBFlushAnyVA,   // ... every address
+    input  logic                                 TLBFlushAnyAsid, // ... every ASID, global pages too
+    input  logic            [VPN_W-1:0]          TLBFlushVPN,     // ... else this page (rs1 >> 12)
+    input  logic            [ASID_W-1:0]         TLBFlushAsid,    // ... else this ASID
+    input  logic                                 ITLBMissF,       // Fetch needs a walk
+    input  logic            [DATA_WIDTH-1:0]     VAddrI,          // Its address (PCF)
+    input  logic                                 FaultClearI,     // Fetch side consumed FaultI
+    output logic                                 PTWBusy,         // Walk in progress or starting: freeze
+    output logic                                 ITLBWaitF,       // ITLB miss waits for MEM to drain
+    output logic                                 RefillI,         // Refill the ITLB
+    output logic            [VPN_W-1:0]          RefillVPN,
+    output logic            [PPN_W-1:0]          RefillPPN,
+    output logic            [2:0]                RefillLevel,     // Page level (0 = 4 KiB)
+    output logic            [6:0]                RefillFlags,     // {G, D, A, U, X, W, R}
+    output logic            [ASID_W-1:0]         RefillAsid,      // ASID of the walk
+    output logic                                 FaultI,          // Held fetch-side walk fault
+    output logic                                 FaultAccI,       // ... is an access fault
+    input                                        FenceIM,         // Instruction-fetch fence in MEM
+    input  signed           [DATA_WIDTH-1:0]     ALUOutM,         // Address computed by ALU
+    input  signed           [DATA_WIDTH-1:0]     WriteDataM,      // Data to store
+    input                   [DATA_WIDTH-1:0]     PCPlus4M,        // PC+4 from execute
+    input  gpr_t                                 RdM,             // Destination register
+    input  logic            [2:0]                funct3M,         // Load/store size select
+    input                                        RegWriteM,       // Register write enable
+    input  logic            [DATA_WIDTH-1:0]     CsrOutM,         // CSR read data
+    input  selector_t                            SelectorM,       // Write-back data select
+    input                                        MemWriteM,       // Memory write enable
+    input                                        MemReadM,        // Memory read enable
+    input                                        AmoM,            // A extension instruction
+    input  amo_op_t                              AmoOpM,          // A extension operation
 
     // ── Pipeline control from hazard unit ────────────────────────────────────
-    input FlushW,                                  // Bubble into MEM/WB
-    input StallW,                                  // Hold MEM/WB
+    input                                        FlushW,          // Bubble into MEM/WB
+    input                                        StallW,          // Hold MEM/WB
 
     // ── Instruction-cache maintenance ────────────────────────────────────────
-    input CPUInvalidateDone,
-    output logic CPUInvalidateAll,
-    output logic FenceIBusyM,                       // Hold the fence in MEM
-    output logic FenceIRestartM,                    // Restart fetch at PCPlus4M
+    input                                        CPUInvalidateDone,
+    output logic                                 CPUInvalidateAll,
+    output logic                                 FenceIBusyM,     // Hold the fence in MEM
+    output logic                                 FenceIRestartM,  // Restart fetch at PCPlus4M
 
     // ── FPU inputs from execute stage ─────────────────────────────────────────
-    input fpr_t RdFM,                               // FPR destination
-    input logic OverflowM,                         // FPU overflow flag
-    input logic UnderflowM,                        // FPU underflow flag
-    input logic NaNM,                              // FPU NaN flag
-    input logic InfM,                              // FPU infinity flag
-    input logic ZeroM,                             // FPU zero flag
-    input logic InvalidDivM,                       // Invalid division flag
-    input logic [FLP_WIDTH-1:0] FPUOutM,           // FPU result
-    input move_operation_t MoveOperationM,         // FPU move operation
-    input FPURegWriteM,                             // FPR write enable
+    input  fpr_t                                 RdFM,            // FPR destination
+    input  logic                                 OverflowM,       // FPU overflow flag
+    input  logic                                 UnderflowM,      // FPU underflow flag
+    input  logic                                 NaNM,            // FPU NaN flag
+    input  logic                                 InfM,            // FPU infinity flag
+    input  logic                                 ZeroM,           // FPU zero flag
+    input  logic                                 InvalidDivM,     // Invalid division flag
+    input  logic            [FLP_WIDTH-1:0]      FPUOutM,         // FPU result
+    input  move_operation_t                      MoveOperationM,  // FPU move operation
+    input                                        FPURegWriteM,    // FPR write enable
 
     // ── Outputs to write-back stage ───────────────────────────────────────────
-    output logic ValidW,                                // MEM/WB holds a real instruction
-    output logic signed [DATA_WIDTH-1:0] ReadDataW,    // Loaded data
-    output gpr_t RdW,                                   // Destination register
-    output logic RegWriteW,                             // Register write enable
-    output selector_t SelectorW,                        // Write-back select
-    output logic [DATA_WIDTH-1:0] PCPlus4W,             // PC+4 to WB
-    output logic [DATA_WIDTH-1:0] CsrOutW,             // CSR data to WB
-    output logic signed [DATA_WIDTH-1:0] ALUOutW,     // ALU result to WB
+    output logic                                 ValidW,          // MEM/WB holds a real instruction
+    output logic signed     [DATA_WIDTH-1:0]     ReadDataW,       // Loaded data
+    output gpr_t                                 RdW,             // Destination register
+    output logic                                 RegWriteW,       // Register write enable
+    output selector_t                            SelectorW,       // Write-back select
+    output logic            [DATA_WIDTH-1:0]     PCPlus4W,        // PC+4 to WB
+    output logic            [DATA_WIDTH-1:0]     CsrOutW,         // CSR data to WB
+    output logic signed     [DATA_WIDTH-1:0]     ALUOutW,         // ALU result to WB
 
     // ── FPU outputs to write-back stage ───────────────────────────────────────
-    output fpr_t RdFW,                                  // FPR destination
-    output logic OverflowW,                            // FPU overflow flag
-    output logic UnderflowW,                            // FPU underflow flag
-    output logic NaNW,                                 // FPU NaN flag
-    output logic InfW,                                 // FPU infinity flag
-    output logic ZeroW,                                // FPU zero flag
-    output logic InvalidDivW,                           // Invalid division flag
-    output logic [FLP_WIDTH-1:0] FPUOutW,             // FPU result
-    output move_operation_t MoveOperationW,            // FPU move operation
-    output logic FPURegWriteW,                          // FPR write enable
+    output fpr_t                                 RdFW,            // FPR destination
+    output logic                                 OverflowW,       // FPU overflow flag
+    output logic                                 UnderflowW,      // FPU underflow flag
+    output logic                                 NaNW,            // FPU NaN flag
+    output logic                                 InfW,            // FPU infinity flag
+    output logic                                 ZeroW,           // FPU zero flag
+    output logic                                 InvalidDivW,     // Invalid division flag
+    output logic            [FLP_WIDTH-1:0]      FPUOutW,         // FPU result
+    output move_operation_t                      MoveOperationW,  // FPU move operation
+    output logic                                 FPURegWriteW,    // FPR write enable
 
     // ── AXI4 master interface: write address channel ─────────────────────────
-    output logic [ADDR_WIDTH-1:0] MAWAddr,
-    output logic [7:0]            MAWLen,
-    output logic [CACHE_AXI_SIZE-1:0]   MAWSize,
-    output axi_burst_t            MAWBurst,
-    output logic                  MAWValid,
-    input  logic                  MAWReady,
+    output logic            [ADDR_WIDTH-1:0]     MAWAddr,
+    output logic            [7:0]                MAWLen,
+    output logic            [CACHE_AXI_SIZE-1:0] MAWSize,
+    output axi_burst_t                           MAWBurst,
+    output logic                                 MAWValid,
+    input  logic                                 MAWReady,
 
     // ── AXI4 master interface: write data channel ────────────────────────────
-    output logic [DATA_WIDTH-1:0] MWData,
-    output logic [(DATA_WIDTH/8)-1:0] MWStrb,
-    output logic                  MWLast,
-    output logic                  MWValid,
-    input  logic                  MWReady,
+    output logic            [DATA_WIDTH-1:0]     MWData,
+    output logic            [(DATA_WIDTH/8)-1:0] MWStrb,
+    output logic                                 MWLast,
+    output logic                                 MWValid,
+    input  logic                                 MWReady,
 
     // ── AXI4 master interface: write response channel ────────────────────────
-    output logic                  MBReady,
-    input  axi_resp_t             MBResp,
-    input  logic                  MBValid,
+    output logic                                 MBReady,
+    input  axi_resp_t                            MBResp,
+    input  logic                                 MBValid,
 
     // ── AXI4 master interface: read address channel ──────────────────────────
-    output logic [ADDR_WIDTH-1:0] MARAddr,
-    output logic [7:0]            MARLen,
-    output logic [CACHE_AXI_SIZE-1:0]   MARSize,
-    output axi_burst_t            MARBurst,
-    output logic                  MARValid,
-    input  logic                  MARReady,
+    output logic            [ADDR_WIDTH-1:0]     MARAddr,
+    output logic            [7:0]                MARLen,
+    output logic            [CACHE_AXI_SIZE-1:0] MARSize,
+    output axi_burst_t                           MARBurst,
+    output logic                                 MARValid,
+    input  logic                                 MARReady,
 
     // ── AXI4 master interface: read data channel ─────────────────────────────
-    output logic                  MRReady,
-    input  logic [DATA_WIDTH-1:0] MRRData,
-    input  axi_resp_t             MRRResp,
-    input  logic                  MRRLast,
-    input  logic                  MRRValid,
+    output logic                                 MRReady,
+    input  logic            [DATA_WIDTH-1:0]     MRRData,
+    input  axi_resp_t                            MRRResp,
+    input  logic                                 MRRLast,
+    input  logic                                 MRRValid,
 
     // ── Cache Response Signals ─────────────────────────
-    output logic                 CacheHitM                     // Cache hit signal for stalling logic
+    output logic                                 CacheHitM        // Cache hit signal for stalling logic
 );
 
-    localparam int  PA_W               = (DATA_WIDTH == 64) ? 64 : 34;   // Bare keeps the full XLEN address on RV64
-    localparam int  TLB_PA_W           = PPN_W + 12;   // translated PA: 34 / 56
-    localparam int  PMPPA_W            = PMPADDR_W + 2;   // PMP physical address width: 34 / 56
+    localparam int PA_W       = (DATA_WIDTH == 64) ? 64 : 34; // Bare keeps the full XLEN address on RV64
+    localparam int TLB_PA_W   = PPN_W + 12;                   // translated PA: 34 / 56
+    localparam int PMPPA_W    = PMPADDR_W + 2;                // PMP physical address width: 34 / 56
     localparam int DATA_BYTES = DATA_WIDTH / 8;
     localparam int BYTE_OFF_W = $clog2(DATA_BYTES);
 
@@ -215,55 +215,55 @@ module memory_stage
     logic [DATA_WIDTH-1:0] ShiftedM;            // Loaded word shifted down to byte 0
 
     // ─── Internal wires – A extension ────────────────────────────────────────
-    logic AccessM;                              // M instruction may access memory
-    logic AccessOkM;                            // ... translated, and PMP/RAM checks passed
+    logic AccessM;                                                        // M instruction may access memory
+    logic AccessOkM;                                                      // ... translated, and PMP/RAM checks passed
     logic DataPmpAllow;
-    logic DataPmaExists, DataPmaCacheable, DataPmaWritable, DataPmaAmoOk;   // PMA of the M access / PTE read
+    logic DataPmaExists, DataPmaCacheable, DataPmaWritable, DataPmaAmoOk; // PMA of the M access / PTE read
     logic DataPmaExecutable;
-    logic unused_data_pma;                      // data side never executes
-    logic DataPmaFaultM;                        // M access breaks a PMA rule
+    logic unused_data_pma;                                                // data side never executes
+    logic DataPmaFaultM;                                                  // M access breaks a PMA rule
 
     // ─── Internal wires – translation ────────────────────────────────────────
-    logic MemAccM;                              // Real load/store/AMO that may access memory
-    logic TranslateM;                           // ALUOutM is a virtual address
-    logic DTLBHit, DTLBPageFault, DTLBVAFault, DTLBMissM;
-    logic [TLB_PA_W-1:0] DTLBPAddr;
-    logic [PA_W-1:0] PAddrM;                    // Physical data address
-    logic DataPageM;                            // Data page fault
-    logic PtwFreeM;                             // No memory instruction or FENCE.I in MEM
-    logic PtwReadEn, PtwAddrFault;
-    logic [TLB_PA_W-1:0] PtwAddr;
-    logic RefillD, FaultD, FaultAccD;
-    logic IsLrM, IsScM, IsRmwM;                 // Which atomic is in MEM
-    logic ScOkM;                                // SC holds a matching reservation
-    logic CacheReadEnM, CacheWriteEnM;          // D-cache access of this cycle
-    logic CacheHitC;                            // Raw D-cache hit
-    logic [DATA_WIDTH-1:0] CacheDataC;          // Word returned by the D-cache
-    logic UncachedM;                            // M access goes to the uncached port
-    logic UcReq, UcBusy, UcDone, UcErr;         // Uncached port handshake with MEM
-    logic CacheAxiBusy, CRdOut, CWrOut;         // D-cache AXI transfer pending / in flight
-    logic [DATA_WIDTH-1:0] UcRData;             // Uncached load word (bus byte lanes)
-    logic [2:0] UcSizeM;                        // log2(access bytes)
-    logic RmwReadDoneM;                         // AMO* read half completes
-    logic AtomicDoneNowM;                       // SC / AMO* write completes
-    logic [DATA_WIDTH-1:0] AmoNewM;             // Value an AMO* writes
-    logic [DATA_WIDTH-1:0] StoreSrcM;           // Store data before lane replication
-    logic [DATA_WIDTH-1:0] ResultDataM;         // Value loaded into ReadDataW
-    logic ResValid;                             // Reservation valid
-    logic [PA_W-1:0] ResAddr;                   // Reserved physical address
-    logic AmoWritePhase;                        // AMO* read half done, write next
-    logic AtomicDone;                           // SC / AMO* done, waiting for MEM/WB
-    logic [DATA_WIDTH-1:0] AtomicResult;        // AMO* old value / SC status
+    logic                  MemAccM;                      // Real load/store/AMO that may access memory
+    logic                  TranslateM;                   // ALUOutM is a virtual address
+    logic                  DTLBHit, DTLBPageFault, DTLBVAFault, DTLBMissM;
+    logic [TLB_PA_W-1:0]   DTLBPAddr;
+    logic [PA_W-1:0]       PAddrM;                       // Physical data address
+    logic                  DataPageM;                    // Data page fault
+    logic                  PtwFreeM;                     // No memory instruction or FENCE.I in MEM
+    logic                  PtwReadEn, PtwAddrFault;
+    logic [TLB_PA_W-1:0]   PtwAddr;
+    logic                  RefillD, FaultD, FaultAccD;
+    logic                  IsLrM, IsScM, IsRmwM;         // Which atomic is in MEM
+    logic                  ScOkM;                        // SC holds a matching reservation
+    logic                  CacheReadEnM, CacheWriteEnM;  // D-cache access of this cycle
+    logic                  CacheHitC;                    // Raw D-cache hit
+    logic [DATA_WIDTH-1:0] CacheDataC;                   // Word returned by the D-cache
+    logic                  UncachedM;                    // M access goes to the uncached port
+    logic                  UcReq, UcBusy, UcDone, UcErr; // Uncached port handshake with MEM
+    logic                  CacheAxiBusy, CRdOut, CWrOut; // D-cache AXI transfer pending / in flight
+    logic [DATA_WIDTH-1:0] UcRData;                      // Uncached load word (bus byte lanes)
+    logic [2:0]            UcSizeM;                      // log2(access bytes)
+    logic                  RmwReadDoneM;                 // AMO* read half completes
+    logic                  AtomicDoneNowM;               // SC / AMO* write completes
+    logic [DATA_WIDTH-1:0] AmoNewM;                      // Value an AMO* writes
+    logic [DATA_WIDTH-1:0] StoreSrcM;                    // Store data before lane replication
+    logic [DATA_WIDTH-1:0] ResultDataM;                  // Value loaded into ReadDataW
+    logic                  ResValid;                     // Reservation valid
+    logic [PA_W-1:0]       ResAddr;                      // Reserved physical address
+    logic                  AmoWritePhase;                // AMO* read half done, write next
+    logic                  AtomicDone;                   // SC / AMO* done, waiting for MEM/WB
+    logic [DATA_WIDTH-1:0] AtomicResult;                 // AMO* old value / SC status
 
-    logic [ADDR_WIDTH-1:0] CAWAddr, UAWAddr, CARAddr, UARAddr;
-    logic [7:0] CAWLen, UAWLen, CARLen, UARLen;
+    logic [ADDR_WIDTH-1:0]     CAWAddr, UAWAddr, CARAddr, UARAddr;
+    logic [7:0]                CAWLen, UAWLen, CARLen, UARLen;
     logic [CACHE_AXI_SIZE-1:0] CAWSize, UAWSize, CARSize, UARSize;
     axi_burst_t CAWBurst, UAWBurst, CARBurst, UARBurst;
-    logic CAWValid, UAWValid, CARValid, UARValid;
-    logic [DATA_WIDTH-1:0] CWData, UWData;
+    logic                      CAWValid, UAWValid, CARValid, UARValid;
+    logic [DATA_WIDTH-1:0]     CWData, UWData;
     logic [(DATA_WIDTH/8)-1:0] CWStrb, UWStrb;
-    logic CWLast, UWLast, CWValid, UWValid;
-    logic CBReady, UBReady, CRReady, URReady;
+    logic                      CWLast, UWLast, CWValid, UWValid;
+    logic                      CBReady, UBReady, CRReady, URReady;
 
     fence_state_t FenceState;
     logic CPUFlushAll, CPUFlushDone;
@@ -351,11 +351,11 @@ module memory_stage
 
     // ─── PMP / PMA / D-cache request: the M access, or a PTE read while the walker is busy ─
     logic [PMPPA_W-1:0] PmpPAddrM;
-    logic PmpDoubleM;
+    logic               PmpDoubleM;
     priv_mode_t PmpModeM;
-    logic [PA_W-1:0] PmaPAddrM;
+    logic [PA_W-1:0]       PmaPAddrM;
     logic [ADDR_WIDTH-1:0] CacheAddrC;
-    logic CacheReadEnC;
+    logic                  CacheReadEnC;
 
     always_comb
     begin
@@ -553,8 +553,8 @@ module memory_stage
     begin
         IsLrM = AccessOkM && AmoM && (AmoOpM == AMO_LR); // Load-Reserved instruction
         IsScM = AccessOkM && AmoM && (AmoOpM == AMO_SC); // Store-Conditional instruction
-        IsRmwM = AccessOkM && AmoM && !IsLrM && !IsScM; // Read-Modify-Write AMO* instruction
-        ScOkM = ResValid && (ResAddr == PAddrM);                  // Reservation is on the physical address
+        IsRmwM = AccessOkM && AmoM && !IsLrM && !IsScM;  // Read-Modify-Write AMO* instruction
+        ScOkM = ResValid && (ResAddr == PAddrM);         // Reservation is on the physical address
 
         // AMO* reads first, then writes; a failed SC does not write; nothing
         // touches the cache again once an SC / AMO* is done.

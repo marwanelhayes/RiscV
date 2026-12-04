@@ -20,51 +20,51 @@ import shared_pkg::*;
 module risc_control_unit 
 #(
     parameter int ALU_SUB_CONTROL_WIDTH = 2,
-    parameter int DATA_WIDTH = 32               // XLEN
+    parameter int DATA_WIDTH            = 32 // XLEN
 )
 (
     // ─── Instruction fields ───────────────────────────────────────────────────
-    input opcode_t opcode,           // Opcode field (bits 6:0)
-    input [2:0] funct3,             // Function field 3 (bits 14:12)
-    input [6:0] funct7,            // Function field 7 (bits 31:25)
-    input csr_t CsrOperationD,      // CSR operation type
-    input gpr_t Rs2,               // Source register 2 index
+    input  opcode_t               opcode,               // Opcode field (bits 6:0)
+    input                   [2:0] funct3,               // Function field 3 (bits 14:12)
+    input                   [6:0] funct7,               // Function field 7 (bits 31:25)
+    input  csr_t                  CsrOperationD,        // CSR operation type
+    input  gpr_t                  Rs2,                  // Source register 2 index
 
     // ─── Control signal outputs ───────────────────────────────────────────────
-    output alu_operation_t ALUControlD,  // ALU operation select
-    output logic RegWriteD,              // Combined register write enable
-    output selector_t SelectorD,        // Write-back data select
-    output logic MemWriteD,             // Memory write enable
-    output logic MemReadD,              // Memory read enable
-    output logic BranchD,               // Branch instruction flag
-    output logic ImmediateD,            // I-type immediate present flag
-    output logic UpperD,                // U-type immediate present flag
-    output logic AuipcD,                // Operand A is the PC
-    output logic ALUSrcD,               // ALU operand B select
-    output logic StoreD,                // Store instruction flag
-    output logic CsrAccessD,            // CSR access enable
-    output logic MModeD,                // Machine mode enable
-    output logic JumpD,                 // Jump instruction flag
-    output logic JalrD,                 // Jump target from rs1 (JALR)
-    output logic WordOpD,               // RV64 32-bit operation
-    output logic AmoD,                  // A extension instruction
-    output logic FenceID,               // Instruction-fetch fence
-    output logic IllegaleInstructionD,  // Illegal instruction flag
+    output alu_operation_t        ALUControlD,          // ALU operation select
+    output logic                  RegWriteD,            // Combined register write enable
+    output selector_t             SelectorD,            // Write-back data select
+    output logic                  MemWriteD,            // Memory write enable
+    output logic                  MemReadD,             // Memory read enable
+    output logic                  BranchD,              // Branch instruction flag
+    output logic                  ImmediateD,           // I-type immediate present flag
+    output logic                  UpperD,               // U-type immediate present flag
+    output logic                  AuipcD,               // Operand A is the PC
+    output logic                  ALUSrcD,              // ALU operand B select
+    output logic                  StoreD,               // Store instruction flag
+    output logic                  CsrAccessD,           // CSR access enable
+    output logic                  MModeD,               // Machine mode enable
+    output logic                  JumpD,                // Jump instruction flag
+    output logic                  JalrD,                // Jump target from rs1 (JALR)
+    output logic                  WordOpD,              // RV64 32-bit operation
+    output logic                  AmoD,                 // A extension instruction
+    output logic                  FenceID,              // Instruction-fetch fence
+    output logic                  IllegaleInstructionD, // Illegal instruction flag
 
     // ─── FPU control outputs ──────────────────────────────────────────────────
-    output fpu_operation_t FPUControlD,   // FPU operation type
-    output move_operation_t MoveOperationD, // FPU move operation
-    output logic FPURegWriteD,            // FPR write enable
-    output logic FPUValidD               // Valid FPU operation
+    output fpu_operation_t        FPUControlD,          // FPU operation type
+    output move_operation_t       MoveOperationD,       // FPU move operation
+    output logic                  FPURegWriteD,         // FPR write enable
+    output logic                  FPUValidD             // Valid FPU operation
 );
 
     // ─── Internal wires – control signals ─────────────────────────────────────
-    logic [ALU_SUB_CONTROL_WIDTH-1:0] ALUControl;  // ALU control from decoder
-    logic WriteFromFPU, RegWrite;                  // FPU and integer write enables
-    logic FPUD;                                    // FPU instruction flag
-    logic OpcodeIllegal;                           // Illegal opcode / funct3
-    logic ALUIllegal;                              // Illegal funct3 / funct7 for the ALU
-    logic UsesALUDecoder;                          // R-type, I-type, OP-32, OP-IMM-32
+    logic [ALU_SUB_CONTROL_WIDTH-1:0] ALUControl;             // ALU control from decoder
+    logic                             WriteFromFPU, RegWrite; // FPU and integer write enables
+    logic                             FPUD;                   // FPU instruction flag
+    logic                             OpcodeIllegal;          // Illegal opcode / funct3
+    logic                             ALUIllegal;             // Illegal funct3 / funct7 for the ALU
+    logic                             UsesALUDecoder;         // R-type, I-type, OP-32, OP-IMM-32
 
     // ─── Combined register write enable ───────────────────────────────────────
     always_comb

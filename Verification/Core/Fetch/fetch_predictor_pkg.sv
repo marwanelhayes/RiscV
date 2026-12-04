@@ -46,7 +46,7 @@ package fetch_predictor_pkg;
         bit [MMU_ASID_W-1:0] asid;
         bit [MMU_VPN_W-1:0]  vpn;
         bit [MMU_PPN_W-1:0]  ppn;
-        bit [5:0]            flags;         // {D, A, U, X, W, R}
+        bit [5:0]            flags; // {D, A, U, X, W, R}
     } page_t;
 
     class fetch_predictor extends base_predictor #(fetch_item);
@@ -63,21 +63,21 @@ package fetch_predictor_pkg;
 
         // Reference memory image (binary1.txt of the program directory)
         // One entry per 32-bit instruction (the image format), at any XLEN
-        localparam int DEPTH = (2**(FINAL_ADDR_WIDTH-2));
-        localparam logic [INSTR_WIDTH-1:0] NOP = 32'h00_00_00_13;   // ADDI x0, x0, 0
+        localparam int                     DEPTH = (2**(FINAL_ADDR_WIDTH-2));
+        localparam logic [INSTR_WIDTH-1:0] NOP   = 32'h00_00_00_13; // ADDI x0, x0, 0
         logic [INSTR_WIDTH-1:0] memory [DEPTH];
 
         // Shadow IF/ID register (advanced one cycle behind the emit)
         logic [FINAL_DATA_WIDTH-1:0] q_PCPlus4D;
         logic [INSTR_WIDTH-1:0]      q_InstructionD;
         logic                        q_ValidD;
-        logic                        q_FetchExcD;     // instruction page or access fault
+        logic                        q_FetchExcD; // instruction page or access fault
         exc_cause_t                  q_FetchExcCauseD;
 
         // ITLB model
         page_t itlb [ITLB_ENTRIES];
-        bit    itlb_valid [ITLB_ENTRIES];
-        int    itlb_ptr;
+        bit itlb_valid [ITLB_ENTRIES];
+        int itlb_ptr;
 
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
@@ -178,7 +178,7 @@ package fetch_predictor_pkg;
 
         // ── Emit-before-update reference model ───────────────────────────────
         virtual function void write (fetch_item t);
-            bit          translate, hit, page, exc, vafault;
+            bit                   translate, hit, page, exc, vafault;
             logic [MMU_PPN_W-1:0] ppn;
             page_t       p;
             logic [63:0] pa;

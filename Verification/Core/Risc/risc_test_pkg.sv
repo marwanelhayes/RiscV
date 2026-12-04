@@ -43,10 +43,10 @@ package risc_test_pkg;
             super.new(name,parent);
         endfunction:new
 
-        localparam int MEM_DEPTH = 2**(FINAL_ADDR_WIDTH-2);          // 32-bit instruction words
-        localparam int PROGRAM_EXIT_DRAIN_CYCLES = 64;    // covers a D-cache write-back + refill
+        localparam int MEM_DEPTH                    = 2**(FINAL_ADDR_WIDTH-2); // 32-bit instruction words
+        localparam int PROGRAM_EXIT_DRAIN_CYCLES    = 64;                      // covers a D-cache write-back + refill
         localparam int PROGRAM_SAFETY_MARGIN_CYCLES = 64;
-        localparam int PROGRAM_MAX_CYCLE_FACTOR = 48;      // -v programs loop ~7x their image size
+        localparam int PROGRAM_MAX_CYCLE_FACTOR     = 48;                      // -v programs loop ~7x their image size
 
         //Configuration objects for all pipeline stages
         mem_config MemoryConfiguration;
@@ -67,7 +67,7 @@ package risc_test_pkg;
         virtual risc_interface intf;
         int program_words;
         int wait_cycles;
-        bit drive_irq = 1;      // random interrupt pulses during the program
+        bit drive_irq     = 1; // random interrupt pulses during the program
 
         function void load_program_metadata();
             int file_descriptor;

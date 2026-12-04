@@ -13,15 +13,15 @@ package mem_item_pkg;
     // the top of RAM below the I/O window, which no store reaches. RV32: Sv32 root (level 1) + leaf table. RV64: levels
     // 4..0, so the root of Sv57 / Sv48 / Sv39 is the table of level 4 / 3 / 2 and entry 0 of every
     // table points one level down: a VA whose upper segments are 0 gets the same walk in every mode.
-    localparam int TABLE_LEVELS = (FINAL_DATA_WIDTH == 64) ? 5 : 2;
+    localparam int          TABLE_LEVELS = (FINAL_DATA_WIDTH == 64) ? 5 : 2;
     // The top 4 KiB of RAM is the I/O window of mem_top (PMA): uncached, no AMO / LR / SC, not a
     // place for page tables (PTE reads from I/O fault), so the tables sit one page below it.
-    localparam int IO_PAGES = 1;
-    localparam logic [63:0] IO_LIMIT = 64'd1 << FINAL_ADDR_WIDTH;
-    localparam logic [63:0] IO_BASE  = IO_LIMIT - 64'(IO_PAGES * 4096);
-    localparam logic [33:0] TABLE_PA = (34'd1 << FINAL_ADDR_WIDTH) - 34'((TABLE_LEVELS + IO_PAGES) * 4096);
-    localparam int PTE_BYTES = FINAL_DATA_WIDTH / 8;
-    localparam int CASES = (FINAL_DATA_WIDTH == 64) ? 10 : 7;      // special entries 1..CASES of a table (mem_test)
+    localparam int          IO_PAGES     = 1;
+    localparam logic [63:0] IO_LIMIT     = 64'd1 << FINAL_ADDR_WIDTH;
+    localparam logic [63:0] IO_BASE      = IO_LIMIT - 64'(IO_PAGES * 4096);
+    localparam logic [33:0] TABLE_PA     = (34'd1 << FINAL_ADDR_WIDTH) - 34'((TABLE_LEVELS + IO_PAGES) * 4096);
+    localparam int          PTE_BYTES    = FINAL_DATA_WIDTH / 8;
+    localparam int          CASES        = (FINAL_DATA_WIDTH == 64) ? 10 : 7; // special entries 1..CASES of a table (mem_test)
 
     // Physical page number of the table of a level (0 = leaf table)
     function automatic logic [MMU_PPN_W-1:0] table_ppn (int level);
@@ -92,49 +92,49 @@ package mem_item_pkg;
         // Cache hit response (DUT output). 0 = cache miss, pipeline stalls and
         // the *M inputs are held until the refill completes (CacheHitM == 1).
         logic CacheHitM;
-        logic DataExcM;                  // PMP or RAM access fault (output of the memory stage)
+        logic DataExcM; // PMP or RAM access fault (output of the memory stage)
         exc_cause_t DataExcCauseM;
         logic StallW;
         logic FlushW;
         logic FenceIM;
 
         // ITLB side of the walker: request (driven by the mem_top ITLB stand-in) and answer
-        logic ITLBMissF;
+        logic                        ITLBMissF;
         logic [FINAL_DATA_WIDTH-1:0] VAddrI;
-        logic FaultClearI;
-        logic PTWBusy;
+        logic                        FaultClearI;
+        logic                        PTWBusy;
         // Coverage view of the DTLB / walker (tied by mem_top, never compared)
-        logic DTLBHit;
-        logic DTLBVAFault;
-        logic PtePmpFault;               // PTE read denied by PMP
-        logic IoM, UncachedM, UcDone;    // M access in I/O; goes to the uncached port; port Done
-        logic [2:0] HitLevel;
-        logic [2:0] HitClass;            // 0 none, 1 G page other ASID, 2 G page same ASID, 3 ASID match, 4 VPN only (ASID miss)
-        logic ITLBWaitF;
-        logic RefillI;
-        logic [MMU_VPN_W-1:0] RefillVPN;
-        logic [MMU_PPN_W-1:0] RefillPPN;
-        logic [2:0] RefillLevel;
-        logic [6:0] RefillFlags;         // {G, D, A, U, X, W, R}
-        logic [MMU_ASID_W-1:0] RefillAsid;
-        logic FaultI;
-        logic FaultAccI;
+        logic                        DTLBHit;
+        logic                        DTLBVAFault;
+        logic                        PtePmpFault;            // PTE read denied by PMP
+        logic                        IoM, UncachedM, UcDone; // M access in I/O; goes to the uncached port; port Done
+        logic [2:0]                  HitLevel;
+        logic [2:0]                  HitClass;               // 0 none, 1 G page other ASID, 2 G page same ASID, 3 ASID match, 4 VPN only (ASID miss)
+        logic                        ITLBWaitF;
+        logic                        RefillI;
+        logic [MMU_VPN_W-1:0]        RefillVPN;
+        logic [MMU_PPN_W-1:0]        RefillPPN;
+        logic [2:0]                  RefillLevel;
+        logic [6:0]                  RefillFlags;            // {G, D, A, U, X, W, R}
+        logic [MMU_ASID_W-1:0]       RefillAsid;
+        logic                        FaultI;
+        logic                        FaultAccI;
 
-        logic ValidW;
+        logic                               ValidW;
         logic signed [FINAL_DATA_WIDTH-1:0] ReadDataW;
         gpr_t RdW;
         logic RegWriteW;
         selector_t SelectorW;
-        logic [FINAL_DATA_WIDTH-1:0] PCPlus4W;
-        logic [FINAL_DATA_WIDTH-1:0] CsrOutW;
+        logic        [FINAL_DATA_WIDTH-1:0] PCPlus4W;
+        logic        [FINAL_DATA_WIDTH-1:0] CsrOutW;
         logic signed [FINAL_DATA_WIDTH-1:0] ALUOutW;
         fpr_t RdFW;
-        logic OverflowW;
-        logic UnderflowW;
-        logic NaNW;
-        logic InfW;    
-        logic ZeroW;
-        logic InvalidDivW;
+        logic                       OverflowW;
+        logic                       UnderflowW;
+        logic                       NaNW;
+        logic                       InfW;
+        logic                       ZeroW;
+        logic                       InvalidDivW;
         logic [FINAL_FLP_WIDTH-1:0] FPUOutW;
         move_operation_t MoveOperationW;
         logic FPURegWriteW;

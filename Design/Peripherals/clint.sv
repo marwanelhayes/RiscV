@@ -27,54 +27,54 @@ module clint
 )
 (
     // ─── Clock and reset ──────────────────────────────────────────────────────
-    input  logic                clk,
-    input  logic                rst,            // active low, asynchronous
+    input  logic        clk,
+    input  logic        rst,                    // active low, asynchronous
 
     // ─── APB4 slave port ──────────────────────────────────────────────────────
-    input  logic                PSel,
-    input  logic                PEnable,
-    input  logic                PWrite,
-    input  logic [15:0]         PAddr,          // offset inside the device
-    input  logic [31:0]         PWData,
-    input  logic [3:0]          PStrb,
-    output logic [31:0]         PRData,
-    output logic                PReady,         // always 1 (no wait states)
-    output logic                PSlvErr,        // always 0: unmapped offsets read 0, writes ignored
+    input  logic        PSel,
+    input  logic        PEnable,
+    input  logic        PWrite,
+    input  logic [15:0] PAddr,                  // offset inside the device
+    input  logic [31:0] PWData,
+    input  logic [3:0]  PStrb,
+    output logic [31:0] PRData,
+    output logic        PReady,                 // always 1 (no wait states)
+    output logic        PSlvErr,                // always 0: unmapped offsets read 0, writes ignored
 
     // ─── Interrupts and time ──────────────────────────────────────────────────
-    output logic                MTimerIrq,
-    output logic                MSoftIrq,
-    output logic [63:0]         MTime
+    output logic        MTimerIrq,
+    output logic        MSoftIrq,
+    output logic [63:0] MTime
 );
 
     localparam int OFF_W = 16;
     localparam int DIV_W = (TIMEBASE_DIV > 1) ? $clog2(TIMEBASE_DIV) : 1;
 
     // Word offsets (PAddr[15:2])
-    localparam logic [OFF_W-3:0] MSIP_WORD     = 14'h0000;
-    localparam logic [OFF_W-3:0] MTIMECMP_LO   = 14'h1000;     // 0x4000
-    localparam logic [OFF_W-3:0] MTIMECMP_HI   = 14'h1001;     // 0x4004
-    localparam logic [OFF_W-3:0] MTIME_LO      = 14'h2FFE;     // 0xBFF8
-    localparam logic [OFF_W-3:0] MTIME_HI      = 14'h2FFF;     // 0xBFFC
+    localparam logic [OFF_W-3:0] MSIP_WORD   = 14'h0000;
+    localparam logic [OFF_W-3:0] MTIMECMP_LO = 14'h1000;       // 0x4000
+    localparam logic [OFF_W-3:0] MTIMECMP_HI = 14'h1001;       // 0x4004
+    localparam logic [OFF_W-3:0] MTIME_LO    = 14'h2FFE;       // 0xBFF8
+    localparam logic [OFF_W-3:0] MTIME_HI    = 14'h2FFF;       // 0xBFFC
 
     // ─── Registers ────────────────────────────────────────────────────────────
-    logic              MsipBit;
-    logic [63:0]       TimeCmp;
-    logic [63:0]       TimeCnt;
-    logic [DIV_W-1:0]  DivCnt;                  // clocks since the last tick
+    logic             MsipBit;
+    logic [63:0]      TimeCmp;
+    logic [63:0]      TimeCnt;
+    logic [DIV_W-1:0] DivCnt; // clocks since the last tick
 
     // ─── Bus decode ───────────────────────────────────────────────────────────
-    logic [OFF_W-3:0]  Word;
-    logic              Access;
-    logic              WriteEn;
-    logic              Tick;
-    logic [1:0]        ByteOff;                 // PAddr byte offset inside a word
-    logic [31:0]       TimeCmpLo;               // mtimecmp lo/hi words
-    logic [31:0]       TimeCmpHi;
-    logic [31:0]       TimeCntLo;               // mtime lo/hi words
-    logic [31:0]       TimeCntHi;
-    logic              MsipWr;                  // PWData bit 0: msip
-    logic              MsipStrb;                // PStrb byte 0
+    logic [OFF_W-3:0] Word;
+    logic             Access;
+    logic             WriteEn;
+    logic             Tick;
+    logic [1:0]       ByteOff;                  // PAddr byte offset inside a word
+    logic [31:0]      TimeCmpLo;                // mtimecmp lo/hi words
+    logic [31:0]      TimeCmpHi;
+    logic [31:0]      TimeCntLo;                // mtime lo/hi words
+    logic [31:0]      TimeCntHi;
+    logic             MsipWr;                   // PWData bit 0: msip
+    logic             MsipStrb;                 // PStrb byte 0
 
     always_comb
     begin

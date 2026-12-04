@@ -24,44 +24,44 @@
 import shared_pkg::*;
 
 module risc_fpu #(
-    parameter flp_t PRECISION   = SINGLE,
-    parameter int   STAGES      = 4
+    parameter  flp_t PRECISION = SINGLE,
+    parameter  int   STAGES    = 4,
+    localparam int   WIDTH     = (PRECISION == SINGLE) ? 32 : 64 // FLEN; fixed by PRECISION, not overridable
 )(
     // ─── Clock and reset ───────────────────────────────────────────────────────
-    input  logic clk,                       // Clock signal
-    input  logic rst,                       // Asynchronous reset
+    input  logic                        clk,                                             // Clock signal
+    input  logic                        rst,                                             // Asynchronous reset
 
     // ─── Operand inputs ───────────────────────────────────────────────────────
-    input  logic valid,                      // Operation valid signal
-    input  logic hold,                       // Consumer stalled: keep done/Result until it takes them
-    input  logic [(PRECISION == SINGLE ? 32 : 64)-1:0] InA,  // Operand A
-    input  logic [(PRECISION == SINGLE ? 32 : 64)-1:0] InB,  // Operand B
-    input  fpr_t RdF,                       // Destination FPR index
+    input  logic                        valid,                                           // Operation valid signal
+    input  logic                        hold,                                            // Consumer stalled: keep done/Result until it takes them
+    input  logic            [WIDTH-1:0] InA,                                             // Operand A
+    input  logic            [WIDTH-1:0] InB,                                             // Operand B
+    input  fpr_t                        RdF,                                             // Destination FPR index
 
     // ─── Control inputs ───────────────────────────────────────────────────────
-    input  logic RegWrite,                  // FPR write enable
-    input  round_mode_t round_mode,         // Rounding mode
-    input  fpu_operation_t operation,       // FPU operation type
-    input  move_operation_t MoveOperation,  // GPR/FPR move type
+    input  logic                        RegWrite,                                        // FPR write enable
+    input  round_mode_t                 round_mode,                                      // Rounding mode
+    input  fpu_operation_t              operation,                                       // FPU operation type
+    input  move_operation_t             MoveOperation,                                   // GPR/FPR move type
 
     // ─── Status outputs ─────────────────────────────────────────────────────
-    output logic busy,                       // FPU busy flag
-    output logic done,                       // FPU done flag
-    output logic Overflow, Underflow, NaN, Inf, Zero, InvalidDiv,  // Status flags
+    output logic                        busy,                                            // FPU busy flag
+    output logic                        done,                                            // FPU done flag
+    output logic                        Overflow, Underflow, NaN, Inf, Zero, InvalidDiv, // Status flags
 
     // ─── Result outputs ─────────────────────────────────────────────────────
-    output logic [(PRECISION == SINGLE ? 32 : 64)-1:0] Result,  // Result
-    output fpr_t RdFOut,                    // Destination FPR index (output)
-    output logic RegWriteOut,               // FPR write enable (output)
-    output move_operation_t MoveOperationOut // Move operation (output)
+    output logic            [WIDTH-1:0] Result,                                          // Result
+    output fpr_t                        RdFOut,                                          // Destination FPR index (output)
+    output logic                        RegWriteOut,                                     // FPR write enable (output)
+    output move_operation_t             MoveOperationOut                                 // Move operation (output)
 );
 
 
-    localparam int  WIDTH       = (PRECISION == SINGLE) ? 32 : 64;
-    localparam int EXP_BITS     = (PRECISION == SINGLE) ? 8  : 11;
-    localparam int FRAC_BITS    = (PRECISION == SINGLE) ? 23 : 52;
-    localparam int BIAS         = (PRECISION == SINGLE) ? 127: 1023;
-    localparam int WIDTHBITS    = $clog2(WIDTH);
+    localparam int               EXP_BITS     = (PRECISION == SINGLE) ? 8  : 11;
+    localparam int               FRAC_BITS    = (PRECISION == SINGLE) ? 23 : 52;
+    localparam int               BIAS         = (PRECISION == SINGLE) ? 127: 1023;
+    localparam int               WIDTHBITS    = $clog2(WIDTH);
     localparam logic [WIDTH-1:0] CanonicalNaN = {1'b0, {EXP_BITS{1'b1}}, 1'b1, {(FRAC_BITS-1){1'b0}}};
 
     // ─── Internal wires – operand routing ──────────────────────────────────
@@ -79,24 +79,24 @@ module risc_fpu #(
     logic UseDiv;
     logic UseSqrt;
 
-    logic OverflowAddSub, UnderflowAddSub, NaNAddSub, InfAddSub, ZeroAddSub;
-    logic OverflowMul, UnderflowMul, NaNMul, InfMul, ZeroMul;
-    logic OverflowDiv, UnderflowDiv, NaNDiv, InfDiv, ZeroDiv;
-    logic InfSqrt, NanSqrt, ZeroSqrt;
-    logic Subnormal,InvalidDivActual;
-    logic AddSubBusy, AddSubDone;
-    logic MulBusy, MulDone;
-    logic DivBusy, DivDone;
-    logic SqrtBusy, SqrtDone;
-    logic req_valid_reg, req_accept, req_complete, req_uses_module, modules_busy;
-    logic done_reg;
-    logic Overflow_reg, Underflow_reg, NaN_reg, Inf_reg, Zero_reg, InvalidDiv_reg;
-    logic Overflow_selected, Underflow_selected, NaN_selected, Inf_selected, Zero_selected, InvalidDiv_selected;
-    logic ClassNaN, ClassInf, ClassZero;
-    logic ANaN, BNaN;                       // Operand is a NaN (FMIN/FMAX and compares)
-    logic ASign, BSign;                     // IEEE 754 Sign of the operands
-    logic [EXP_BITS-1:0] AExponent, BExponent;   // IEEE 754 Exponent of the operands
-    logic [FRAC_BITS-1:0] AFraction, BFraction;  // IEEE 754 trailing significand (Mantissa) of the operands
+    logic                 OverflowAddSub, UnderflowAddSub, NaNAddSub, InfAddSub, ZeroAddSub;
+    logic                 OverflowMul, UnderflowMul, NaNMul, InfMul, ZeroMul;
+    logic                 OverflowDiv, UnderflowDiv, NaNDiv, InfDiv, ZeroDiv;
+    logic                 InfSqrt, NanSqrt, ZeroSqrt;
+    logic                 Subnormal,InvalidDivActual;
+    logic                 AddSubBusy, AddSubDone;
+    logic                 MulBusy, MulDone;
+    logic                 DivBusy, DivDone;
+    logic                 SqrtBusy, SqrtDone;
+    logic                 req_valid_reg, req_accept, req_complete, req_uses_module, modules_busy;
+    logic                 done_reg;
+    logic                 Overflow_reg, Underflow_reg, NaN_reg, Inf_reg, Zero_reg, InvalidDiv_reg;
+    logic                 Overflow_selected, Underflow_selected, NaN_selected, Inf_selected, Zero_selected, InvalidDiv_selected;
+    logic                 ClassNaN, ClassInf, ClassZero;
+    logic                 ANaN, BNaN;           // Operand is a NaN (FMIN/FMAX and compares)
+    logic                 ASign, BSign;         // IEEE 754 Sign of the operands
+    logic [EXP_BITS-1:0]  AExponent, BExponent; // IEEE 754 Exponent of the operands
+    logic [FRAC_BITS-1:0] AFraction, BFraction; // IEEE 754 trailing significand (Mantissa) of the operands
     round_mode_t round_mode_reg;
     fpu_operation_t operation_reg;
     fpr_t RdF_reg;
@@ -109,22 +109,22 @@ module risc_fpu #(
     // min (0 for the unsigned form).
     function automatic logic [WIDTH-1:0] FloatToInt 
     (
-        input  logic [WIDTH-1:0] float_in,
-        input  logic SignOrUnsign,          // 1 = signed (FCVT.W.S), 0 = unsigned
-        input round_mode_t round
+        input logic        [WIDTH-1:0] float_in,
+        input logic                    SignOrUnsign, // 1 = signed (FCVT.W.S), 0 = unsigned
+        input round_mode_t             round
     );
-        logic sign;
-        logic [EXP_BITS-1:0] exponent;
+        logic                 sign;
+        logic [EXP_BITS-1:0]  exponent;
         logic [FRAC_BITS-1:0] fraction;
-        logic [FRAC_BITS:0] mantissa;       // Including hidden bit
-        int exp_unbiased;
-        int shift;
-        logic [32:0] magnitude;             // Rounded |value|, one carry bit
-        logic guard_bit;
-        logic sticky_bit;
-        logic round_increment;
-        logic nan;
-        logic inf;
+        logic [FRAC_BITS:0]   mantissa;     // Including hidden bit
+        int                   exp_unbiased;
+        int                   shift;
+        logic [32:0]          magnitude;    // Rounded |value|, one carry bit
+        logic                 guard_bit;
+        logic                 sticky_bit;
+        logic                 round_increment;
+        logic                 nan;
+        logic                 inf;
 
         sign     = float_in[WIDTH-1];
         exponent = float_in[WIDTH-2 -: EXP_BITS];
@@ -209,19 +209,19 @@ module risc_fpu #(
     // guard/sticky bits in the requested mode.
     function automatic logic [WIDTH-1:0] IntToFloat
     (
-        input  logic [WIDTH-1:0] int_in,
-        input  logic SignOrUnsign,          // 1 = signed (FCVT.S.W), 0 = unsigned
-        input  round_mode_t round
+        input logic        [WIDTH-1:0] int_in,
+        input logic                    SignOrUnsign, // 1 = signed (FCVT.S.W), 0 = unsigned
+        input round_mode_t             round
     );
-        logic sign;
-        logic [31:0] abs_val;
-        logic [EXP_BITS-1:0] exponent;
-        logic [FRAC_BITS+1:0] significand;  // Hidden bit + fraction + carry
-        int msb_index;
-        int shift;
-        logic guard_bit;
-        logic sticky_bit;
-        logic round_increment;
+        logic                 sign;
+        logic [31:0]          abs_val;
+        logic [EXP_BITS-1:0]  exponent;
+        logic [FRAC_BITS+1:0] significand; // Hidden bit + fraction + carry
+        int                   msb_index;
+        int                   shift;
+        logic                 guard_bit;
+        logic                 sticky_bit;
+        logic                 round_increment;
 
         sign    = SignOrUnsign && int_in[31];
         if(sign)
@@ -291,11 +291,11 @@ module risc_fpu #(
     // Classification function that returns 4-bit encoded status
     // Bit 3: is_subnormal, Bit 2: is_nan, Bit 1: is_infinity, Bit 0: is_zero
     function automatic logic [3:0] classify_value(
-        input logic [EXP_BITS-1:0] exp,
+        input logic [EXP_BITS-1:0]  exp,
         input logic [FRAC_BITS-1:0] frac
     );
         logic [3:0] classification;
-        classification[0] = (exp == 0) && (frac == 0);                              // is_zero
+        classification[0] = (exp == 0) && (frac == 0);                             // is_zero
         classification[1] = (exp == {EXP_BITS{1'b1}}) && (frac == 0);              // is_infinity
         classification[2] = (exp == {EXP_BITS{1'b1}}) && (frac != 0);              // is_nan
         classification[3] = (exp == 0) && (frac != 0);                             // is_subnormal

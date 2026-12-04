@@ -223,7 +223,7 @@ module fetch_top
     // 1-4 cycles with a one-cycle refill for PCF's page, or with a walk fault
     // held until FaultClearI (ptw.sv: a new fault wins over the clear)
     int unsigned WalkWait;
-    int unsigned WalkLevel;     // page level of the next refill: half 4 KiB, the rest a superpage of the mode
+    int unsigned WalkLevel; // page level of the next refill: half 4 KiB, the rest a superpage of the mode
     always @(posedge clk)
         WalkLevel <= $urandom_range(0, 1) ? 0 : $urandom_range(0, vm_levels(intf.SatpMode) - 1);
     always_ff @(posedge clk or negedge intf.rst)

@@ -272,7 +272,7 @@ module risc_top
     bind tlb tlb_sva #(.ENTRIES(ENTRIES)) TlbSva (.*);           // ITLB and DTLB
     bind ptw ptw_sva PtwSva (.*);
     bind pmp pmp_sva #(.ENTRIES(ENTRIES)) PmpSva (.*);           // fetch and data/PTE PMP
-    bind axi_arbiter axi_arbiter_sva ArbiterSva (.*);                 // one transaction at a time
+    bind axi_arbiter axi_arbiter_sva ArbiterSva (.*);            // one transaction at a time
     bind axi_arbiter AXI_Assertions #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) CoreAxiProtocol (.*);   // core master port
     bind cache cache_sva #(.DATA_WIDTH(DATA_WIDTH), .ADDR_WIDTH(ADDR_WIDTH), .TOTAL_LINES(TOTAL_LINES), .WAY(WAY), .LINE_WORDS(LINE_WORDS)) CacheSva (.*);
 
@@ -312,7 +312,7 @@ module risc_top
     begin
         localparam int PER_WORD = FINAL_DATA_WIDTH / INSTR_WIDTH;
         bit [INSTR_WIDTH-1:0] image [2**(FINAL_ADDR_WIDTH-2)];
-        int fd;
+        int                   fd;
         #1;
         $readmemb(tb_base_pkg::program_file("binary1.txt"), image);
         foreach (image[i])

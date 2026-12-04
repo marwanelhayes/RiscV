@@ -14,37 +14,37 @@ import shared_pkg::*;
 module opcode_decoder 
 #(
     parameter int ALU_SUB_CONTROL_WIDTH = 2,
-    parameter int DATA_WIDTH = 32   // XLEN: RV64-only opcodes are illegal at 32
+    parameter int DATA_WIDTH            = 32 // XLEN: RV64-only opcodes are illegal at 32
 )
 (
     // ─── Instruction input ───────────────────────────────────────────────────
-    input opcode_t opcode,           // Opcode field
-    input [2:0] funct3,              // Function field 3 (size / variant)
-    input amo_op_t funct5,           // AMO function field (bits 31:27)
-    input gpr_t Rs2,                 // rs2 field (must be x0 for LR)
-    input csr_t CsrOperation,        // CSR operation type
+    input  opcode_t                               opcode,              // Opcode field
+    input             [2:0]                       funct3,              // Function field 3 (size / variant)
+    input  amo_op_t                               funct5,              // AMO function field (bits 31:27)
+    input  gpr_t                                  Rs2,                 // rs2 field (must be x0 for LR)
+    input  csr_t                                  CsrOperation,        // CSR operation type
 
     // ─── Control signal outputs ───────────────────────────────────────────────
-    output logic [ALU_SUB_CONTROL_WIDTH-1:0] ALUControl,  // ALU operation
-    output logic Jump,              // Jump instruction flag
-    output logic Jalr,              // Jump target comes from rs1 (JALR)
-    output logic Branch,            // Branch instruction flag
-    output logic Immediate,         // I-type immediate present flag
-    output logic Upper,             // U-type immediate present flag (LUI/AUIPC)
-    output logic Auipc,             // Operand A is the PC (AUIPC)
-    output logic MemWrite,          // Memory write enable
-    output logic MemRead,           // Memory read enable (loads)
-    output selector_t Selector,     // Write-back data select
-    output logic ALUSrc,            // ALU operand B select
-    output logic CsrAccess,         // CSR access enable
-    output logic RegWrite,          // Register write enable
-    output logic Store,             // Store instruction flag
-    output logic WordOp,            // RV64 32-bit operation (OP-IMM-32 / OP-32)
-    output logic Amo,               // A extension instruction (LR, SC, AMO*)
-    output logic FenceI,            // Instruction-fetch fence
-    output logic MMode,             // Machine mode flag
-    output logic IllegaleInstruction,  // Illegal instruction flag
-    output logic FPU                // FPU instruction flag
+    output logic      [ALU_SUB_CONTROL_WIDTH-1:0] ALUControl,          // ALU operation
+    output logic                                  Jump,                // Jump instruction flag
+    output logic                                  Jalr,                // Jump target comes from rs1 (JALR)
+    output logic                                  Branch,              // Branch instruction flag
+    output logic                                  Immediate,           // I-type immediate present flag
+    output logic                                  Upper,               // U-type immediate present flag (LUI/AUIPC)
+    output logic                                  Auipc,               // Operand A is the PC (AUIPC)
+    output logic                                  MemWrite,            // Memory write enable
+    output logic                                  MemRead,             // Memory read enable (loads)
+    output selector_t                             Selector,            // Write-back data select
+    output logic                                  ALUSrc,              // ALU operand B select
+    output logic                                  CsrAccess,           // CSR access enable
+    output logic                                  RegWrite,            // Register write enable
+    output logic                                  Store,               // Store instruction flag
+    output logic                                  WordOp,              // RV64 32-bit operation (OP-IMM-32 / OP-32)
+    output logic                                  Amo,                 // A extension instruction (LR, SC, AMO*)
+    output logic                                  FenceI,              // Instruction-fetch fence
+    output logic                                  MMode,               // Machine mode flag
+    output logic                                  IllegaleInstruction, // Illegal instruction flag
+    output logic                                  FPU                  // FPU instruction flag
 );
 
     localparam bit IS_RV64 = (DATA_WIDTH == 64);

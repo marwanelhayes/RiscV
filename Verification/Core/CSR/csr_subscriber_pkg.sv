@@ -62,6 +62,7 @@ package csr_subscriber_pkg;
                 bins counter_idx[] = {mcycle, minstret, mcycleh, minstreth, cycle, instret, cycleh, instreth, time_csr, timeh_csr};
                 bins umode_idx[]   = {mcounteren, menvcfg, menvcfgh};
                 bins id_idx[]      = {mvendorid, marchid, mimpid, mhartid};
+                bins trig_idx[]    = {tselect, tdata1, tdata2, tdata3, tinfo};   // Sdtrig, zero triggers: read 0
                 bins hpm_idx       = {[12'hB03:12'hB1F], [12'h323:12'h33F]};
                 bins unknown_idx   = default;
             }

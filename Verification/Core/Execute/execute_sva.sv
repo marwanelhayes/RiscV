@@ -12,21 +12,21 @@ import uvm_pkg::*;
 import shared_pkg::*;
 
 module execute_sva (
-    input logic clk, rst,
-    input logic StallE, StallM, FlushM,
-    input logic ValidE, ValidM, PCSrcE, TrapIsSet,
-    input gpr_t RdE, RdM,
-    input logic RegWriteE, RegWriteM, MemWriteE, MemWriteM, MemReadE, MemReadM, FPURegWriteM,
-    input logic [FINAL_DATA_WIDTH-1:0] ResultE, ALUOutM,
+    input logic                              clk, rst,
+    input logic                              StallE, StallM, FlushM,
+    input logic                              ValidE, ValidM, PCSrcE, TrapIsSet,
+    input gpr_t                              RdE, RdM,
+    input logic                              RegWriteE, RegWriteM, MemWriteE, MemWriteM, MemReadE, MemReadM, FPURegWriteM,
+    input logic       [FINAL_DATA_WIDTH-1:0] ResultE, ALUOutM,
 
     // ── A extension ─────────────────────────────────────────────────────────────
-    input logic AmoE, AmoM, IllegaleInstructionE,
-    input amo_op_t AmoOpE, AmoOpM,
-    input logic [2:0] funct3E,
-    input logic [FINAL_DATA_WIDTH-1:0] AddressE,
-    input logic ExcValidE, ExcValidM, CsrAccessM, MRetM, SRetM, WfiM,
-    input exc_cause_t ExcCauseE,
-    input logic FpuIssue, DivIssue
+    input logic                              AmoE, AmoM, IllegaleInstructionE,
+    input amo_op_t                           AmoOpE, AmoOpM,
+    input logic       [2:0]                  funct3E,
+    input logic       [FINAL_DATA_WIDTH-1:0] AddressE,
+    input logic                              ExcValidE, ExcValidM, CsrAccessM, MRetM, SRetM, WfiM,
+    input exc_cause_t                        ExcCauseE,
+    input logic                              FpuIssue, DivIssue
 );
     logic AmoMisalignedE;   // .W needs 4-byte, .D 8-byte alignment
     assign AmoMisalignedE = (load_store_t'(funct3E) == D) ? (|AddressE[2:0]) : (|AddressE[1:0]);

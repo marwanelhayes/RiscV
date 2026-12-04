@@ -18,21 +18,21 @@ interface plic_interface (input bit clk);
     localparam CLK = (CLK_PERIOD/5.0);
 
     // ─── DUT inputs ───────────────────────────────────────────────────────────
-    logic                       rst;
-    logic                       PSel;
-    logic                       PEnable;
-    logic                       PWrite;
-    logic [PLIC_OFF_W-1:0]      PAddr;
-    logic [31:0]                PWData;
-    logic [3:0]                 PStrb;
-    logic [PLIC_SOURCES:1]      IrqSources;
+    logic                  rst;
+    logic                  PSel;
+    logic                  PEnable;
+    logic                  PWrite;
+    logic [PLIC_OFF_W-1:0] PAddr;
+    logic [31:0]           PWData;
+    logic [3:0]            PStrb;
+    logic [PLIC_SOURCES:1] IrqSources;
 
     // ─── DUT outputs ──────────────────────────────────────────────────────────
-    logic [31:0]                PRData;
-    logic                       PReady;
-    logic                       PSlvErr;
-    logic                       MExtIrq;
-    logic                       SExtIrq;
+    logic [31:0] PRData;
+    logic        PReady;
+    logic        PSlvErr;
+    logic        MExtIrq;
+    logic        SExtIrq;
 
     clocking mck @(posedge clk);
         default input #1step output #CLK;

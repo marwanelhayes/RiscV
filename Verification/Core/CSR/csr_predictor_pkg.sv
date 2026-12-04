@@ -38,14 +38,14 @@ package csr_predictor_pkg;
 
         `uvm_component_utils(csr_predictor)
 
-        localparam int XL = FINAL_DATA_WIDTH;
-        localparam int S_SRC[3] = '{1, 5, 9};           // SSI, STI, SEI
+        localparam int XL    = FINAL_DATA_WIDTH;
+        localparam int S_SRC [3] = '{1, 5, 9}; // SSI, STI, SEI
         typedef logic [XL-1:0] x_t;
 
         // ── B3 coverage (model state at the cycle the item is sampled) ──────
         covergroup priv_cg with function sample(logic [1:0] mode, bit csr, csr_index_t idx, bit exists,
                                                 logic [2:0] cen, bit trap, bit intr, int code,
-                                                bit wfi, bit tw, int wake);
+                                                bit         wfi, bit tw, int wake);
             mode_cp:    coverpoint mode { bins u = {2'b00}; bins s = {2'b01}; bins m = {2'b11}; }
             csr_lvl_cp: coverpoint idx[9:8] iff(csr) { bins lvl[] = {[0:3]}; }
             exists_cp:  coverpoint exists iff(csr) { bins no = {0}; bins yes = {1}; }
@@ -358,11 +358,11 @@ package csr_predictor_pkg;
             csr_item exp;
             x_t rv, src, wv, base, rmw, tvec;
             logic [63:0] w64;
-            logic [3:0] wr_mode;
-            bit satp_wr, mode_ok, mode_change, asid_zero, asid_ones;
-            bit exists, legal, illegal, irq, exc, trap_taken, mret_taken, sret_taken, to_s, wr, minstret_written, wake;
-            int code, irq_code;
-            logic [1:0] priv;
+            logic [3:0]  wr_mode;
+            bit          satp_wr, mode_ok, mode_change, asid_zero, asid_ones;
+            bit          exists, legal, illegal, irq, exc, trap_taken, mret_taken, sret_taken, to_s, wr, minstret_written, wake;
+            int          code, irq_code;
+            logic [1:0]  priv;
             iss_commit_t dummy;
 
             if(!t.rst)

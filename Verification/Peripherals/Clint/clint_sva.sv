@@ -20,18 +20,18 @@ import uvm_pkg::*;
 
 module clint_sva #(parameter int TIMEBASE_DIV = SOC_TIMEBASE_DIV)
 (
-    input logic         clk,
-    input logic         rst,
-    input logic         PSel, PEnable, PWrite,
-    input logic [15:0]  PAddr,
-    input logic [31:0]  PWData,
-    input logic [3:0]   PStrb,
-    input logic [31:0]  PRData,
-    input logic         PReady, PSlvErr,
-    input logic         MTimerIrq, MSoftIrq,
-    input logic         MsipBit,
-    input logic [63:0]  TimeCmp,
-    input logic [63:0]  TimeCnt
+    input logic        clk,
+    input logic        rst,
+    input logic        PSel, PEnable, PWrite,
+    input logic [15:0] PAddr,
+    input logic [31:0] PWData,
+    input logic [3:0]  PStrb,
+    input logic [31:0] PRData,
+    input logic        PReady, PSlvErr,
+    input logic        MTimerIrq, MSoftIrq,
+    input logic        MsipBit,
+    input logic [63:0] TimeCmp,
+    input logic [63:0] TimeCnt
 );
     default clocking @(posedge clk);
     endclocking

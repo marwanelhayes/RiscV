@@ -12,24 +12,24 @@ import shared_pkg::*;
 
 module risc_mem
 #(
-    parameter int DATA_WIDTH = 32,   // XLEN
+    parameter int DATA_WIDTH = 32,  // XLEN
     parameter int ADDR_WIDTH = 5    // 32 registers
 ) 
 (
     // ─── Clock and reset ───────────────────────────────────────────────────────
-    input clk,
-    input rst,
+    input                                clk,
+    input                                rst,
 
     // ─── Register file interface ────────────────────────────────────────────
-    input gpr_t Rs1,                        // Read address 1
-    input gpr_t Rs2,                        // Read address 2
-    input gpr_t Rd,                         // Write address
-    input signed [DATA_WIDTH-1:0] WData,   // Write data
-    input WE,                               // Write enable
+    input  gpr_t                         Rs1,   // Read address 1
+    input  gpr_t                         Rs2,   // Read address 2
+    input  gpr_t                         Rd,    // Write address
+    input  signed       [DATA_WIDTH-1:0] WData, // Write data
+    input                                WE,    // Write enable
 
     // ─── Read data outputs ───────────────────────────────────────────────────
-    output logic signed [DATA_WIDTH-1:0] RD1,    // Read data port 1
-    output logic signed [DATA_WIDTH-1:0] RD2     // Read data port 2
+    output logic signed [DATA_WIDTH-1:0] RD1,   // Read data port 1
+    output logic signed [DATA_WIDTH-1:0] RD2    // Read data port 2
 );
     // ─── Internal parameters ─────────────────────────────────────────────────
     localparam int DEPTH = 2**ADDR_WIDTH;   // 32 registers

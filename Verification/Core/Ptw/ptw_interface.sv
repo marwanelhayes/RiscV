@@ -24,30 +24,30 @@ interface ptw_interface
     logic rst;
 
     // Requests: the driver holds ReqIh/ReqDh, the TLB drops them on refill or fault
-    logic ReqIh, ReqDh;
-    logic ReqI, ReqD;
+    logic                        ReqIh, ReqDh;
+    logic                        ReqI, ReqD;
     logic [FINAL_DATA_WIDTH-1:0] VAddrI, VAddrD;
     vm_mode_t SatpMode;
-    logic [MMU_PPN_W-1:0] SatpPpn;
+    logic [MMU_PPN_W-1:0]  SatpPpn;
     logic [MMU_ASID_W-1:0] SatpAsid;
-    logic FaultClearI, FaultClearD;
+    logic                  FaultClearI, FaultClearD;
 
     // D-cache port (memory side)
-    logic PtwReadEn;
-    logic [MMU_PA_W-1:0] PtwAddr;
-    logic PtwAddrFault;
-    logic PtwReadDone;
+    logic                        PtwReadEn;
+    logic [MMU_PA_W-1:0]         PtwAddr;
+    logic                        PtwAddrFault;
+    logic                        PtwReadDone;
     logic [FINAL_DATA_WIDTH-1:0] PtwReadData;
 
     // Walker outputs
-    logic RefillI, RefillD;
-    logic [MMU_VPN_W-1:0] RefillVPN;
-    logic [MMU_PPN_W-1:0] RefillPPN;
-    logic [2:0] RefillLevel;
-    logic [6:0] RefillFlags;
+    logic                  RefillI, RefillD;
+    logic [MMU_VPN_W-1:0]  RefillVPN;
+    logic [MMU_PPN_W-1:0]  RefillPPN;
+    logic [2:0]            RefillLevel;
+    logic [6:0]            RefillFlags;
     logic [MMU_ASID_W-1:0] RefillAsid;
-    logic FaultI, FaultAccI, FaultD, FaultAccD;
-    logic PTWBusy;
+    logic                  FaultI, FaultAccI, FaultD, FaultAccD;
+    logic                  PTWBusy;
 
     // Memory image, current item, latency and walk counter
     pte_mem_t mem;
@@ -117,11 +117,11 @@ interface ptw_interface
         output SatpAsid;
         output FaultClearI;
         output FaultClearD;
-        input RefillI;
-        input RefillD;
-        input FaultI;
-        input FaultD;
-        input PTWBusy;
+        input  RefillI;
+        input  RefillD;
+        input  FaultI;
+        input  FaultD;
+        input  PTWBusy;
     endclocking:mck
 
     clocking pck @(posedge clk);

@@ -10,13 +10,13 @@ import pmp_item_pkg::*;
 interface pmp_interface (input bit clk);
 
     logic [PMP_PA_W-1:0] PAddr;
-    logic Double, IsFetch, IsStore;
+    logic                Double, IsFetch, IsStore;
     priv_mode_t Mode;
-    logic [7:0] PmpCfg [PMP_ENTRIES];
+    logic [7:0]            PmpCfg  [PMP_ENTRIES];
     logic [PMP_ADDR_W-1:0] PmpAddr [PMP_ENTRIES];
-    logic Allow;
-    int Winner;
-    bit Partial;
+    logic                  Allow;
+    int                    Winner;
+    bit                    Partial;
 
     task initialize;
         PAddr = '0;

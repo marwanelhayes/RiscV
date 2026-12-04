@@ -19,7 +19,7 @@ package soc_test_pkg;
     import tb_base_pkg::*;
 
     localparam int SOC_TIMEOUT_CYCLES = 500000;
-    localparam int SOC_DRAIN_CYCLES   = 64;     // the finisher store commits, any TX byte lands
+    localparam int SOC_DRAIN_CYCLES   = 64; // the finisher store commits, any TX byte lands
 
     // === soc_test: run one SoC program to its finisher write ===
     class soc_test extends uvm_test;
@@ -58,9 +58,9 @@ package soc_test_pkg;
 
         // RX injection: "<delay> <hex byte>" per line; other lines (blank, #) are skipped
         task uart_rx (string path);
-            int    fd;
-            int    delay;
-            int    value;
+            int fd;
+            int delay;
+            int value;
             string line;
             fd = $fopen(path, "r");
             if(fd == 0)
@@ -93,8 +93,8 @@ package soc_test_pkg;
             string    rx_file;
             string    expect_file;
             string    expected;
-            bit       finished;
-            int       fd;
+            bit finished;
+            int fd;
 
             phase.raise_objection(this);
             log_fd = $fopen("uart.log", "w");

@@ -31,24 +31,24 @@ module plic
 )
 (
     // ─── Clock and reset ──────────────────────────────────────────────────────
-    input  logic                clk,
-    input  logic                rst,            // active low, asynchronous
+    input  logic             clk,
+    input  logic             rst,               // active low, asynchronous
 
     // ─── APB4 slave port ──────────────────────────────────────────────────────
-    input  logic                PSel,
-    input  logic                PEnable,
-    input  logic                PWrite,
-    input  logic [OFF_W-1:0]    PAddr,          // offset inside the device
-    input  logic [31:0]         PWData,
-    input  logic [3:0]          PStrb,
-    output logic [31:0]         PRData,
-    output logic                PReady,         // always 1 (no wait states)
-    output logic                PSlvErr,        // always 0: unmapped offsets read 0, writes ignored
+    input  logic             PSel,
+    input  logic             PEnable,
+    input  logic             PWrite,
+    input  logic [OFF_W-1:0] PAddr,             // offset inside the device
+    input  logic [31:0]      PWData,
+    input  logic [3:0]       PStrb,
+    output logic [31:0]      PRData,
+    output logic             PReady,            // always 1 (no wait states)
+    output logic             PSlvErr,           // always 0: unmapped offsets read 0, writes ignored
 
     // ─── Interrupt lines ──────────────────────────────────────────────────────
-    input  logic [SOURCES:1]    IrqSources,     // device lines, level sensitive
-    output logic                MExtIrq,        // context 0
-    output logic                SExtIrq         // context 1
+    input  logic [SOURCES:1] IrqSources,        // device lines, level sensitive
+    output logic             MExtIrq,           // context 0
+    output logic             SExtIrq            // context 1
 );
 
     localparam int ID_W          = $clog2(SOURCES + 1);
@@ -69,19 +69,19 @@ module plic
     logic [PRIO_W-1:0] Prio      [1:SOURCES];
 
     // ─── APB decode ───────────────────────────────────────────────────────────
-    logic [OFF_W-3:0]   WordIdx;                // PAddr word index
-    logic [1:0]         ByteOff;                // PAddr byte offset inside a word
+    logic [OFF_W-3:0]      WordIdx;             // PAddr word index
+    logic [1:0]            ByteOff;             // PAddr byte offset inside a word
     logic [OFF_W-ID_W-3:0] PrioHigh;            // PAddr bits above a priority register ID
-    logic [OFF_W-1:0]   WordAddr;               // word-aligned offset
-    logic [ID_W-1:0]    PrioIdx;                // source ID of a priority access
-    logic               PrioRegion;             // offset 0x00 .. 0x7C
-    logic               Access;                 // APB access phase
-    logic               WriteAccess;
-    logic               ReadAccess;
-    logic               PendingHit;
-    logic [CTX-1:0]     EnableHit;
-    logic [CTX-1:0]     ThresholdHit;
-    logic [CTX-1:0]     ClaimHit;
+    logic [OFF_W-1:0]      WordAddr;            // word-aligned offset
+    logic [ID_W-1:0]       PrioIdx;             // source ID of a priority access
+    logic                  PrioRegion;          // offset 0x00 .. 0x7C
+    logic                  Access;              // APB access phase
+    logic                  WriteAccess;
+    logic                  ReadAccess;
+    logic                  PendingHit;
+    logic [CTX-1:0]        EnableHit;
+    logic [CTX-1:0]        ThresholdHit;
+    logic [CTX-1:0]        ClaimHit;
 
     always_comb
     begin
@@ -121,7 +121,7 @@ module plic
     endfunction
 
     // ─── Claim and notification ───────────────────────────────────────────────
-    logic [ID_W-1:0]   ClaimId [CTX];           // what a claim read returns
+    logic [ID_W-1:0]   ClaimId  [CTX]; // what a claim read returns
     logic [PRIO_W-1:0] BestPrio;
     logic [CTX-1:0]    Eip;
 

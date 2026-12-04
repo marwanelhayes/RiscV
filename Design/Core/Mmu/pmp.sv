@@ -13,25 +13,25 @@ import shared_pkg::*;
 module pmp
 #(
     parameter int DATA_WIDTH = 32,
-    parameter int ENTRIES = 16,
-    parameter int ADDR_W  = 32                     // pmpaddr width: PA[PA_W-1:2], 32 / 54
+    parameter int ENTRIES    = 16,
+    parameter int ADDR_W     = 32 // pmpaddr width: PA[PA_W-1:2], 32 / 54
 )
 (
-    input logic [ADDR_W+1:0] PAddr,
-    input logic Double,
-    input logic IsFetch,
-    input logic IsStore,
-    input priv_mode_t Mode,
-    input logic [7:0] PmpCfg [ENTRIES],
-    input logic [ADDR_W-1:0] PmpAddr [ENTRIES],
-    output logic Allow
+    input  logic       [ADDR_W+1:0] PAddr,
+    input  logic                    Double,
+    input  logic                    IsFetch,
+    input  logic                    IsStore,
+    input  priv_mode_t              Mode,
+    input  logic       [7:0]        PmpCfg  [ENTRIES],
+    input  logic       [ADDR_W-1:0] PmpAddr [ENTRIES],
+    output logic                    Allow
 );
 
     localparam int PA_W   = ADDR_W + 2;              // physical address width: 34 / 56
 
-    logic [ADDR_W-1:0] First, Last;
+    logic [ADDR_W-1:0]  First, Last;
     logic [ENTRIES-1:0] Lo, Hi;
-    logic               AccessOk;           // the matching entry's R/W/X bit for this access
+    logic               AccessOk; // the matching entry's R/W/X bit for this access
 
     // pmpcfg fields of every entry (Priv §3.7.1)
     logic [ENTRIES-1:0] CfgLock, CfgExec, CfgWrite, CfgRead;

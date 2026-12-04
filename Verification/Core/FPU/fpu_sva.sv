@@ -12,8 +12,8 @@ import uvm_pkg::*;
 import shared_pkg::*;
 
 module fpu_sva #(parameter int WIDTH = 32) (
-    input logic clk, rst,
-    input logic hold, busy, done, req_accept, req_complete,
+    input logic             clk, rst,
+    input logic             hold, busy, done, req_accept, req_complete,
     input logic [WIDTH-1:0] Result
 );
     default clocking @(posedge clk);

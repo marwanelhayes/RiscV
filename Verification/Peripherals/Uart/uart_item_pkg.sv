@@ -34,8 +34,8 @@ package uart_item_pkg;
         // ─── Inputs ─────────────────────────────────────────────────────────
         rand logic        rst;
         rand uart_kind_t  kind;
-        logic             PSel;                 // set by the driver / monitor
-        logic             PEnable;
+        logic PSel; // set by the driver / monitor
+        logic PEnable;
         rand logic        PWrite;
         rand logic [7:0]  PAddr;
         rand logic [31:0] PWData;
@@ -44,12 +44,12 @@ package uart_item_pkg;
         rand logic        RxValid;
 
         // ─── Outputs ────────────────────────────────────────────────────────
-        logic [31:0]      PRData;
-        logic             PReady;
-        logic             PSlvErr;
-        logic [7:0]       TxByte;
-        logic             TxValid;
-        logic             Irq;
+        logic [31:0] PRData;
+        logic        PReady;
+        logic        PSlvErr;
+        logic [7:0]  TxByte;
+        logic        TxValid;
+        logic        Irq;
 
         // ─── DUT state taps (coverage only, never compared) ─────────────────
         logic [CNT_W-1:0] RxCount;
@@ -59,9 +59,9 @@ package uart_item_pkg;
         logic             FifoEn;
 
         // ─── Model flags (expected item only: stream check) ─────────────────
-        bit               ThrWrote;             // THR write accepted this cycle
-        bit               RxTaken;              // RX byte stored this cycle
-        bit               RbrPopped;            // RBR read popped a byte this cycle
+        bit ThrWrote;                           // THR write accepted this cycle
+        bit RxTaken;                            // RX byte stored this cycle
+        bit RbrPopped;                          // RBR read popped a byte this cycle
 
         function new (string name = "uart_item");
             super.new(name);

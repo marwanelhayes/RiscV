@@ -21,21 +21,21 @@ interface clint_interface
     localparam CLK = (CLK_PERIOD/5.0);
 
     // ─── DUT input signals ──────────────────────────────────────────────────
-    logic               rst;
-    logic               PSel;
-    logic               PEnable;
-    logic               PWrite;
-    logic [15:0]        PAddr;
-    logic [31:0]        PWData;
-    logic [3:0]         PStrb;
+    logic        rst;
+    logic        PSel;
+    logic        PEnable;
+    logic        PWrite;
+    logic [15:0] PAddr;
+    logic [31:0] PWData;
+    logic [3:0]  PStrb;
 
     // ─── DUT output signals ─────────────────────────────────────────────────
-    logic [31:0]        PRData;
-    logic               PReady;
-    logic               PSlvErr;
-    logic               MTimerIrq;
-    logic               MSoftIrq;
-    logic [63:0]        MTime;
+    logic [31:0] PRData;
+    logic        PReady;
+    logic        PSlvErr;
+    logic        MTimerIrq;
+    logic        MSoftIrq;
+    logic [63:0] MTime;
 
     clocking mck @(posedge clk);
         default input #1step output #CLK;

@@ -8,16 +8,16 @@ import uvm_pkg::*;
 import shared_pkg::*;
 
 module ptw_sva (
-    input logic clk, rst,
-    input logic ReqI, ReqD, PtwReadEn, PtwAddrFault, PtwReadDone,
-    input logic RefillI, RefillD, FaultI, FaultAccI, FaultD, FaultAccD,
-    input logic FaultClearI, FaultClearD, PTWBusy,
-    input logic Descend,
-    input logic [2:0] Level,
+    input logic                  clk, rst,
+    input logic                  ReqI, ReqD, PtwReadEn, PtwAddrFault, PtwReadDone,
+    input logic                  RefillI, RefillD, FaultI, FaultAccI, FaultD, FaultAccD,
+    input logic                  FaultClearI, FaultClearD, PTWBusy,
+    input logic                  Descend,
+    input logic [2:0]            Level,
     input logic [MMU_ASID_W-1:0] SatpAsid, RefillAsid
 );
     // The ASID the walk started with: SatpAsid of the cycle before the first PTE read of a walk
-    logic ReadEn_q;
+    logic                  ReadEn_q;
     logic [MMU_ASID_W-1:0] SatpAsid_q, WalkAsidReg, WalkAsid;
 
     always_ff @(posedge clk)

@@ -32,14 +32,14 @@ import shared_pkg::*;
 
 module axi_apb_bridge
 #(
-    parameter int DATA_WIDTH = 32,
-    parameter int ADDR_WIDTH = 32,
-    parameter int AXI_SIZE   = 4,
-    parameter int OFF_W      = 26,                // widest device window (PLIC, 64 MiB)
-    parameter int FINISHER_LOG2 = 12,             // device windows (log2 bytes)
-    parameter int CLINT_LOG2    = 16,
-    parameter int PLIC_LOG2     = 26,
-    parameter int UART_LOG2     = 8,
+    parameter int          DATA_WIDTH    = 32,
+    parameter int          ADDR_WIDTH    = 32,
+    parameter int          AXI_SIZE      = 4,
+    parameter int          OFF_W         = 26,    // widest device window (PLIC, 64 MiB)
+    parameter int          FINISHER_LOG2 = 12,    // device windows (log2 bytes)
+    parameter int          CLINT_LOG2    = 16,
+    parameter int          PLIC_LOG2     = 26,
+    parameter int          UART_LOG2     = 8,
     parameter logic [31:0] FINISHER_BASE = 32'h0010_0000,
     parameter logic [31:0] CLINT_BASE    = 32'h0200_0000,
     parameter logic [31:0] PLIC_BASE     = 32'h0C00_0000,
@@ -47,60 +47,60 @@ module axi_apb_bridge
 )
 (
     // ─── Clock and reset ──────────────────────────────────────────────────────
-    input  logic                  clk,
-    input  logic                  rst,          // active low, asynchronous
+    input  logic                            clk,
+    input  logic                            rst,   // active low, asynchronous
 
     // ─── AXI4 slave port (names as risc_data_memory) ─────────────────────────
-    input  logic [ADDR_WIDTH-1:0] MAWAddr,
-    input  logic [7:0]            MAWLen,
-    input  logic [AXI_SIZE-1:0]   MAWSize,
-    input  axi_burst_t            MAWBurst,
-    input  logic                  MAWValid,
-    output logic                  MAWReady,
-    input  logic [DATA_WIDTH-1:0] MWData,
-    input  logic [(DATA_WIDTH/8)-1:0] MWStrb,
-    input  logic                  MWLast,
-    input  logic                  MWValid,
-    output logic                  MWReady,
-    input  logic                  MBReady,
-    output axi_resp_t             MBResp,
-    output logic                  MBValid,
-    input  logic [ADDR_WIDTH-1:0] MARAddr,
-    input  logic [7:0]            MARLen,
-    input  logic [AXI_SIZE-1:0]   MARSize,
-    input  axi_burst_t            MARBurst,
-    input  logic                  MARValid,
-    output logic                  MARReady,
-    input  logic                  MRReady,
-    output logic [DATA_WIDTH-1:0] MRRData,
-    output axi_resp_t             MRRResp,
-    output logic                  MRRLast,
-    output logic                  MRRValid,
+    input  logic       [ADDR_WIDTH-1:0]     MAWAddr,
+    input  logic       [7:0]                MAWLen,
+    input  logic       [AXI_SIZE-1:0]       MAWSize,
+    input  axi_burst_t                      MAWBurst,
+    input  logic                            MAWValid,
+    output logic                            MAWReady,
+    input  logic       [DATA_WIDTH-1:0]     MWData,
+    input  logic       [(DATA_WIDTH/8)-1:0] MWStrb,
+    input  logic                            MWLast,
+    input  logic                            MWValid,
+    output logic                            MWReady,
+    input  logic                            MBReady,
+    output axi_resp_t                       MBResp,
+    output logic                            MBValid,
+    input  logic       [ADDR_WIDTH-1:0]     MARAddr,
+    input  logic       [7:0]                MARLen,
+    input  logic       [AXI_SIZE-1:0]       MARSize,
+    input  axi_burst_t                      MARBurst,
+    input  logic                            MARValid,
+    output logic                            MARReady,
+    input  logic                            MRReady,
+    output logic       [DATA_WIDTH-1:0]     MRRData,
+    output axi_resp_t                       MRRResp,
+    output logic                            MRRLast,
+    output logic                            MRRValid,
 
     // ─── APB4 master: shared bus ──────────────────────────────────────────────
-    output logic [OFF_W-1:0]      PAddr,        // offset inside the selected device
-    output logic                  PWrite,
-    output logic [31:0]           PWData,
-    output logic [3:0]            PStrb,
-    output logic                  PEnable,
+    output logic       [OFF_W-1:0]          PAddr, // offset inside the selected device
+    output logic                            PWrite,
+    output logic       [31:0]               PWData,
+    output logic       [3:0]                PStrb,
+    output logic                            PEnable,
 
     // ─── APB4 master: one select and one response set per device ─────────────
-    output logic                  PSelFinisher,
-    input  logic [31:0]           PRDataFinisher,
-    input  logic                  PReadyFinisher,
-    input  logic                  PSlvErrFinisher,
-    output logic                  PSelClint,
-    input  logic [31:0]           PRDataClint,
-    input  logic                  PReadyClint,
-    input  logic                  PSlvErrClint,
-    output logic                  PSelPlic,
-    input  logic [31:0]           PRDataPlic,
-    input  logic                  PReadyPlic,
-    input  logic                  PSlvErrPlic,
-    output logic                  PSelUart,
-    input  logic [31:0]           PRDataUart,
-    input  logic                  PReadyUart,
-    input  logic                  PSlvErrUart
+    output logic                            PSelFinisher,
+    input  logic       [31:0]               PRDataFinisher,
+    input  logic                            PReadyFinisher,
+    input  logic                            PSlvErrFinisher,
+    output logic                            PSelClint,
+    input  logic       [31:0]               PRDataClint,
+    input  logic                            PReadyClint,
+    input  logic                            PSlvErrClint,
+    output logic                            PSelPlic,
+    input  logic       [31:0]               PRDataPlic,
+    input  logic                            PReadyPlic,
+    input  logic                            PSlvErrPlic,
+    output logic                            PSelUart,
+    input  logic       [31:0]               PRDataUart,
+    input  logic                            PReadyUart,
+    input  logic                            PSlvErrUart
 );
 
     localparam bit WIDE      = (DATA_WIDTH == 64); // two 32-bit APB lanes per beat
@@ -128,39 +128,39 @@ module axi_apb_bridge
     logic                  AccUseLo;
 
     // ─── Beat registers (payload; read only behind State) ────────────────────
-    logic [3:0]            Dev;             // [0] finisher, [1] CLINT, [2] PLIC, [3] UART
-    logic                  IsWrite;
-    logic [OFF_W-1:0]      Base;            // byte offset of the beat (AXI address, window bits)
-    logic [63:0]           WData64R;
-    logic [7:0]            WStrb8R;
-    logic                  UseLo;
-    logic                  UseHi;
-    logic                  Half;            // current transfer: 0 lower word, 1 upper word
-    logic                  ErrR;
-    logic                  WDrain;          // write beats still to take after the first
-    logic [7:0]            BeatsLeft;
-    logic [31:0]           RDataLo;         // read data lanes; the lane of a transfer that did not happen reads 0
-    logic [31:0]           RDataHi;
+    logic [3:0]       Dev;                  // [0] finisher, [1] CLINT, [2] PLIC, [3] UART
+    logic             IsWrite;
+    logic [OFF_W-1:0] Base;                 // byte offset of the beat (AXI address, window bits)
+    logic [63:0]      WData64R;
+    logic [7:0]       WStrb8R;
+    logic             UseLo;
+    logic             UseHi;
+    logic             Half;                 // current transfer: 0 lower word, 1 upper word
+    logic             ErrR;
+    logic             WDrain;               // write beats still to take after the first
+    logic [7:0]       BeatsLeft;
+    logic [31:0]      RDataLo;              // read data lanes; the lane of a transfer that did not happen reads 0
+    logic [31:0]      RDataHi;
 
     // ─── Device response mux ──────────────────────────────────────────────────
-    logic [31:0]           PRDataSel;
-    logic                  PReadySel;
-    logic                  PSlvErrSel;
-    logic                  AccessDone;
-    logic [OFF_W-1:0]      OffMask;
-    logic                  RespRd;
-    logic                  RespWr;
-    logic                  ARWordSel;       // MARAddr[2]: word within an 8-byte beat
-    logic [3:0]            WStrbHi;
-    logic [3:0]            WStrbLo;
-    logic [OFF_W-4:0]      BaseIdx;         // Base[OFF_W-1:3]
-    logic                  BaseWord;        // Base[2]
-    logic [1:0]            BaseByte;        // Base[1:0]
-    logic                  PAddrWord;
-    logic [31:0]           WDataRHi;
-    logic [31:0]           WDataRLo;
-    logic [3:0]            WStrbRHi;
-    logic [3:0]            WStrbRLo;
+    logic [31:0]      PRDataSel;
+    logic             PReadySel;
+    logic             PSlvErrSel;
+    logic             AccessDone;
+    logic [OFF_W-1:0] OffMask;
+    logic             RespRd;
+    logic             RespWr;
+    logic             ARWordSel;            // MARAddr[2]: word within an 8-byte beat
+    logic [3:0]       WStrbHi;
+    logic [3:0]       WStrbLo;
+    logic [OFF_W-4:0] BaseIdx;              // Base[OFF_W-1:3]
+    logic             BaseWord;             // Base[2]
+    logic [1:0]       BaseByte;             // Base[1:0]
+    logic             PAddrWord;
+    logic [31:0]      WDataRHi;
+    logic [31:0]      WDataRLo;
+    logic [3:0]       WStrbRHi;
+    logic [3:0]       WStrbRLo;
 
     function automatic logic [3:0] dev_of (input logic [ADDR_WIDTH-1:0] Addr);
         dev_of = '0;

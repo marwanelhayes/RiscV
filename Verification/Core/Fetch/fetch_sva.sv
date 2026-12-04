@@ -12,18 +12,18 @@ import uvm_pkg::*;
 import shared_pkg::*;
 
 module fetch_sva (
-    input logic clk, rst,
-    input logic StallD, FlushD,
-    input logic [FINAL_DATA_WIDTH-1:0] PCF, PCPlus4F, PCPlus4D,
-    input logic [INSTR_WIDTH-1:0]      InstructionF, InstructionD,
-    input logic ValidD, FetchExcF, FetchExcD,
-    input exc_cause_t FetchExcCauseD,
+    input logic                              clk, rst,
+    input logic                              StallD, FlushD,
+    input logic       [FINAL_DATA_WIDTH-1:0] PCF, PCPlus4F, PCPlus4D,
+    input logic       [INSTR_WIDTH-1:0]      InstructionF, InstructionD,
+    input logic                              ValidD, FetchExcF, FetchExcD,
+    input exc_cause_t                        FetchExcCauseD,
 
     // ── Translation ─────────────────────────────────────────────────────────────
-    input vm_mode_t SatpMode,
-    input logic ITLBMissF, FetchPageF, TranslateF, ITLBHit, ITLBPageFault, ITLBVAFault,
-    input logic RefillI, FaultI, FaultAccI,
-    input logic [2:0] RefillLevel
+    input vm_mode_t                          SatpMode,
+    input logic                              ITLBMissF, FetchPageF, TranslateF, ITLBHit, ITLBPageFault, ITLBVAFault,
+    input logic                              RefillI, FaultI, FaultAccI,
+    input logic       [2:0]                  RefillLevel
 );
     default clocking @(posedge clk);
     endclocking

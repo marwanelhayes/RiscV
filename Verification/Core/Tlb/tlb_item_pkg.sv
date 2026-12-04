@@ -44,22 +44,22 @@ package tlb_item_pkg;
         rand logic FlushAnyAsid;
         rand logic [FINAL_DATA_WIDTH-1:0] FlushVA;
         rand logic [MMU_ASID_W-1:0] FlushAsid;
-        rand bit          Canon;            // helper: force a canonical VAddr for SatpMode
-        rand bit          Chunk [VPN_CHUNKS];   // helper: dummy array to unroll the pool constraint
+        rand bit          Canon;              // helper: force a canonical VAddr for SatpMode
+        rand bit          Chunk [VPN_CHUNKS]; // helper: dummy array to unroll the pool constraint
 
-        logic TLBHit;
+        logic                TLBHit;
         logic [MMU_PA_W-1:0] PAddr;
-        logic PageFault;
-        logic VAFault;
-        int HitIdx;
-        logic [5:0] HitFlags;
-        logic [2:0] HitLevel;
-        logic [1:0] VpnClass;
-        logic [2:0] VpnLevel;
-        logic FlushHitG;
-        logic FlushMissG;
-        logic FlushHitN;
-        logic FlushMissN;
+        logic                PageFault;
+        logic                VAFault;
+        int                  HitIdx;
+        logic [5:0]          HitFlags;
+        logic [2:0]          HitLevel;
+        logic [1:0]          VpnClass;
+        logic [2:0]          VpnLevel;
+        logic                FlushHitG;
+        logic                FlushMissG;
+        logic                FlushHitN;
+        logic                FlushMissN;
 
         constraint LowResetProb  { rst dist {0:=1, 1:=100}; }
         constraint FlushProb     { FlushEn dist {0:=20, 1:=1}; FlushAnyVA dist {0:=1, 1:=1}; FlushAnyAsid dist {0:=1, 1:=1}; }

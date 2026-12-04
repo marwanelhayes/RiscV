@@ -13,29 +13,29 @@ import shared_pkg::*;
 
 interface flp_wr
 (
-    input clk,
-    input logic rst,
-    input logic valid,
-    input logic [ (FINAL_PRECISION == SINGLE) ? 31 : 63 :0] InA,
-    input logic [ (FINAL_PRECISION == SINGLE) ? 31 : 63 :0] InB,
-    input fpr_t RdF,
-    input logic RegWrite,
-    input round_mode_t round_mode,
-    input fpu_operation_t operation,
-    input move_operation_t MoveOperation,
+    input                                                              clk,
+    input logic                                                        rst,
+    input logic                                                        valid,
+    input logic            [ (FINAL_PRECISION == SINGLE) ? 31 : 63 :0] InA,
+    input logic            [ (FINAL_PRECISION == SINGLE) ? 31 : 63 :0] InB,
+    input fpr_t                                                        RdF,
+    input logic                                                        RegWrite,
+    input round_mode_t                                                 round_mode,
+    input fpu_operation_t                                              operation,
+    input move_operation_t                                             MoveOperation,
 
-    input logic busy,
-    input logic done,
-    input logic Overflow,
-    input logic Underflow,
-    input logic NaN,
-    input logic Inf,
-    input logic Zero,
-    input logic InvalidDiv,
-    input logic [ (FINAL_PRECISION == SINGLE) ? 31 : 63 :0] Result,
-    input fpr_t RdFOut,
-    input logic RegWriteOut,
-    input move_operation_t MoveOperationOut
+    input logic                                                        busy,
+    input logic                                                        done,
+    input logic                                                        Overflow,
+    input logic                                                        Underflow,
+    input logic                                                        NaN,
+    input logic                                                        Inf,
+    input logic                                                        Zero,
+    input logic                                                        InvalidDiv,
+    input logic            [ (FINAL_PRECISION == SINGLE) ? 31 : 63 :0] Result,
+    input fpr_t                                                        RdFOut,
+    input logic                                                        RegWriteOut,
+    input move_operation_t                                             MoveOperationOut
 );
 
     flp_interface flp_intf

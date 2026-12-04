@@ -13,10 +13,10 @@ module pc_adder
 ) 
 (
     // ─── Input ─────────────────────────────────────────────────────────────────
-    input [ADDR_WIDTH-1:0] PC,    // Current program counter
+    input        [ADDR_WIDTH-1:0] PC,     // Current program counter
 
     // ─── Output ───────────────────────────────────────────────────────────────
-    output logic [ADDR_WIDTH-1:0] PCPlus4    // PC + 4 (next sequential)
+    output logic [ADDR_WIDTH-1:0] PCPlus4 // PC + 4 (next sequential)
 );
 
     // ─── PC + 4 calculation ──────────────────────────────────────────────────

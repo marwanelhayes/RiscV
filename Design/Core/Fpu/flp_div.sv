@@ -23,79 +23,79 @@ import shared_pkg::*;
 
 module flp_div
 #(
-    parameter flp_t PRECISION   = SINGLE,
-    parameter int   STAGES      = 4
+    parameter  flp_t PRECISION = SINGLE,
+    parameter  int   STAGES    = 4,
+    localparam int   WIDTH     = (PRECISION == SINGLE) ? 32 : 64 // FLEN; fixed by PRECISION, not overridable
 )(
     // ─── Operand inputs ───────────────────────────────────────────────────────
-    input  logic [(PRECISION == SINGLE ? 32 : 64)-1:0] a,            // Dividend (numerator)
-    input  logic [(PRECISION == SINGLE ? 32 : 64)-1:0] b,            // Divisor (denominator)
+    input  logic        [WIDTH-1:0] a,          // Dividend (numerator)
+    input  logic        [WIDTH-1:0] b,          // Divisor (denominator)
 
     // ─── Clock and reset ───────────────────────────────────────────────────────
-    input  logic clk,                       // Clock signal
-    input  logic rst,                       // Asynchronous reset
+    input  logic                    clk,        // Clock signal
+    input  logic                    rst,        // Asynchronous reset
 
     // ─── Control signals ───────────────────────────────────────────────────
-    input  logic valid,                     // Operation valid (start)
-    input  round_mode_t round_mode,          // Rounding mode selection
+    input  logic                    valid,      // Operation valid (start)
+    input  round_mode_t             round_mode, // Rounding mode selection
 
     // ─── Result output ─────────────────────────────────────────────────────
-    output logic [(PRECISION == SINGLE ? 32 : 64)-1:0] result,        // Floating-point quotient
-    output logic busy,
-    output logic done,
-    output logic Overflow,
-    output logic Underflow,
-    output logic NaN,
-    output logic Inf,
-    output logic Zero,
-    output logic invalid
+    output logic        [WIDTH-1:0] result,     // Floating-point quotient
+    output logic                    busy,
+    output logic                    done,
+    output logic                    Overflow,
+    output logic                    Underflow,
+    output logic                    NaN,
+    output logic                    Inf,
+    output logic                    Zero,
+    output logic                    invalid
 );
 
-    localparam int  WIDTH       = (PRECISION == SINGLE) ? 32 : 64;
-    localparam int  EXP_BITS    = (PRECISION == SINGLE) ? 8  : 11;
-    localparam int  FRAC_BITS   = (PRECISION == SINGLE) ? 23 : 52;
-    localparam int  BIAS        = (PRECISION == SINGLE) ? 127: 1023;
-    localparam int  EXTRA       = (PRECISION == SINGLE) ? 3 : 6;
+    localparam int EXP_BITS  = (PRECISION == SINGLE) ? 8  : 11;
+    localparam int FRAC_BITS = (PRECISION == SINGLE) ? 23 : 52;
+    localparam int BIAS      = (PRECISION == SINGLE) ? 127: 1023;
+    localparam int EXTRA     = (PRECISION == SINGLE) ? 3 : 6;
 
     logic [WIDTH-1:0] a_reg, a_next;
     logic [WIDTH-1:0] b_reg, b_next;
     round_mode_t round_mode_reg, round_mode_next;
     flp_div_state_t state_reg, state_next;
 
-    logic SignA_reg, SignA_next;
-    logic SignB_reg, SignB_next;
-    logic SignRes_reg, SignRes_next;
-    logic AIsZero_reg, AIsZero_next;
-    logic BIsZero_reg, BIsZero_next;
-    logic AIsInf_reg, AIsInf_next;
-    logic BIsInf_reg, BIsInf_next;
-    logic AIsNan_reg, AIsNan_next;
-    logic BIsNan_reg, BIsNan_next;
-    logic AIsSub_reg, AIsSub_next;
-    logic BIsSub_reg, BIsSub_next;
+    logic                       SignA_reg, SignA_next;
+    logic                       SignB_reg, SignB_next;
+    logic                       SignRes_reg, SignRes_next;
+    logic                       AIsZero_reg, AIsZero_next;
+    logic                       BIsZero_reg, BIsZero_next;
+    logic                       AIsInf_reg, AIsInf_next;
+    logic                       BIsInf_reg, BIsInf_next;
+    logic                       AIsNan_reg, AIsNan_next;
+    logic                       BIsNan_reg, BIsNan_next;
+    logic                       AIsSub_reg, AIsSub_next;
+    logic                       BIsSub_reg, BIsSub_next;
     logic signed [EXP_BITS+1:0] ExpA_reg, ExpA_next;
     logic signed [EXP_BITS+1:0] ExpB_reg, ExpB_next;
     logic signed [EXP_BITS+1:0] ExpDiff_reg, ExpDiff_next;
-    logic [FRAC_BITS:0] MantA_reg, MantA_next;
-    logic [FRAC_BITS:0] MantB_reg, MantB_next;
-    logic DividerStart_reg, DividerStart_next;
+    logic        [FRAC_BITS:0]  MantA_reg, MantA_next;
+    logic        [FRAC_BITS:0]  MantB_reg, MantB_next;
+    logic                       DividerStart_reg, DividerStart_next;
 
-    logic Overflow_reg, Overflow_next;
-    logic Underflow_reg, Underflow_next;
-    logic NaN_reg, NaN_next;
-    logic Inf_reg, Inf_next;
-    logic Zero_reg, Zero_next;
-    logic Invalid_reg, Invalid_next;
+    logic             Overflow_reg, Overflow_next;
+    logic             Underflow_reg, Underflow_next;
+    logic             NaN_reg, NaN_next;
+    logic             Inf_reg, Inf_next;
+    logic             Zero_reg, Zero_next;
+    logic             Invalid_reg, Invalid_next;
     logic [WIDTH-1:0] result_reg, result_next;
 
     logic [$clog2(FRAC_BITS+1)-1:0] LeadZeroCountA, LeadZeroCountB;
-    logic MantAIsZero, MantBIsZero;
+    logic                           MantAIsZero, MantBIsZero;
 
-    logic DividerBusy, DividerDone;
+    logic               DividerBusy, DividerDone;
     logic [FRAC_BITS:0] DividerMantRes;
-    logic DividerGuard, DividerRound, DividerSticky;
+    logic               DividerGuard, DividerRound, DividerSticky;
 
     function automatic logic [3:0] classify_value(
-        input logic [EXP_BITS-1:0] exp,
+        input logic [EXP_BITS-1:0]  exp,
         input logic [FRAC_BITS-1:0] frac
     );
         logic [3:0] classification;
@@ -112,22 +112,22 @@ module flp_div
     // the sticky OR of everything below.
     function automatic logic [WIDTH-1:0] RoundPack
     (
-        input logic sign,
+        input logic                       sign,
         input logic signed [EXP_BITS+1:0] exponent_in,
-        input logic [FRAC_BITS:0] mantissa,
-        input logic g,
-        input logic r,
-        input logic s,
-        input round_mode_t mode_in
+        input logic        [FRAC_BITS:0]  mantissa,
+        input logic                       g,
+        input logic                       r,
+        input logic                       s,
+        input round_mode_t                mode_in
     );
-        logic [FRAC_BITS+3:0] m;            // {mantissa, g, r, s}
-        logic signed [EXP_BITS+1:0] e;
-        logic [FRAC_BITS+1:0] q;
-        logic round_bit;
-        logic sticky;
-        logic round_up;
-        logic to_inf;
-        logic signed [EXP_BITS+2:0] shift;  // right shift into the subnormal range
+        logic        [FRAC_BITS+3:0] m;     // {mantissa, g, r, s}
+        logic signed [EXP_BITS+1:0]  e;
+        logic        [FRAC_BITS+1:0] q;
+        logic                        round_bit;
+        logic                        sticky;
+        logic                        round_up;
+        logic                        to_inf;
+        logic signed [EXP_BITS+2:0]  shift; // right shift into the subnormal range
 
         m = {mantissa, g, r, s};
         e = exponent_in;
@@ -282,8 +282,8 @@ module flp_div
     end
 
     // IEEE 754 fields of the operands (Sign, Exponent, Fraction)
-    logic SignA, SignB;
-    logic [EXP_BITS-1:0] ExpA, ExpB;
+    logic                 SignA, SignB;
+    logic [EXP_BITS-1:0]  ExpA, ExpB;
     logic [FRAC_BITS-1:0] FracA, FracB;
 
     always_comb
@@ -298,11 +298,11 @@ module flp_div
 
     always_comb
     begin: comb
-        logic [3:0] class_a;
-        logic [3:0] class_b;
-        logic [WIDTH-1:0] rounded_result;
-        logic [3:0] result_class;
-        logic [EXP_BITS-1:0] RoundedExp;
+        logic [3:0]           class_a;
+        logic [3:0]           class_b;
+        logic [WIDTH-1:0]     rounded_result;
+        logic [3:0]           result_class;
+        logic [EXP_BITS-1:0]  RoundedExp;
         logic [FRAC_BITS-1:0] RoundedFrac;
 
         a_next = a_reg;
@@ -555,36 +555,36 @@ module non_restoring_divider_seq
     parameter int EXTRA     = 3,
     parameter int STAGES    = 4
 )(
-    input  logic clk,
-    input  logic rst,
-    input  logic start,
+    input  logic               clk,
+    input  logic               rst,
+    input  logic               start,
     input  logic [FRAC_BITS:0] dividend,
     input  logic [FRAC_BITS:0] divisor,
-    output logic busy,
-    output logic done,
+    output logic               busy,
+    output logic               done,
     output logic [FRAC_BITS:0] quotient,
-    output logic guard,
-    output logic round,
-    output logic sticky
+    output logic               guard,
+    output logic               round,
+    output logic               sticky
 );
 
 
-    localparam int TOTAL_ITERS = FRAC_BITS + EXTRA + 1;
-    localparam int ITER_BITS = (TOTAL_ITERS > 1) ? $clog2(TOTAL_ITERS + 1) : 1;
+    localparam int TOTAL_ITERS     = FRAC_BITS + EXTRA + 1;
+    localparam int ITER_BITS       = (TOTAL_ITERS > 1) ? $clog2(TOTAL_ITERS + 1) : 1;
     localparam int ITERS_PER_CYCLE = (TOTAL_ITERS + STAGES - 1) / STAGES;
 
-    logic busy_reg, busy_next;
-    logic done_reg, done_next;
-    logic [FRAC_BITS:0] dividend_reg, dividend_next;
-    logic [FRAC_BITS:0] divisor_reg, divisor_next;
-    logic signed [FRAC_BITS+2:0] a_reg, a_next;
-    logic signed [FRAC_BITS+2:0] m_reg, m_next;
-    logic [FRAC_BITS+EXTRA:0] q_reg, q_next;
-    logic [ITER_BITS-1:0] iter_reg, iter_next;
-    logic [FRAC_BITS:0] quotient_reg, quotient_next;
-    logic guard_reg, guard_next;
-    logic round_reg, round_next;
-    logic sticky_reg, sticky_next;
+    logic                            busy_reg, busy_next;
+    logic                            done_reg, done_next;
+    logic        [FRAC_BITS:0]       dividend_reg, dividend_next;
+    logic        [FRAC_BITS:0]       divisor_reg, divisor_next;
+    logic signed [FRAC_BITS+2:0]     a_reg, a_next;
+    logic signed [FRAC_BITS+2:0]     m_reg, m_next;
+    logic        [FRAC_BITS+EXTRA:0] q_reg, q_next;
+    logic        [ITER_BITS-1:0]     iter_reg, iter_next;
+    logic        [FRAC_BITS:0]       quotient_reg, quotient_next;
+    logic                            guard_reg, guard_next;
+    logic                            round_reg, round_next;
+    logic                            sticky_reg, sticky_next;
 
     always_ff @(posedge clk or negedge rst)
     begin
@@ -622,10 +622,10 @@ module non_restoring_divider_seq
 
     always_comb
     begin: comb
-        logic signed [FRAC_BITS+2:0] a_work;
-        logic signed [FRAC_BITS+2:0] a_next_work;
-        logic [FRAC_BITS+EXTRA:0] q_work;
-        logic [ITER_BITS-1:0] iter_work;
+        logic signed [FRAC_BITS+2:0]     a_work;
+        logic signed [FRAC_BITS+2:0]     a_next_work;
+        logic        [FRAC_BITS+EXTRA:0] q_work;
+        logic        [ITER_BITS-1:0]     iter_work;
 
         busy_next = busy_reg;
         done_next = 1'b0;

@@ -25,22 +25,22 @@ module risc_alu
 ) 
 (
     // ─── Operand inputs ───────────────────────────────────────────────────────
-    input signed [DATA_WIDTH-1:0] SrcA,    // First operand
-    input signed [DATA_WIDTH-1:0] SrcB,   // Second operand
+    input  signed          [DATA_WIDTH-1:0] SrcA,               // First operand
+    input  signed          [DATA_WIDTH-1:0] SrcB,               // Second operand
 
     // ─── Operation select ─────────────────────────────────────────────────────
-    input alu_operation_t alu_control,      // ALU operation type
-    input branch_t alu_branch_control,      // Branch comparison type
+    input  alu_operation_t                  alu_control,        // ALU operation type
+    input  branch_t                         alu_branch_control, // Branch comparison type
 
     // ─── Outputs ─────────────────────────────────────────────────────────────
-    output logic branch_true,              // Branch condition met
-    output logic signed [DATA_WIDTH:0] Y   // Result (extra bit for overflow)
+    output logic                            branch_true,        // Branch condition met
+    output logic signed    [DATA_WIDTH:0]   Y                   // Result (extra bit for overflow)
 );
 
     localparam int LOG_WIDTH = $clog2(DATA_WIDTH);
 
     // ─── Internal wires – arithmetic units ───────────────────────────────────
-    logic signed [2*DATA_WIDTH - 1:0] MulOutput;  // Multiplication result
+    logic signed [2*DATA_WIDTH - 1:0] MulOutput;   // Multiplication result
     mul_sel_t mul_sel;                             // Multiplication select
     logic [LOG_WIDTH-1:0] Shamt;                   // Shift amount (Unprivileged §2.4)
 
@@ -114,10 +114,10 @@ module risc_alu
         case(alu_branch_control)
             // ── Equality branches ───────────────────────────────────────────
             BEQ     :   branch_true = ~|Y;         // Equal: result is zero
-            BNE     :   branch_true = |Y;           // Not equal: result is non-zero
+            BNE     :   branch_true = |Y;          // Not equal: result is non-zero
             // ── Signed comparison ───────────────────────────────────────────
             BLT     :   branch_true = Y[DATA_WIDTH];   // Less than (signed)
-            BGE     :   branch_true = ~Y[DATA_WIDTH];   // Greater or equal (signed)
+            BGE     :   branch_true = ~Y[DATA_WIDTH];  // Greater or equal (signed)
             // ── Unsigned comparison ─────────────────────────────────────────
             BLTU    :   branch_true = Y[0];             // Less than (unsigned)
             BGEU    :   branch_true = ~Y[0];            // Greater or equal (unsigned)

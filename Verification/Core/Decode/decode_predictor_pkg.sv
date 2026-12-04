@@ -38,7 +38,7 @@ package decode_predictor_pkg;
         `uvm_component_utils(decode_predictor)
 
         localparam bit IS_RV64 = (FINAL_DATA_WIDTH == 64);
-        localparam int XL = FINAL_DATA_WIDTH;
+        localparam int XL      = FINAL_DATA_WIDTH;
 
         function new (string name = "decode_predictor", uvm_component parent = null);
             super.new(name,parent);
@@ -148,13 +148,13 @@ package decode_predictor_pkg;
 
         // ── Decode one instruction from the ISA tables into e ───────────────
         function void decode(decode_item t, decode_item e);
-            logic [31:0] in = t.InstructionD;
-            logic [6:0]  f7 = in[31:25];
-            logic [2:0]  f3 = in[14:12];
-            logic [4:0]  rs2f = in[24:20];
-            logic [XL-1:0] pc = t.PCPlus4D - XL'(4);
+            logic [31:0]   in    = t.InstructionD;
+            logic [6:0]    f7    = in[31:25];
+            logic [2:0]    f3    = in[14:12];
+            logic [4:0]    rs2f  = in[24:20];
+            logic [XL-1:0] pc    = t.PCPlus4D - XL'(4);
             logic [XL-1:0] immI, immS, immB, immU, immJ;
-            bit legal, wsh;
+            bit            legal, wsh;
 
             immI = sext(XL'(in[31:20]), 12);
             immS = sext(XL'({in[31:25], in[11:7]}), 12);
@@ -434,10 +434,10 @@ package decode_predictor_pkg;
 
         // OP-FP (single): returns 1 for a legal encoding
         function bit fp_decode(logic [31:0] in, decode_item e);
-            logic [6:0] f7 = in[31:25];
-            logic [2:0] f3 = in[14:12];
-            logic [4:0] rs2f = in[24:20];
-            bit uses_rm = 0;
+            logic [6:0] f7      = in[31:25];
+            logic [2:0] f3      = in[14:12];
+            logic [4:0] rs2f    = in[24:20];
+            bit         uses_rm = 0;
             e.FPUControlE = NOOPERATION;
             case(f7)
                 7'b000_0000: begin

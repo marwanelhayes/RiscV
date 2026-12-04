@@ -13,11 +13,11 @@ module risc_mux2
 ) 
 (
     // ─── Input data ───────────────────────────────────────────────────────────
-    input [DATA_WIDTH-1:0] IN_1,IN_2,    // Two input channels
-    input sel,                           // Select signal
+    input        [DATA_WIDTH-1:0] IN_1,IN_2, // Two input channels
+    input                         sel,       // Select signal
 
     // ─── Output ───────────────────────────────────────────────────────────────
-    output logic [DATA_WIDTH-1:0] Y       // Selected output
+    output logic [DATA_WIDTH-1:0] Y          // Selected output
 );
 
     // ─── 2-to-1 mux implementation ──────────────────────────────────────────

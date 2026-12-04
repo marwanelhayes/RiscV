@@ -29,24 +29,24 @@ interface fetch_interface
     // ─── DUT input signals ────────────────────────────────────────────────────
     logic rst;
     priv_mode_t PrivMode;
-    logic [7:0] PmpCfg [PMP_ENTRIES];
-    logic [PMP_ADDR_W-1:0] PmpAddr [PMP_ENTRIES];
+    logic [7:0]                  PmpCfg  [PMP_ENTRIES];
+    logic [PMP_ADDR_W-1:0]       PmpAddr [PMP_ENTRIES];
     logic [FINAL_DATA_WIDTH-1:0] PCF;
     logic                        StallD;
     logic                        FlushD;
     vm_mode_t                    SatpMode;
-    logic [MMU_ASID_W-1:0]       SatpAsid;
-    logic                        MStatusSUM, MStatusMXR, TLBFlush;
-    logic                        TLBFlushAnyVA, TLBFlushAnyAsid;
-    logic [MMU_VPN_W-1:0]        TLBFlushVPN;
-    logic [MMU_ASID_W-1:0]       TLBFlushAsid;
-    logic                        RefillI;
-    logic [MMU_VPN_W-1:0]        RefillVPN;
-    logic [MMU_PPN_W-1:0]        RefillPPN;
-    logic [2:0]                  RefillLevel;
-    logic [6:0]                  RefillFlags;     // {G, D, A, U, X, W, R}
-    logic [MMU_ASID_W-1:0]       RefillAsid;
-    logic                        FaultI, FaultAccI;
+    logic [MMU_ASID_W-1:0] SatpAsid;
+    logic                  MStatusSUM, MStatusMXR, TLBFlush;
+    logic                  TLBFlushAnyVA, TLBFlushAnyAsid;
+    logic [MMU_VPN_W-1:0]  TLBFlushVPN;
+    logic [MMU_ASID_W-1:0] TLBFlushAsid;
+    logic                  RefillI;
+    logic [MMU_VPN_W-1:0]  RefillVPN;
+    logic [MMU_PPN_W-1:0]  RefillPPN;
+    logic [2:0]            RefillLevel;
+    logic [6:0]            RefillFlags; // {G, D, A, U, X, W, R}
+    logic [MMU_ASID_W-1:0] RefillAsid;
+    logic                  FaultI, FaultAccI;
 
     // ─── DUT output signals ──────────────────────────────────────────────────
     logic [FINAL_DATA_WIDTH-1:0] PCPlus4D;
@@ -60,12 +60,12 @@ interface fetch_interface
     logic [FINAL_DATA_WIDTH-1:0] PCF_delay; // also an output for monitoring
 
     // Coverage view of the ITLB (fetch_top ties it from the DUT; zero in the core)
-    logic                        ITLBHit, ITLBVAFault;
-    logic [2:0]                  HitLevel, HitClass;
+    logic       ITLBHit, ITLBVAFault;
+    logic [2:0] HitLevel, HitClass;
 
-    logic StallBit, FlushBit;          // stall / flush requests (driven by the driver)
-    logic TLBFlushBit;                 // TLB flush request; fetch_top drops it on a cache miss
-    logic TLBFlushAnyVABit, TLBFlushAnyAsidBit;
+    logic                  StallBit, FlushBit; // stall / flush requests (driven by the driver)
+    logic                  TLBFlushBit;        // TLB flush request; fetch_top drops it on a cache miss
+    logic                  TLBFlushAnyVABit, TLBFlushAnyAsidBit;
     logic [MMU_VPN_W-1:0]  TLBFlushVPNBit;
     logic [MMU_ASID_W-1:0] TLBFlushAsidBit;
 
@@ -151,8 +151,8 @@ interface fetch_interface
         mck.FlushBit <= drv.FlushD;
         if(pck.StallD) // Stall on cache miss or if the sequence item explicitly requests a stall
         begin
-            mck.PCF <= PCF;     // hold current PCF
-            mck.TLBFlushBit <= 1'b0;   // a flush commits only while the pipeline advances
+            mck.PCF <= PCF;          // hold current PCF
+            mck.TLBFlushBit <= 1'b0; // a flush commits only while the pipeline advances
         end
         else
         begin

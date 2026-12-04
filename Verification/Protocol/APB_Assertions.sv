@@ -21,17 +21,17 @@ module APB_Assertions
     parameter int OFF_W = 26
 )
 (
-    input  logic             clk,
-    input  logic             rst,           // active low
-    input  logic             PSel,          // this device
-    input  logic             PSelAny,       // any device on the shared bus (PEnable is shared)
-    input  logic             PEnable,
-    input  logic             PWrite,
-    input  logic [OFF_W-1:0] PAddr,
-    input  logic [31:0]      PWData,
-    input  logic [3:0]       PStrb,
-    input  logic             PReady,
-    input  logic             PSlvErr
+    input logic             clk,
+    input logic             rst,            // active low
+    input logic             PSel,           // this device
+    input logic             PSelAny,        // any device on the shared bus (PEnable is shared)
+    input logic             PEnable,
+    input logic             PWrite,
+    input logic [OFF_W-1:0] PAddr,
+    input logic [31:0]      PWData,
+    input logic [3:0]       PStrb,
+    input logic             PReady,
+    input logic             PSlvErr
 );
 
     default clocking @(posedge clk);

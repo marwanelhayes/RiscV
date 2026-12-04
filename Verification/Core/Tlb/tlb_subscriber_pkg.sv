@@ -78,7 +78,7 @@ package tlb_subscriber_pkg;
             // ── Crosses ──────────────────────────────────────────────────────
             HitIdx_x_Level_cx: cross HitIdx_cg, HitLevel_cg;
             Level_x_Type_cx:   cross HitLevel_cg, Type_cg;
-            Level_x_Class_cx:  cross VpnLevel_cg, VpnClass_cg;            // hit per level x {G, ASID match, ASID mismatch}
+            Level_x_Class_cx:  cross VpnLevel_cg, VpnClass_cg;             // hit per level x {G, ASID match, ASID mismatch}
             User_cx:           cross Mode_cg, Sum_cg, U_cg, Type_cg;       // U / SUM rule
             Perm_cx:           cross Type_cg, Mxr_cg, R_cg, W_cg, X_cg;    // R / W / X / MXR rule
             AD_cx:             cross Type_cg, A_cg, D_cg;                  // Svade rule

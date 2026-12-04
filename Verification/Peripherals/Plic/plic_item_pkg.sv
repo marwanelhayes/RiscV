@@ -54,19 +54,19 @@ package plic_item_pkg;
         rand bit [31:0]                  PWData;
         rand bit [3:0]                   PStrb;
         rand bit [PLIC_SOURCES:1]        IrqSources;
-        bit      [4:0]                   ClaimedId0;    // last ID claimed on context 0 (set by the sequence)
-        bit      [4:0]                   ClaimedId1;
+        bit [4:0] ClaimedId0; // last ID claimed on context 0 (set by the sequence)
+        bit [4:0] ClaimedId1;
 
         // ─── Bus phase (monitor sets, driver sets both for one transfer) ──
-        bit                              PSel;
-        bit                              PEnable;
+        bit PSel;
+        bit PEnable;
 
         // ─── DUT outputs ──────────────────────────────────────────────────
-        logic [31:0]                     PRData;
-        logic                            PReady;
-        logic                            PSlvErr;
-        logic                            MExtIrq;
-        logic                            SExtIrq;
+        logic [31:0] PRData;
+        logic        PReady;
+        logic        PSlvErr;
+        logic        MExtIrq;
+        logic        SExtIrq;
 
         constraint KindProb
         {

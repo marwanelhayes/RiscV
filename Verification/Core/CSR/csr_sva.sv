@@ -16,31 +16,31 @@ import uvm_pkg::*;
 import shared_pkg::*;
 
 module csr_sva (
-    input logic clk, rst,
-    input logic Commit, TrapTaken, MretTaken, SretTaken, ToS, TrapIsSet, Retire, CounterWrite, CsrAccess, CsrWrite, mret,
-    input csr_index_t CsrIndex,
-    input logic [FINAL_DATA_WIDTH-1:0] PC, Address, CsrWriteData, CsrOutPC, Mtvec, Mscratch, Mepc, Mcause, Mtval, Sepc, Scause, Stval, Stvec,
-    input logic [FINAL_DATA_WIDTH-1:0] ExceptionCause, InterruptCause,
-    input logic InterruptPending, IrqToS, CsrIllegal,
-    input logic [2:0] Mideleg,
-    input logic [1:0] MStatusFS,
-    input logic FpOp, FpRegWrite,
-    input logic [FINAL_DATA_WIDTH-1:0] MipValue, MieValue,
-    input logic MStatusSIE, MStatusSPIE, MStatusSPP, MStatusMIE, MStatusMPIE, MieMEIE, MieMTIE, MieMSIE,
-    input priv_mode_t PrivMode, MStatusMPP,
-    input logic MStatusMPRV, MStatusTW, Wfi, WfiWait, WfiStall,
-    input logic [2:0] Mcounteren,
-    input logic MenvcfgStce, MipStip,        // Sstc
-    input logic [63:0] Stimecmp, MTime,
-    input logic [63:0] Mcycle, Minstret,
-    input logic [4:0]  Fflags,
-    input logic [2:0]  Frm,
+    input logic                              clk, rst,
+    input logic                              Commit, TrapTaken, MretTaken, SretTaken, ToS, TrapIsSet, Retire, CounterWrite, CsrAccess, CsrWrite, mret,
+    input csr_index_t                        CsrIndex,
+    input logic       [FINAL_DATA_WIDTH-1:0] PC, Address, CsrWriteData, CsrOutPC, Mtvec, Mscratch, Mepc, Mcause, Mtval, Sepc, Scause, Stval, Stvec,
+    input logic       [FINAL_DATA_WIDTH-1:0] ExceptionCause, InterruptCause,
+    input logic                              InterruptPending, IrqToS, CsrIllegal,
+    input logic       [2:0]                  Mideleg,
+    input logic       [1:0]                  MStatusFS,
+    input logic                              FpOp, FpRegWrite,
+    input logic       [FINAL_DATA_WIDTH-1:0] MipValue, MieValue,
+    input logic                              MStatusSIE, MStatusSPIE, MStatusSPP, MStatusMIE, MStatusMPIE, MieMEIE, MieMTIE, MieMSIE,
+    input priv_mode_t                        PrivMode, MStatusMPP,
+    input logic                              MStatusMPRV, MStatusTW, Wfi, WfiWait, WfiStall,
+    input logic       [2:0]                  Mcounteren,
+    input logic                              MenvcfgStce, MipStip, // Sstc
+    input logic       [63:0]                 Stimecmp, MTime,
+    input logic       [63:0]                 Mcycle, Minstret,
+    input logic       [4:0]                  Fflags,
+    input logic       [2:0]                  Frm,
     // B5.4 satp / SFENCE.VMA
-    input vm_mode_t SatpMode,
-    input logic [MMU_ASID_W-1:0] SatpAsid, SfenceAsid,
-    input logic [MMU_PPN_W-1:0] SatpPpn,
-    input logic SfenceVma, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid,
-    input logic [FINAL_DATA_WIDTH-1:0] CsrIn
+    input vm_mode_t                          SatpMode,
+    input logic       [MMU_ASID_W-1:0]       SatpAsid, SfenceAsid,
+    input logic       [MMU_PPN_W-1:0]        SatpPpn,
+    input logic                              SfenceVma, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid,
+    input logic       [FINAL_DATA_WIDTH-1:0] CsrIn
 );
     default clocking @(posedge clk);
     endclocking

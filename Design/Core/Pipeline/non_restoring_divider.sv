@@ -18,16 +18,16 @@ module non_restoring_divider
 )
 (
     // ─── Clock and reset ───────────────────────────────────────────────────────
-    input  logic clk,
-    input  logic rst,
+    input  logic             clk,
+    input  logic             rst,
 
     // ─── Handshake ────────────────────────────────────────────────────────────
-    input  logic start,                    // Divide waiting in EX (taken when idle)
-    input  logic hold,                     // Consumer stalled: keep done and the result
-    output logic done,                     // Result valid until the consumer advances
+    input  logic             start,        // Divide waiting in EX (taken when idle)
+    input  logic             hold,         // Consumer stalled: keep done and the result
+    output logic             done,         // Result valid until the consumer advances
 
     // ─── Operands ─────────────────────────────────────────────────────────────
-    input  logic sign,                     // Signed division
+    input  logic             sign,         // Signed division
     input  logic [WIDTH-1:0] dividend,
     input  logic [WIDTH-1:0] divisor,
 
@@ -39,16 +39,16 @@ module non_restoring_divider
     localparam int STEPS = WIDTH / 2;   // Cycles of two quotient bits each
 
     // ─── Internal registers – iteration state ─────────────────────────────────
-    logic signed [WIDTH:0] A;              // Partial remainder
-    logic [WIDTH-1:0] Q;                   // Dividend bits, then quotient bits
-    logic [WIDTH-1:0] M;                   // Divisor magnitude
-    logic [$clog2(STEPS+1)-1:0] Count;     // Busy cycles left
-    logic busy;
-    logic NegQ, NegR;                      // Negate quotient / remainder
+    logic signed [WIDTH:0]             A;          // Partial remainder
+    logic        [WIDTH-1:0]           Q;          // Dividend bits, then quotient bits
+    logic        [WIDTH-1:0]           M;          // Divisor magnitude
+    logic        [$clog2(STEPS+1)-1:0] Count;      // Busy cycles left
+    logic                              busy;
+    logic                              NegQ, NegR; // Negate quotient / remainder
 
     // ─── Internal wires ───────────────────────────────────────────────────────
-    logic signed [WIDTH:0] ANext, R;
-    logic [WIDTH-1:0] QNext;
+    logic signed [WIDTH:0]   ANext, R;
+    logic        [WIDTH-1:0] QNext;
 
     // Two non-restoring steps
     always_comb

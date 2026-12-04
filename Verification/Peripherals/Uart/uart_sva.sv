@@ -17,20 +17,20 @@ import uvm_pkg::*;
 import shared_pkg::*;
 
 module uart_sva #(
-    parameter int OFF_W    = 8,
-    parameter int RX_DEPTH = UART_RX_DEPTH,
-    localparam int CNT_W   = $clog2(RX_DEPTH) + 1
+    parameter  int OFF_W    = 8,
+    parameter  int RX_DEPTH = UART_RX_DEPTH,
+    localparam int CNT_W    = $clog2(RX_DEPTH) + 1
 ) (
-    input logic                clk, rst,
-    input logic                PSel, PEnable, PWrite,
-    input logic [OFF_W-1:0]    PAddr,
-    input logic [3:0]          PStrb,
-    input logic [31:0]         PRData,
-    input logic                TxValid, RxValid, Irq,
-    input logic                Dlab, IerErbfi, IerEtbei, ThrePending, FifoEn,
-    input logic [CNT_W-1:0]    RxCount
+    input logic             clk, rst,
+    input logic             PSel, PEnable, PWrite,
+    input logic [OFF_W-1:0] PAddr,
+    input logic [3:0]       PStrb,
+    input logic [31:0]      PRData,
+    input logic             TxValid, RxValid, Irq,
+    input logic             Dlab, IerErbfi, IerEtbei, ThrePending, FifoEn,
+    input logic [CNT_W-1:0] RxCount
 );
-    logic InAccess, ReadIir, ReadLsr, ReadRbr, ThrWrite, RxIntr, ThreIntr, RxPush, RbrPop;
+    logic       InAccess, ReadIir, ReadLsr, ReadRbr, ThrWrite, RxIntr, ThreIntr, RxPush, RbrPop;
     logic [3:0] IirId;
 
     assign InAccess = PSel && PEnable && (PAddr[OFF_W-1:3] == '0);

@@ -281,7 +281,7 @@ module mem_top;
 
     function automatic logic [FINAL_DATA_WIDTH-1:0] ivaddr (vm_mode_t mode);
         logic [63:0] va;
-        int tl;
+        int          tl;
         va = 64'($urandom);
         tl = $urandom_range(1, vm_levels(mode) - 1);
         va[63:12] = '0;

@@ -45,7 +45,7 @@ package uart_predictor_pkg;
         bit       fifo_en;
         bit [7:0] lcr, mcr, scr, dll, dlm;
         bit       thre_pend;
-        bit [7:0] rx_q[$];
+        bit [7:0] rx_q      [$];
         bit       tx_valid;
         bit [7:0] tx_byte;
 

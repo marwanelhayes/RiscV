@@ -32,17 +32,17 @@ package flp_predictor_pkg;
     import "DPI-C" context function void fpu_ref_init();
     import "DPI-C" context function void fpu_ref_shutdown();
     import "DPI-C" context function void fpu_ref_compute(
-        input  int        operation,
-        input  int        round_mode,
-        input  int        InA_bits,
-        input  int        InB_bits,
-        output int        Result_bits,
-        output byte       Overflow,
-        output byte       Underflow,
-        output byte       NaN,
-        output byte       Inf,
-        output byte       Zero,
-        output byte       InvalidDiv
+        input  int  operation,
+        input  int  round_mode,
+        input  int  InA_bits,
+        input  int  InB_bits,
+        output int  Result_bits,
+        output byte Overflow,
+        output byte Underflow,
+        output byte NaN,
+        output byte Inf,
+        output byte Zero,
+        output byte InvalidDiv
     );
 
     class flp_predictor extends base_predictor #(flp_item);
@@ -60,13 +60,13 @@ package flp_predictor_pkg;
         bit use_dpi = 1'b0;
 
         // ── Shadow registers (emit-before-update) ────────────────────────────
-        logic                            q_Overflow;
-        logic                            q_Underflow;
-        logic                            q_NaN;
-        logic                            q_Inf;
-        logic                            q_Zero;
-        logic                            q_InvalidDiv;
-        logic [FINAL_FLP_WIDTH-1:0]      q_Result;
+        logic                       q_Overflow;
+        logic                       q_Underflow;
+        logic                       q_NaN;
+        logic                       q_Inf;
+        logic                       q_Zero;
+        logic                       q_InvalidDiv;
+        logic [FINAL_FLP_WIDTH-1:0] q_Result;
         fpr_t                            q_RdFOut;
         logic                            q_RegWriteOut;
         move_operation_t                 q_MoveOperationOut;
@@ -118,17 +118,17 @@ package flp_predictor_pkg;
         // The numeric Result and status flags come from flp_ref_pkg; the
         // register/move plumbing is a straight passthrough.
         function automatic void compute(
-            input  flp_item t,
-            output logic                            n_Overflow,
-            output logic                            n_Underflow,
-            output logic                            n_NaN,
-            output logic                            n_Inf,
-            output logic                            n_Zero,
-            output logic                            n_InvalidDiv,
-            output logic [FINAL_FLP_WIDTH-1:0]      n_Result,
-            output fpr_t                            n_RdFOut,
-            output logic                            n_RegWriteOut,
-            output move_operation_t                 n_MoveOperationOut
+            input  flp_item                               t,
+            output logic                                  n_Overflow,
+            output logic                                  n_Underflow,
+            output logic                                  n_NaN,
+            output logic                                  n_Inf,
+            output logic                                  n_Zero,
+            output logic                                  n_InvalidDiv,
+            output logic            [FINAL_FLP_WIDTH-1:0] n_Result,
+            output fpr_t                                  n_RdFOut,
+            output logic                                  n_RegWriteOut,
+            output move_operation_t                       n_MoveOperationOut
         );
             flp_ref_compute(t.operation, t.round_mode, t.InA, t.InB,
                             n_Overflow, n_Underflow, n_NaN, n_Inf, n_Zero,
@@ -143,17 +143,17 @@ package flp_predictor_pkg;
         // straight passthrough exactly as in the SystemVerilog path; only the
         // numeric Result and status flags come from the Python golden model.
         function automatic void compute_dpi(
-            input  flp_item t,
-            output logic                            n_Overflow,
-            output logic                            n_Underflow,
-            output logic                            n_NaN,
-            output logic                            n_Inf,
-            output logic                            n_Zero,
-            output logic                            n_InvalidDiv,
-            output logic [FINAL_FLP_WIDTH-1:0]      n_Result,
-            output fpr_t                            n_RdFOut,
-            output logic                            n_RegWriteOut,
-            output move_operation_t                 n_MoveOperationOut
+            input  flp_item                               t,
+            output logic                                  n_Overflow,
+            output logic                                  n_Underflow,
+            output logic                                  n_NaN,
+            output logic                                  n_Inf,
+            output logic                                  n_Zero,
+            output logic                                  n_InvalidDiv,
+            output logic            [FINAL_FLP_WIDTH-1:0] n_Result,
+            output fpr_t                                  n_RdFOut,
+            output logic                                  n_RegWriteOut,
+            output move_operation_t                       n_MoveOperationOut
         );
             int  d_Result_bits;
             byte d_Overflow, d_Underflow, d_NaN, d_Inf, d_Zero, d_InvalidDiv;
@@ -179,8 +179,8 @@ package flp_predictor_pkg;
 
         // ── Emit-before-update reference model ───────────────────────────────
         virtual function void write (flp_item t);
-            logic                            n_Overflow, n_Underflow, n_NaN, n_Inf, n_Zero, n_InvalidDiv;
-            logic [FINAL_FLP_WIDTH-1:0]      n_Result;
+            logic                       n_Overflow, n_Underflow, n_NaN, n_Inf, n_Zero, n_InvalidDiv;
+            logic [FINAL_FLP_WIDTH-1:0] n_Result;
             fpr_t                            n_RdFOut;
             logic                            n_RegWriteOut;
             move_operation_t                 n_MoveOperationOut;

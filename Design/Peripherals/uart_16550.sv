@@ -27,36 +27,36 @@ import shared_pkg::*;
 
 module uart_16550
 #(
-    parameter int OFF_W    = 8,   // 256 B window
+    parameter int OFF_W    = 8, // 256 B window
     parameter int RX_DEPTH = 16
 )
 (
     // ─── Clock and reset ──────────────────────────────────────────────────────
-    input  logic                clk,
-    input  logic                rst,            // active low, asynchronous
+    input  logic             clk,
+    input  logic             rst,               // active low, asynchronous
 
     // ─── APB4 slave port ──────────────────────────────────────────────────────
-    input  logic                PSel,
-    input  logic                PEnable,
-    input  logic                PWrite,
-    input  logic [OFF_W-1:0]    PAddr,          // offset inside the device
-    input  logic [31:0]         PWData,
-    input  logic [3:0]          PStrb,
-    output logic [31:0]         PRData,
-    output logic                PReady,         // always 1 (no wait states)
-    output logic                PSlvErr,        // always 0
+    input  logic             PSel,
+    input  logic             PEnable,
+    input  logic             PWrite,
+    input  logic [OFF_W-1:0] PAddr,             // offset inside the device
+    input  logic [31:0]      PWData,
+    input  logic [3:0]       PStrb,
+    output logic [31:0]      PRData,
+    output logic             PReady,            // always 1 (no wait states)
+    output logic             PSlvErr,           // always 0
 
     // ─── Console ──────────────────────────────────────────────────────────────
-    output logic [7:0]          TxByte,         // byte of the last THR write
-    output logic                TxValid,        // one cycle per THR write
-    input  logic [7:0]          RxByte,         // from the bench (keyboard script)
-    input  logic                RxValid,
-    output logic                Irq             // PLIC source
+    output logic [7:0]       TxByte,            // byte of the last THR write
+    output logic             TxValid,           // one cycle per THR write
+    input  logic [7:0]       RxByte,            // from the bench (keyboard script)
+    input  logic             RxValid,
+    output logic             Irq                // PLIC source
 );
 
-    localparam int                PTR_W     = $clog2(RX_DEPTH);
-    localparam int                CNT_W     = $clog2(RX_DEPTH) + 1;
-    localparam logic [CNT_W-1:0]  FULL      = CNT_W'(RX_DEPTH);
+    localparam int               PTR_W = $clog2(RX_DEPTH);
+    localparam int               CNT_W = $clog2(RX_DEPTH) + 1;
+    localparam logic [CNT_W-1:0] FULL  = CNT_W'(RX_DEPTH);
 
     localparam logic [7:0]        MSR_VALUE = 8'hB0;           // CTS, DSR, DCD set
 
@@ -67,18 +67,18 @@ module uart_16550
     end
 
     // ─── State ────────────────────────────────────────────────────────────────
-    logic [3:0]         Ier;                    // 3 EDSSI, 2 ELSI, 1 ETBEI, 0 ERBFI
-    logic               FifoEn;                 // FCR bit 0
-    logic [7:0]         Lcr;                    // bit 7 = DLAB
-    logic [7:0]         Mcr;
-    logic [7:0]         Scr;
-    logic [7:0]         Dll;
-    logic [7:0]         Dlm;
-    logic               ThrePending;
-    logic [CNT_W-1:0]   RxCount;
-    logic [PTR_W-1:0]   RdPtr;
-    logic [PTR_W-1:0]   WrPtr;
-    logic [7:0]         RxMem [RX_DEPTH];
+    logic [3:0]       Ier;                      // 3 EDSSI, 2 ELSI, 1 ETBEI, 0 ERBFI
+    logic             FifoEn;                   // FCR bit 0
+    logic [7:0]       Lcr;                      // bit 7 = DLAB
+    logic [7:0]       Mcr;
+    logic [7:0]       Scr;
+    logic [7:0]       Dll;
+    logic [7:0]       Dlm;
+    logic             ThrePending;
+    logic [CNT_W-1:0] RxCount;
+    logic [PTR_W-1:0] RdPtr;
+    logic [PTR_W-1:0] WrPtr;
+    logic [7:0]       RxMem       [RX_DEPTH];
 
     // ─── Named fields ─────────────────────────────────────────────────────────
     logic Dlab;
@@ -95,10 +95,10 @@ module uart_16550
     end
 
     // ─── Access decode ────────────────────────────────────────────────────────
-    logic       Access;                         // APB access cycle
-    logic       InWin;                          // offset 0..7
-    logic       WordSel;                        // 0: registers 0..3, 1: registers 4..7
-    logic [2:0] RegSel;                         // register of a read (side effects)
+    logic             Access;                   // APB access cycle
+    logic             InWin;                    // offset 0..7
+    logic             WordSel;                  // 0: registers 0..3, 1: registers 4..7
+    logic [2:0]       RegSel;                   // register of a read (side effects)
     logic [OFF_W-4:0] AddrHigh;                 // PAddr bits above the 8-byte register window
 
     always_comb
@@ -111,8 +111,8 @@ module uart_16550
     end
 
     // Register n is written from lane n%4 of word n/4 when PStrb[n%4] is set
-    logic [7:0]       WrEn;
-    logic [3:0][7:0]  WrByte;                   // lane bytes of PWData
+    logic [7:0]      WrEn;
+    logic [3:0][7:0] WrByte; // lane bytes of PWData
 
     always_comb
     begin

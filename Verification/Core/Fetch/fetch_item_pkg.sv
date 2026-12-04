@@ -29,41 +29,41 @@ package fetch_item_pkg;
         rand logic [MMU_ASID_W-1:0]         SatpAsid;
         rand logic                          MStatusSUM;
         rand logic                          MStatusMXR;
-        rand logic                          TLBFlush;   // SFENCE.VMA or satp MODE change (one-cycle pulse)
+        rand logic                          TLBFlush;           // SFENCE.VMA or satp MODE change (one-cycle pulse)
         rand logic                          TLBFlushAnyVA;      // rs1 value == 0
         rand logic                          TLBFlushAnyAsid;    // rs2 value == 0
         rand logic [MMU_VPN_W-1:0]          TLBFlushVPN;
         rand logic [MMU_ASID_W-1:0]         TLBFlushAsid;
         rand bit [1:0]                      VaKind;     // 0: in RAM, 1: random, 2: canonical anywhere, 3: one bit off canonical
         rand bit                            FlushNear;  // flush VPN = the fetched page
-        logic                               StallBit;   // observed stall request
-        logic                               FlushBit;   // observed flush request
+        logic StallBit;                                 // observed stall request
+        logic FlushBit;                                 // observed flush request
 
         // Walker answer (driven by the fetch_top walker stand-in, observed)
-        logic                               RefillI;
-        logic [MMU_VPN_W-1:0]               RefillVPN;
-        logic [MMU_PPN_W-1:0]               RefillPPN;
-        logic [2:0]                         RefillLevel;
-        logic [6:0]                         RefillFlags;     // {G, D, A, U, X, W, R}
-        logic [MMU_ASID_W-1:0]              RefillAsid;
-        logic                               FaultI;
-        logic                               FaultAccI;
+        logic                  RefillI;
+        logic [MMU_VPN_W-1:0]  RefillVPN;
+        logic [MMU_PPN_W-1:0]  RefillPPN;
+        logic [2:0]            RefillLevel;
+        logic [6:0]            RefillFlags; // {G, D, A, U, X, W, R}
+        logic [MMU_ASID_W-1:0] RefillAsid;
+        logic                  FaultI;
+        logic                  FaultAccI;
 
-        logic [FINAL_DATA_WIDTH-1:0]        PCPlus4D;
-        logic [INSTR_WIDTH-1:0]             InstructionD;
-        logic                               ValidD;
-        logic                               FetchExcD;
+        logic [FINAL_DATA_WIDTH-1:0] PCPlus4D;
+        logic [INSTR_WIDTH-1:0]      InstructionD;
+        logic                        ValidD;
+        logic                        FetchExcD;
         exc_cause_t                         FetchExcCauseD;
-        logic [FINAL_DATA_WIDTH-1:0]        PCPlus4F;
-        logic                               CacheHitF;
-        logic                               ITLBMissF;
-        logic                               FaultClearI;
+        logic [FINAL_DATA_WIDTH-1:0] PCPlus4F;
+        logic                        CacheHitF;
+        logic                        ITLBMissF;
+        logic                        FaultClearI;
 
         // Coverage view of the ITLB (tied by fetch_top, never compared)
-        logic                               ITLBHit;
-        logic                               ITLBVAFault;
-        logic [2:0]                         HitLevel;
-        logic [2:0]                         HitClass;   // 0 none, 1 G page other ASID, 2 G page same ASID, 3 ASID match, 4 VPN only (ASID miss)
+        logic       ITLBHit;
+        logic       ITLBVAFault;
+        logic [2:0] HitLevel;
+        logic [2:0] HitClass; // 0 none, 1 G page other ASID, 2 G page same ASID, 3 ASID match, 4 VPN only (ASID miss)
 
 
 

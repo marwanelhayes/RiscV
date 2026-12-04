@@ -25,6 +25,7 @@ Scripts/
 ├── regress.sh       # Headless regression (all tops x XLEN x seeds, compliance, merged coverage)
 ├── synth.sh         # Yosys synthesis (outputs in Scratch/syn/out_rv<XLEN>/)
 ├── untrack.sh       # Untrack generated files
+├── align_sv.py      # Align SV declarations and trailing comments (whitespace only; --tabs for tabs)
 └── README.md        # This file
 ```
 (Run outputs go to `<repo>/Scratch/`, not tracked.)

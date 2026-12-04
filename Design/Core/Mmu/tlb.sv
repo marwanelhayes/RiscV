@@ -31,42 +31,42 @@ module tlb
 )
 (
     // ─── Clock and reset ───────────────────────────────────────────────────────
-    input clk,
-    input rst,
+    input                               clk,
+    input                               rst,
 
     // ── Lookup (combinational) ────────────────────────────────────────────────
-    input  logic [DATA_WIDTH-1:0] VAddr,        // lookup address
-    input  logic                  IsFetch,      // instruction fetch
-    input  logic                  IsStore,      // store, SC or AMO; load when both are low
-    input  priv_mode_t            Mode,         // effective mode of the access
-    input  logic                  Sum,          // mstatus.SUM
-    input  logic                  Mxr,          // mstatus.MXR
-    input  vm_mode_t              SatpMode,     // translation mode (selects the canonical VA width)
-    input  logic [ASID_W-1:0] SatpAsid,     // current ASID
-    output logic                  TLBHit,
-    output logic [PPN_W+11:0]   PAddr,        // superpage keeps the low VPN bits
-    output logic                  PageFault,    // permission/U/A/D fault, 0 on a miss
-    output logic                  VAFault,      // non-canonical VA (RV64 only, 0 on RV32)
+    input  logic       [DATA_WIDTH-1:0] VAddr,        // lookup address
+    input  logic                        IsFetch,      // instruction fetch
+    input  logic                        IsStore,      // store, SC or AMO; load when both are low
+    input  priv_mode_t                  Mode,         // effective mode of the access
+    input  logic                        Sum,          // mstatus.SUM
+    input  logic                        Mxr,          // mstatus.MXR
+    input  vm_mode_t                    SatpMode,     // translation mode (selects the canonical VA width)
+    input  logic       [ASID_W-1:0]     SatpAsid,     // current ASID
+    output logic                        TLBHit,
+    output logic       [PPN_W+11:0]     PAddr,        // superpage keeps the low VPN bits
+    output logic                        PageFault,    // permission/U/A/D fault, 0 on a miss
+    output logic                        VAFault,      // non-canonical VA (RV64 only, 0 on RV32)
 
     // ── Refill from the PTW ───────────────────────────────────────────────────
-    input  logic                  RefillEn,
-    input  logic [VPN_W-1:0]  RefillVPN,
-    input  logic [PPN_W-1:0]  RefillPPN,
-    input  logic [2:0]            RefillLevel,  // 0 = 4 KiB ... 4 = 256 TiB
-    input  logic [6:0]            RefillFlags,  // {G, D, A, U, X, W, R}
-    input  logic [ASID_W-1:0] RefillAsid,
+    input  logic                        RefillEn,
+    input  logic       [VPN_W-1:0]      RefillVPN,
+    input  logic       [PPN_W-1:0]      RefillPPN,
+    input  logic       [2:0]            RefillLevel,  // 0 = 4 KiB ... 4 = 256 TiB
+    input  logic       [6:0]            RefillFlags,  // {G, D, A, U, X, W, R}
+    input  logic       [ASID_W-1:0]     RefillAsid,
 
     // ── Maintenance (SFENCE.VMA, Priv §12.2.1) ────────────────────────────────
-    input  logic                  FlushEn,      // wins over a refill in the same cycle
-    input  logic                  FlushAnyVA,   // rs1 value == 0: every address
-    input  logic                  FlushAnyAsid, // rs2 value == 0: every ASID, global included
-    input  logic [VPN_W-1:0]  FlushVPN,     // rs1 value >> 12 (low 12 bits and bits above the VPN are never read)
-    input  logic [ASID_W-1:0] FlushAsid     // rs2 value
+    input  logic                        FlushEn,      // wins over a refill in the same cycle
+    input  logic                        FlushAnyVA,   // rs1 value == 0: every address
+    input  logic                        FlushAnyAsid, // rs2 value == 0: every ASID, global included
+    input  logic       [VPN_W-1:0]      FlushVPN,     // rs1 value >> 12 (low 12 bits and bits above the VPN are never read)
+    input  logic       [ASID_W-1:0]     FlushAsid     // rs2 value
 );
 
-    localparam int PA_W      = PPN_W + 12;          // translated PA: 34 / 56
-    localparam int IDX_W     = $clog2(ENTRIES);
-    localparam int LEVELS    = VPN_W / VPN_IDX_W;    // Sv32: 2, Sv57: 5
+    localparam int PA_W   = PPN_W + 12;             // translated PA: 34 / 56
+    localparam int IDX_W  = $clog2(ENTRIES);
+    localparam int LEVELS = VPN_W / VPN_IDX_W;      // Sv32: 2, Sv57: 5
 
     // VPN bits below the superpage boundary of a level (Priv §12.3.2 step 10)
     function automatic logic [VPN_W-1:0] level_mask (logic [2:0] level);
@@ -74,14 +74,14 @@ module tlb
     endfunction
 
     // ─── Entry storage ────────────────────────────────────────────────────────
-    logic [ENTRIES-1:0]                 Valid;
-    logic [ENTRIES-1:0][2:0]            Level;
-    logic [ENTRIES-1:0]                 Global;
+    logic [ENTRIES-1:0]             Valid;
+    logic [ENTRIES-1:0][2:0]        Level;
+    logic [ENTRIES-1:0]             Global;
     logic [ENTRIES-1:0][ASID_W-1:0] Asid;
     logic [ENTRIES-1:0][VPN_W-1:0]  VPN;
     logic [ENTRIES-1:0][PPN_W-1:0]  PPN;
-    logic [ENTRIES-1:0][5:0]            Flags;      // {D, A, U, X, W, R}
-    logic [IDX_W-1:0]                   Ptr;        // next slot to replace
+    logic [ENTRIES-1:0][5:0]        Flags;          // {D, A, U, X, W, R}
+    logic [IDX_W-1:0]               Ptr;            // next slot to replace
 
     // ─── Refill flags, split once ─────────────────────────────────────────────
     logic RefillGlobal, RefillD, RefillA, RefillU, RefillX, RefillW, RefillR;
@@ -99,10 +99,10 @@ module tlb
 
     // ─── Virtual address fields (Priv §12.3.1, §12.4.1), split once ───────────
     // VPN[i] is level i of the page number; the stored entry VPN is read through the same view.
-    logic [LEVELS-1:0][VPN_IDX_W-1:0]             LookupVPN;    // RV64 Sv39/48: high VPN levels are sign copies, a full compare is exact for canonical VAs
-    logic [LEVELS-1:0][VPN_IDX_W-1:0]             FlushVPNLvl;
+    logic [LEVELS-1:0][VPN_IDX_W-1:0]              LookupVPN; // RV64 Sv39/48: high VPN levels are sign copies, a full compare is exact for canonical VAs
+    logic [LEVELS-1:0][VPN_IDX_W-1:0]              FlushVPNLvl;
     logic [ENTRIES-1:0][LEVELS-1:0][VPN_IDX_W-1:0] EntryVPN;
-    logic [11:0]                                  PageOffset;
+    logic [11:0]                                   PageOffset;
 
     always_comb
     begin
@@ -112,20 +112,20 @@ module tlb
             LookupVPN[l]   = VAddr[12 + l * VPN_IDX_W +: VPN_IDX_W];
             FlushVPNLvl[l] = FlushVPN[l * VPN_IDX_W +: VPN_IDX_W];
         end
-        EntryVPN = VPN;
+        EntryVPN = VPN; // Stores all VPN levels that were added in refills for easier comparison and slicing (Contains VPN[0] = level 0, VPN[1] = level 1, etc.)
     end
 
     // ─── Lookup ───────────────────────────────────────────────────────────────
-    logic [ENTRIES-1:0]   VpnHit;               // VPN matches at every level the entry's superpage level keeps
-    logic [ENTRIES-1:0]   FlushVpnHit;
-    logic [ENTRIES-1:0]   HitVec;
-    logic [ENTRIES-1:0]   FlushHit;             // entries the SFENCE.VMA removes
-    logic [IDX_W-1:0]     HitIdx;               // lowest hitting entry
-    logic [5:0]           HitFlags;
-    logic                 FlagD, FlagA, FlagU, FlagX, FlagW, FlagR;
-    logic                 UFault, PermFault, AdFault;
-    logic [PPN_W-1:0] PPNMask;
-    logic [DATA_WIDTH-1:0] VaTop;               // VAddr >>> (va_bits - 1): all-equal top bits give 0 or -1
+    logic [ENTRIES-1:0]    VpnHit;                // VPN matches at every level the entry's superpage level keeps
+    logic [ENTRIES-1:0]    FlushVpnHit;
+    logic [ENTRIES-1:0]    HitVec;
+    logic [ENTRIES-1:0]    FlushHit;              // entries the SFENCE.VMA removes
+    logic [IDX_W-1:0]      HitIdx;                // lowest hitting entry
+    logic [5:0]            HitFlags;
+    logic                  FlagD, FlagA, FlagU, FlagX, FlagW, FlagR;
+    logic                  UFault, PermFault, AdFault;
+    logic [PPN_W-1:0]      PPNMask;
+    logic [DATA_WIDTH-1:0] VaTop;                 // VAddr >>> (va_bits - 1): all-equal top bits give 0 or -1
 
     always_comb
     begin
@@ -168,13 +168,13 @@ module tlb
         PAddr   = {(PPN[HitIdx] & ~PPNMask) | (PPN_W'(LookupVPN) & PPNMask), PageOffset};
 
         if (Mode == UserMode)
-            UFault = !FlagU;
+            UFault = !FlagU; // Data doesn't belong to user
         else
-            UFault = FlagU && (IsFetch || !Sum);
+            UFault = FlagU && (IsFetch || !Sum); // Supervisor mode cannot execute instructions from user pages
         if (IsFetch)
-            PermFault = !FlagX;
+            PermFault = !FlagX; // Instruction fetch from a non-executable page Permission fault
         else if (IsStore)
-            PermFault = !FlagW;
+            PermFault = !FlagW; // Store to a non-writable page Permission fault
         else
             PermFault = !(FlagR || (Mxr && FlagX));
         AdFault = !FlagA || (IsStore && !FlagD);                                     // Svade

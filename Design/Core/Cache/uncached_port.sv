@@ -19,62 +19,62 @@ module uncached_port
 #(
     parameter int DATA_WIDTH = 32,
     parameter int ADDR_WIDTH = 32,
-    parameter int AXI_SIZE   = 4                    // AxSIZE port width (as the cache)
+    parameter int AXI_SIZE   = 4 // AxSIZE port width (as the cache)
 )
 (
     // ─── Clock and reset ──────────────────────────────────────────────────────
-    input  logic                      clk,
-    input  logic                      rst,          // active low, asynchronous
+    input  logic                            clk,
+    input  logic                            rst,     // active low, asynchronous
 
     // ─── Request from memory_stage ────────────────────────────────────────────
-    input  logic                      Req,          // uncached access in M, not yet started
-    input  logic                      IsWrite,      // store (else load)
-    input  logic [ADDR_WIDTH-1:0]     Addr,         // exact physical address
-    input  logic [2:0]                Size,         // log2(bytes)
-    input  logic [DATA_WIDTH-1:0]     WData,        // store data, replicated over the lanes
-    input  logic [(DATA_WIDTH/8)-1:0] ByteEn,       // store byte enables
-    input  logic                      StallW,       // M instruction is held
+    input  logic                            Req,     // uncached access in M, not yet started
+    input  logic                            IsWrite, // store (else load)
+    input  logic       [ADDR_WIDTH-1:0]     Addr,    // exact physical address
+    input  logic       [2:0]                Size,    // log2(bytes)
+    input  logic       [DATA_WIDTH-1:0]     WData,   // store data, replicated over the lanes
+    input  logic       [(DATA_WIDTH/8)-1:0] ByteEn,  // store byte enables
+    input  logic                            StallW,  // M instruction is held
 
     // ─── Response to memory_stage ─────────────────────────────────────────────
-    output logic                      Busy,         // port owns the AXI master
-    output logic                      Done,         // access complete, held until !StallW
-    output logic [DATA_WIDTH-1:0]     RData,        // load data, byte lanes as on the bus
-    output logic                      Err,          // bus answered with an error
+    output logic                            Busy,    // port owns the AXI master
+    output logic                            Done,    // access complete, held until !StallW
+    output logic       [DATA_WIDTH-1:0]     RData,   // load data, byte lanes as on the bus
+    output logic                            Err,     // bus answered with an error
 
     // ─── AXI4 master: write address channel ───────────────────────────────────
-    output logic [ADDR_WIDTH-1:0]     MAWAddr,
-    output logic [7:0]                MAWLen,
-    output logic [AXI_SIZE-1:0]       MAWSize,
-    output axi_burst_t                MAWBurst,
-    output logic                      MAWValid,
-    input  logic                      MAWReady,
+    output logic       [ADDR_WIDTH-1:0]     MAWAddr,
+    output logic       [7:0]                MAWLen,
+    output logic       [AXI_SIZE-1:0]       MAWSize,
+    output axi_burst_t                      MAWBurst,
+    output logic                            MAWValid,
+    input  logic                            MAWReady,
 
     // ─── AXI4 master: write data channel ──────────────────────────────────────
-    output logic [DATA_WIDTH-1:0]     MWData,
-    output logic [(DATA_WIDTH/8)-1:0] MWStrb,
-    output logic                      MWLast,
-    output logic                      MWValid,
-    input  logic                      MWReady,
+    output logic       [DATA_WIDTH-1:0]     MWData,
+    output logic       [(DATA_WIDTH/8)-1:0] MWStrb,
+    output logic                            MWLast,
+    output logic                            MWValid,
+    input  logic                            MWReady,
 
     // ─── AXI4 master: write response channel ──────────────────────────────────
-    output logic                      MBReady,
-    input  axi_resp_t                 MBResp,
-    input  logic                      MBValid,
+    output logic                            MBReady,
+    input  axi_resp_t                       MBResp,
+    input  logic                            MBValid,
 
     // ─── AXI4 master: read address channel ────────────────────────────────────
-    output logic [ADDR_WIDTH-1:0]     MARAddr,
-    output logic [7:0]                MARLen,
-    output logic [AXI_SIZE-1:0]       MARSize,
-    output axi_burst_t                MARBurst,
-    output logic                      MARValid,
-    input  logic                      MARReady,
+    output logic       [ADDR_WIDTH-1:0]     MARAddr,
+    output logic       [7:0]                MARLen,
+    output logic       [AXI_SIZE-1:0]       MARSize,
+    output axi_burst_t                      MARBurst,
+    output logic                            MARValid,
+    input  logic                            MARReady,
 
     // ─── AXI4 master: read data channel ───────────────────────────────────────
-    output logic                      MRReady,
-    input  logic [DATA_WIDTH-1:0]     MRRData,
-    input  axi_resp_t                 MRRResp,
-    input  logic                      MRRLast,
-    input  logic                      MRRValid
+    output logic                            MRReady,
+    input  logic       [DATA_WIDTH-1:0]     MRRData,
+    input  axi_resp_t                       MRRResp,
+    input  logic                            MRRLast,
+    input  logic                            MRRValid
 );
 
     typedef enum logic [1:0] {UcIdle, UcAddr, UcResp, UcDone} uc_state_t;

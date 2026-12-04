@@ -37,10 +37,10 @@ package clint_predictor_pkg;
             super.new(name, parent);
         endfunction:new
 
-        int unsigned div;               // TIMEBASE_DIV of the DUT (from the top)
-        int unsigned clocks;            // clocks since the last tick
-        bit          msip;
-        logic [63:0] mtimecmp, mtime;
+        int unsigned        div;        // TIMEBASE_DIV of the DUT (from the top)
+        int unsigned        clocks;     // clocks since the last tick
+        bit                 msip;
+        logic        [63:0] mtimecmp, mtime;
 
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);

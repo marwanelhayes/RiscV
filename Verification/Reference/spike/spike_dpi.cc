@@ -247,6 +247,7 @@ int spike_init(int xlen_in, const char* image, unsigned int mvendorid_in, const 
     sim->cfg.isa = isa.c_str();
     sim->cfg.priv = "MSU";
     sim->cfg.wfi_as_nop = true;
+    sim->cfg.trigger_count = 0;      // the core implements Sdtrig with zero triggers (tselect/tdata1-3/tinfo read 0)
     devnull = std::fopen("/dev/null", "w");
     proc = new processor_t(sim->cfg.isa, sim->cfg.priv, &sim->cfg, sim, 0, false, devnull, nullout);
     // Sv32 (RV32) or up to Sv57 (RV64), ASID bits kept (IMPL_MMU_ASID default). Before

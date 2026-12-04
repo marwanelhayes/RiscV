@@ -32,16 +32,16 @@ package plic_predictor_pkg;
 
     typedef enum
     {
-        EV_CLAIM_NONE,          // nothing claimable
-        EV_CLAIM_ID,            // a source returned
-        EV_CLAIM_TIE,           // returned source won a priority tie by lowest ID
-        EV_CLAIM_BELOW_THR,     // returned source, but EIP is low (priority <= threshold)
-        EV_CLAIM_PRIO0,         // 0 returned although a pending enabled source has priority 0
-        EV_CLAIM_DISABLED,      // 0 returned although a source is pending but not enabled here
-        EV_COMPLETE_RELEASED,   // enabled ID in flight: released
-        EV_COMPLETE_NOT_FLIGHT, // enabled ID not in flight: no change
-        EV_COMPLETE_NOT_ENABLED,// ID 1..N not enabled for the context: ignored
-        EV_COMPLETE_ZERO        // ID 0: ignored
+        EV_CLAIM_NONE,           // nothing claimable
+        EV_CLAIM_ID,             // a source returned
+        EV_CLAIM_TIE,            // returned source won a priority tie by lowest ID
+        EV_CLAIM_BELOW_THR,      // returned source, but EIP is low (priority <= threshold)
+        EV_CLAIM_PRIO0,          // 0 returned although a pending enabled source has priority 0
+        EV_CLAIM_DISABLED,       // 0 returned although a source is pending but not enabled here
+        EV_COMPLETE_RELEASED,    // enabled ID in flight: released
+        EV_COMPLETE_NOT_FLIGHT,  // enabled ID not in flight: no change
+        EV_COMPLETE_NOT_ENABLED, // ID 1..N not enabled for the context: ignored
+        EV_COMPLETE_ZERO         // ID 0: ignored
     } model_ev_t;
 
     typedef enum { GW_BLOCKED, GW_SET, GW_REPEND } gw_ev_t;
@@ -56,10 +56,10 @@ package plic_predictor_pkg;
         // ─── Model state ─────────────────────────────────────────────────────
         bit [PLIC_SOURCES:1]  pending;
         bit [PLIC_SOURCES:1]  inflight;
-        bit [PLIC_SOURCES:1]  completed;        // completed since the last claim (coverage only)
-        bit [PLIC_SOURCES:1]  en [2];
-        bit [PLIC_PRIO_W-1:0] thr [2];
-        bit [PLIC_PRIO_W-1:0] prio [1:PLIC_SOURCES];
+        bit [PLIC_SOURCES:1]  completed; // completed since the last claim (coverage only)
+        bit [PLIC_SOURCES:1]  en        [2];
+        bit [PLIC_PRIO_W-1:0] thr       [2];
+        bit [PLIC_PRIO_W-1:0] prio      [1:PLIC_SOURCES];
 
         // ─── Coverage of the model's decisions ───────────────────────────────
         model_ev_t cov_ev;
@@ -117,7 +117,7 @@ package plic_predictor_pkg;
         // ─── Spec rules ──────────────────────────────────────────────────────
         // Claimable: pending, enabled for c, priority > 0. Winner: highest priority, then lowest ID
         function int claim_id (bit c, output bit tie);
-            int best = 0;
+            int best   = 0;
             int winner = 0;
             int n_best = 0;
             for (int i = 1; i <= PLIC_SOURCES; i++)
@@ -153,8 +153,8 @@ package plic_predictor_pkg;
 
         // Register read value; offset decode from the register map of the PLIC spec
         function bit [31:0] read_reg (bit [PLIC_OFF_W-1:0] a);
-            bit [PLIC_OFF_W-1:0] w = {a[PLIC_OFF_W-1:2], 2'b00};
-            bit tie;
+            bit [PLIC_OFF_W-1:0] w   = {a[PLIC_OFF_W-1:2], 2'b00};
+            bit                  tie;
             if (w >= 26'h4 && w <= 26'h4 * PLIC_SOURCES)
                 return 32'(prio[w >> 2]);
             if (w == 26'h001000)
@@ -212,10 +212,10 @@ package plic_predictor_pkg;
             plic_item e;
             bit [PLIC_SOURCES:1] pend_n;
             bit [PLIC_SOURCES:1] infl_n;
-            bit [31:0] data;
+            bit [31:0]           data;
             bit [PLIC_OFF_W-1:0] w;
-            bit tie;
-            int id;
+            bit                  tie;
+            int                  id;
             if (!$cast(e, t.clone()))
                 `uvm_fatal(get_type_name(), "Failed to clone PLIC transaction")
             e.PReady = 1'b1;

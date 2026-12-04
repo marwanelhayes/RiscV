@@ -11,15 +11,15 @@ import uvm_pkg::*;
 import shared_pkg::*;
 
 module tlb_sva #(parameter int ENTRIES = 8) (
-    input logic clk, rst,
-    input logic RefillEn, FlushEn, FlushAnyVA, FlushAnyAsid, TLBHit, PageFault, VAFault,
-    input vm_mode_t SatpMode,
-    input logic [MMU_VPN_W-1:0] RefillVPN,
-    input logic [ENTRIES-1:0] HitVec, Valid, Global, FlushHit,
-    input logic [ENTRIES-1:0][2:0] Level,
-    input logic [ENTRIES-1:0][MMU_ASID_W-1:0] Asid,
-    input logic [ENTRIES-1:0][MMU_VPN_W-1:0] VPN,
-    input logic [$clog2(ENTRIES)-1:0] Ptr
+    input logic                                   clk, rst,
+    input logic                                   RefillEn, FlushEn, FlushAnyVA, FlushAnyAsid, TLBHit, PageFault, VAFault,
+    input vm_mode_t                               SatpMode,
+    input logic     [MMU_VPN_W-1:0]               RefillVPN,
+    input logic     [ENTRIES-1:0]                 HitVec, Valid, Global, FlushHit,
+    input logic     [ENTRIES-1:0][2:0]            Level,
+    input logic     [ENTRIES-1:0][MMU_ASID_W-1:0] Asid,
+    input logic     [ENTRIES-1:0][MMU_VPN_W-1:0]  VPN,
+    input logic     [$clog2(ENTRIES)-1:0]         Ptr
 );
     default clocking @(posedge clk);
     endclocking

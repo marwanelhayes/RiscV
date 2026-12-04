@@ -35,69 +35,69 @@ module ptw
 )
 (
     // ─── Clock and reset ───────────────────────────────────────────────────────
-    input logic clk,
-    input logic rst,                                // Active-low async
+    input  logic                      clk,
+    input  logic                      rst,          // Active-low async
 
     // ── TLB miss requests ───────────────────────────────────────────────────────
-    input  logic                     ReqI,          // ITLB miss
-    input  logic                     ReqD,          // DTLB miss (wins over ReqI)
-    input  logic [DATA_WIDTH-1:0]    VAddrI,        // ITLB miss address
-    input  logic [DATA_WIDTH-1:0]    VAddrD,        // DTLB miss address
-    input  vm_mode_t                 SatpMode,      // Translation mode, latched at walk start
-    input  logic [PPN_W-1:0]     SatpPpn,       // Root page table PPN, latched at walk start
-    input  logic [ASID_W-1:0]    SatpAsid,      // ASID, latched at walk start
+    input  logic                      ReqI,         // ITLB miss
+    input  logic                      ReqD,         // DTLB miss (wins over ReqI)
+    input  logic     [DATA_WIDTH-1:0] VAddrI,       // ITLB miss address
+    input  logic     [DATA_WIDTH-1:0] VAddrD,       // DTLB miss address
+    input  vm_mode_t                  SatpMode,     // Translation mode, latched at walk start
+    input  logic     [PPN_W-1:0]      SatpPpn,      // Root page table PPN, latched at walk start
+    input  logic     [ASID_W-1:0]     SatpAsid,     // ASID, latched at walk start
 
     // ── PTE read on the D-cache CPU port ────────────────────────────────────────
-    output logic                     PtwReadEn,     // PTE read request
-    output logic [PPN_W+11:0]      PtwAddr,       // PTE physical address
-    input  logic                     PtwAddrFault,  // PtwAddr fails PMA/PMP: nothing is read
-    input  logic                     PtwReadDone,   // PTE read data valid
-    input  logic [DATA_WIDTH-1:0]    PtwReadData,   // PTE
+    output logic                      PtwReadEn,    // PTE read request
+    output logic     [PPN_W+11:0]     PtwAddr,      // PTE physical address
+    input  logic                      PtwAddrFault, // PtwAddr fails PMA/PMP: nothing is read
+    input  logic                      PtwReadDone,  // PTE read data valid
+    input  logic     [DATA_WIDTH-1:0] PtwReadData,  // PTE
 
     // ── TLB refill ──────────────────────────────────────────────────────────────
-    output logic                     RefillI,       // Refill the ITLB (one-cycle pulse)
-    output logic                     RefillD,       // Refill the DTLB (one-cycle pulse)
-    output logic [VPN_W-1:0]     RefillVPN,     // Refill virtual page number
-    output logic [PPN_W-1:0]     RefillPPN,     // Refill physical page number
-    output logic [2:0]               RefillLevel,   // Leaf level: 0 = 4 KiB, 1 = 4 MiB / 2 MiB, 2 = 1 GiB, ...
-    output logic [6:0]               RefillFlags,   // Refill {G, D, A, U, X, W, R}
-    output logic [ASID_W-1:0]    RefillAsid,    // ASID of the walk
+    output logic                      RefillI,      // Refill the ITLB (one-cycle pulse)
+    output logic                      RefillD,      // Refill the DTLB (one-cycle pulse)
+    output logic     [VPN_W-1:0]      RefillVPN,    // Refill virtual page number
+    output logic     [PPN_W-1:0]      RefillPPN,    // Refill physical page number
+    output logic     [2:0]            RefillLevel,  // Leaf level: 0 = 4 KiB, 1 = 4 MiB / 2 MiB, 2 = 1 GiB, ...
+    output logic     [6:0]            RefillFlags,  // Refill {G, D, A, U, X, W, R}
+    output logic     [ASID_W-1:0]     RefillAsid,   // ASID of the walk
 
     // ── Walk faults ─────────────────────────────────────────────────────────────
-    output logic                     FaultI,        // Held ITLB walk fault
-    output logic                     FaultAccI,     // ... is an access fault (else page fault)
-    output logic                     FaultD,        // Held DTLB walk fault
-    output logic                     FaultAccD,     // ... is an access fault (else page fault)
-    input  logic                     FaultClearI,   // Requester consumed FaultI
-    input  logic                     FaultClearD,   // Requester consumed FaultD
+    output logic                      FaultI,       // Held ITLB walk fault
+    output logic                      FaultAccI,    // ... is an access fault (else page fault)
+    output logic                      FaultD,       // Held DTLB walk fault
+    output logic                      FaultAccD,    // ... is an access fault (else page fault)
+    input  logic                      FaultClearI,  // Requester consumed FaultI
+    input  logic                      FaultClearD,  // Requester consumed FaultD
 
     // ── Status ──────────────────────────────────────────────────────────────────
-    output logic                     PTWBusy        // Walk in progress or a request pending
+    output logic                      PTWBusy       // Walk in progress or a request pending
 );
 
-    localparam int PA_W      = PPN_W + 12;          // translated PA: 34 / 56
-    localparam int LEVELS    = VPN_W / VPN_IDX_W;    // Sv32: 2, Sv57: 5
+    localparam int PA_W   = PPN_W + 12;             // translated PA: 34 / 56
+    localparam int LEVELS = VPN_W / VPN_IDX_W;      // Sv32: 2, Sv57: 5
 
     ptw_state_t State;
-    logic                  ForI;                    // Walk serves the ITLB
+    logic              ForI;                    // Walk serves the ITLB
     logic [VPN_W-1:0]  VA;                      // VPN being translated
-    logic [2:0]            Level;                   // Level of the table being read, 0 = leaf table
+    logic [2:0]        Level;                   // Level of the table being read, 0 = leaf table
     logic [PPN_W-1:0]  Base;                    // PPN of the table being read
     logic [ASID_W-1:0] Asid;                    // ASID of the walk
 
     // ─── PTE fields (Priv §12.3.2, §12.4.1); RSW [9:8] is never read ───────────
-    logic Valid;
-    logic Readable;
-    logic Writable;
-    logic Executable;
-    logic User;
-    logic Global;
-    logic Accessed;
-    logic Dirty;
+    logic             Valid;
+    logic             Readable;
+    logic             Writable;
+    logic             Executable;
+    logic             User;
+    logic             Global;
+    logic             Accessed;
+    logic             Dirty;
     logic [PPN_W-1:0] PhysPageNum;
-    logic       Napot;                              // N, bit 63 (no Svnapot)
-    logic [1:0] Pbmt;                               // PBMT, bits 62:61 (no Svpbmt)
-    logic [6:0] Reserved;                           // Bits 60:54
+    logic             Napot;                        // N, bit 63 (no Svnapot)
+    logic [1:0]       Pbmt;                         // PBMT, bits 62:61 (no Svpbmt)
+    logic [6:0]       Reserved;                     // Bits 60:54
 
     // Bits the walker never reads: page offsets, VA above the widest mode, RSW.
     // The name matches Verilator's default *unused* pattern (lower case); no lint waiver.
@@ -141,15 +141,15 @@ module ptw
     end
 
     // ─── PTE evaluation (steps 3-5 and 7 of the translation process) ──────────
-    logic Evaluate;
-    logic Invalid;
-    logic Pointer;
-    logic Misaligned;
-    logic Descend;
-    logic Leaf;
-    logic WalkFault;
-    logic [VPN_IDX_W-1:0] VpnSeg;                   // VPN[Level]
-    logic [PPN_W-1:0] SuperMask;                // Low Level*VPN_IDX_W PPN bits
+    logic                 Evaluate;
+    logic                 Invalid;
+    logic                 Pointer;
+    logic                 Misaligned;
+    logic                 Descend;
+    logic                 Leaf;
+    logic                 WalkFault;
+    logic [VPN_IDX_W-1:0] VpnSeg;               // VPN[Level]
+    logic [PPN_W-1:0]     SuperMask;            // Low Level*VPN_IDX_W PPN bits
 
     always_comb
     begin
@@ -173,8 +173,8 @@ module ptw
 
         Evaluate   = (State == PTW_READ) && !PtwAddrFault && PtwReadDone;
         Invalid    = !Valid || (!Readable && Writable) || Napot || (Pbmt != 2'b00) || (Reserved != 7'b0);
-        Pointer    = !Readable && !Executable;     // Non-leaf PTE (R=0, X=0)
-        Misaligned = (PhysPageNum & SuperMask) != '0;  // Misaligned superpage (Priv §12.3.2)
+        Pointer    = !Readable && !Executable;        // Non-leaf PTE (R=0, X=0)
+        Misaligned = (PhysPageNum & SuperMask) != '0; // Misaligned superpage (Priv §12.3.2)
         Descend    = Evaluate && !Invalid && Pointer && (Level != 3'd0) && !(Dirty || Accessed || User);
         Leaf       = Evaluate && !Invalid && !Pointer && !Misaligned;
         WalkFault  = ((State == PTW_READ) && PtwAddrFault) || (Evaluate && !Descend && !Leaf);

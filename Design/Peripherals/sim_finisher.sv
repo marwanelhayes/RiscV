@@ -20,24 +20,24 @@ module sim_finisher
 )
 (
     // ─── Clock and reset ──────────────────────────────────────────────────────
-    input  logic                clk,
-    input  logic                rst,            // active low, asynchronous
+    input  logic             clk,
+    input  logic             rst,               // active low, asynchronous
 
     // ─── APB4 slave port ──────────────────────────────────────────────────────
-    input  logic                PSel,
-    input  logic                PEnable,
-    input  logic                PWrite,
-    input  logic [OFF_W-1:0]    PAddr,          // offset inside the device
-    input  logic [31:0]         PWData,
-    input  logic [3:0]          PStrb,
-    output logic [31:0]         PRData,
-    output logic                PReady,         // always 1 (no wait states)
-    output logic                PSlvErr,        // always 0
+    input  logic             PSel,
+    input  logic             PEnable,
+    input  logic             PWrite,
+    input  logic [OFF_W-1:0] PAddr,             // offset inside the device
+    input  logic [31:0]      PWData,
+    input  logic [3:0]       PStrb,
+    output logic [31:0]      PRData,
+    output logic             PReady,            // always 1 (no wait states)
+    output logic             PSlvErr,           // always 0
 
     // ─── Bench ────────────────────────────────────────────────────────────────
-    output logic                SimFinish,      // one-cycle pulse
-    output logic                SimPass,
-    output logic [15:0]         SimCode         // exit code of a failing run
+    output logic             SimFinish,         // one-cycle pulse
+    output logic             SimPass,
+    output logic [15:0]      SimCode            // exit code of a failing run
 );
 
     localparam logic [15:0] FINISH_PASS = 16'h5555;

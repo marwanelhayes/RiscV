@@ -13,22 +13,22 @@ import shared_pkg::*;
 
 interface wb_wr 
 (
-    input clk,
-    input rst,
-    input PCSrcE,
-    input StallF,
-    input [FINAL_DATA_WIDTH-1:0] PCPlus4F,
-    input [FINAL_DATA_WIDTH-1:0] PCBranchE,
-    input [FINAL_DATA_WIDTH-1:0] ALUOutW,
-    input [FINAL_DATA_WIDTH-1:0] ReadDataW,
-    input selector_t SelectorW,
-    input logic [FINAL_DATA_WIDTH-1:0] CsrOutPC,
-    input logic TrapIsSet,
-    input [FINAL_DATA_WIDTH-1:0] PCPlus4W,
-    input [FINAL_DATA_WIDTH-1:0] CsrOutW,
+    input                                   clk,
+    input                                   rst,
+    input                                   PCSrcE,
+    input                                   StallF,
+    input            [FINAL_DATA_WIDTH-1:0] PCPlus4F,
+    input            [FINAL_DATA_WIDTH-1:0] PCBranchE,
+    input            [FINAL_DATA_WIDTH-1:0] ALUOutW,
+    input            [FINAL_DATA_WIDTH-1:0] ReadDataW,
+    input selector_t                        SelectorW,
+    input logic      [FINAL_DATA_WIDTH-1:0] CsrOutPC,
+    input logic                             TrapIsSet,
+    input            [FINAL_DATA_WIDTH-1:0] PCPlus4W,
+    input            [FINAL_DATA_WIDTH-1:0] CsrOutW,
     
-    input logic [FINAL_DATA_WIDTH-1:0] ResultW,
-    input logic [FINAL_DATA_WIDTH-1:0] PCF
+    input logic      [FINAL_DATA_WIDTH-1:0] ResultW,
+    input logic      [FINAL_DATA_WIDTH-1:0] PCF
 );
 
 

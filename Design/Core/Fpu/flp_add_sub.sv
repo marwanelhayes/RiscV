@@ -21,38 +21,38 @@ import shared_pkg::*;
 
 module flp_add_sub
 #(
-    parameter flp_t PRECISION   = SINGLE
+    parameter  flp_t PRECISION = SINGLE,
+    localparam int   WIDTH     = (PRECISION == SINGLE) ? 32 : 64 // FLEN; fixed by PRECISION, not overridable
 )(
     // ─── Operand inputs ───────────────────────────────────────────────────────
-    input   logic [(PRECISION == SINGLE ? 32 : 64)-1:0] a,           // First floating-point operand
-    input   logic [(PRECISION == SINGLE ? 32 : 64)-1:0] b,           // Second floating-point operand
+    input  logic        [WIDTH-1:0] a,          // First floating-point operand
+    input  logic        [WIDTH-1:0] b,          // Second floating-point operand
 
     // ─── Clock and reset ───────────────────────────────────────────────────────
-    input   logic clk,                     // Clock signal
-    input   logic rst,                     // Asynchronous reset
+    input  logic                    clk,        // Clock signal
+    input  logic                    rst,        // Asynchronous reset
 
     // ─── Control signals ───────────────────────────────────────────────────
-    input   logic valid,                   // Operation valid (start)
-    input   mode_t mode,                   // ADD (0) or SUB (1) mode
-    input   round_mode_t round_mode,       // Rounding mode selection
+    input  logic                    valid,      // Operation valid (start)
+    input  mode_t                   mode,       // ADD (0) or SUB (1) mode
+    input  round_mode_t             round_mode, // Rounding mode selection
 
     // ─── Status outputs ───────────────────────────────────────────────────
-    output  logic busy,                    // Operation in progress
-    output  logic done,                    // Operation complete
-    output  logic Overflow,                // Result overflowed
-    output  logic Underflow,               // Result underflowed
-    output  logic NaN,                     // Result is NaN
-    output  logic Inf,                     // Result is infinity
-    output  logic Zero,                    // Result is zero
+    output logic                    busy,       // Operation in progress
+    output logic                    done,       // Operation complete
+    output logic                    Overflow,   // Result overflowed
+    output logic                    Underflow,  // Result underflowed
+    output logic                    NaN,        // Result is NaN
+    output logic                    Inf,        // Result is infinity
+    output logic                    Zero,       // Result is zero
 
     // ─── Result output ─────────────────────────────────────────────────────
-    output  logic [(PRECISION == SINGLE ? 32 : 64)-1:0] result        // Floating-point result
+    output logic        [WIDTH-1:0] result      // Floating-point result
 );
 
-    localparam int  WIDTH       = (PRECISION == SINGLE) ? 32 : 64;
-    localparam int  EXP_BITS    = (PRECISION == SINGLE) ? 8  : 11;
-    localparam int  FRAC_BITS   = (PRECISION == SINGLE) ? 23 : 52;
-    localparam int  BIAS        = (PRECISION == SINGLE) ? 127: 1023;
+    localparam int EXP_BITS  = (PRECISION == SINGLE) ? 8  : 11;
+    localparam int FRAC_BITS = (PRECISION == SINGLE) ? 23 : 52;
+    localparam int BIAS      = (PRECISION == SINGLE) ? 127: 1023;
 
     logic [WIDTH-1:0] a_reg, a_next;
     logic [WIDTH-1:0] b_reg, b_next;
@@ -60,54 +60,54 @@ module flp_add_sub
     round_mode_t round_mode_reg, round_mode_next;
     flp_add_sub_state_t state_reg, state_next;
 
-    logic SignA_reg, SignA_next;
-    logic SignB_reg, SignB_next;
-    logic AIsZero_reg, AIsZero_next;
-    logic BIsZero_reg, BIsZero_next;
-    logic AIsInf_reg, AIsInf_next;
-    logic BIsInf_reg, BIsInf_next;
-    logic AIsNan_reg, AIsNan_next;
-    logic BIsNan_reg, BIsNan_next;
-    logic AIsSub_reg, AIsSub_next;
-    logic BIsSub_reg, BIsSub_next;
+    logic                SignA_reg, SignA_next;
+    logic                SignB_reg, SignB_next;
+    logic                AIsZero_reg, AIsZero_next;
+    logic                BIsZero_reg, BIsZero_next;
+    logic                AIsInf_reg, AIsInf_next;
+    logic                BIsInf_reg, BIsInf_next;
+    logic                AIsNan_reg, AIsNan_next;
+    logic                BIsNan_reg, BIsNan_next;
+    logic                AIsSub_reg, AIsSub_next;
+    logic                BIsSub_reg, BIsSub_next;
     logic [EXP_BITS-1:0] ExpA_reg, ExpA_next;
     logic [EXP_BITS-1:0] ExpB_reg, ExpB_next;
 
-    logic [FRAC_BITS:0] MantA_reg, MantA_next;
-    logic [FRAC_BITS:0] MantB_reg, MantB_next;
+    logic [FRAC_BITS:0]  MantA_reg, MantA_next;
+    logic [FRAC_BITS:0]  MantB_reg, MantB_next;
     logic [EXP_BITS-1:0] ExpRes_reg, ExpRes_next;
-    logic guard_reg, guard_next;
-    logic round_reg, round_next;
-    logic sticky_reg, sticky_next;
-    logic effective_sub_reg, effective_sub_next;
-    logic ShiftedB_reg, ShiftedB_next;             // B (not A) was aligned right
+    logic                guard_reg, guard_next;
+    logic                round_reg, round_next;
+    logic                sticky_reg, sticky_next;
+    logic                effective_sub_reg, effective_sub_next;
+    logic                ShiftedB_reg, ShiftedB_next; // B (not A) was aligned right
 
-    logic Overflow_reg, Overflow_next;
-    logic Underflow_reg, Underflow_next;
-    logic NaN_reg, NaN_next;
-    logic Inf_reg, Inf_next;
-    logic Zero_reg, Zero_next;
+    logic             Overflow_reg, Overflow_next;
+    logic             Underflow_reg, Underflow_next;
+    logic             NaN_reg, NaN_next;
+    logic             Inf_reg, Inf_next;
+    logic             Zero_reg, Zero_next;
     logic [WIDTH-1:0] result_reg, result_next;
 
-    logic [3:0] class_a;
-    logic [3:0] class_b;
-    logic [EXP_BITS:0] ExpDiff;
-    logic [FRAC_BITS:0] MantA_local;
-    logic [FRAC_BITS:0] MantB_local;
+    logic [3:0]           class_a;
+    logic [3:0]           class_b;
+    logic [EXP_BITS:0]    ExpDiff;
+    logic [FRAC_BITS:0]   MantA_local;
+    logic [FRAC_BITS:0]   MantB_local;
     logic [FRAC_BITS+1:0] mant_sum;
     logic [FRAC_BITS+3:0] ext_a;                   // {mantissa, g, r, s} of A
     logic [FRAC_BITS+3:0] ext_b;                   // {mantissa, g, r, s} of B
     logic [FRAC_BITS+3:0] ext_diff;                // Extended difference
-    logic [EXP_BITS-1:0] exp_local;
-    logic sign_local;
-    logic guard_local;
-    logic round_local;
-    logic sticky_local;
-    logic [WIDTH-1:0] rounded_result;
-    logic [3:0] result_class;
+    logic [EXP_BITS-1:0]  exp_local;
+    logic                 sign_local;
+    logic                 guard_local;
+    logic                 round_local;
+    logic                 sticky_local;
+    logic [WIDTH-1:0]     rounded_result;
+    logic [3:0]           result_class;
 
     function automatic logic [3:0] classify_value(
-        input logic [EXP_BITS-1:0] exp,
+        input logic [EXP_BITS-1:0]  exp,
         input logic [FRAC_BITS-1:0] frac
     );
         logic [3:0] classification;
@@ -121,12 +121,12 @@ module flp_add_sub
     function automatic logic [FRAC_BITS + 3:0] AlignWithShiftGRS
     (
         input logic [FRAC_BITS:0] mant_in,
-        input logic [EXP_BITS:0] sh
+        input logic [EXP_BITS:0]  sh
     );
         logic [FRAC_BITS:0] mant_out;
-        logic g;
-        logic r;
-        logic s;
+        logic               g;
+        logic               r;
+        logic               s;
 
         mant_out = mant_in;
         g = 1'b0;
@@ -177,22 +177,22 @@ module flp_add_sub
     // the sticky OR of everything below.
     function automatic logic [WIDTH-1:0] RoundPack
     (
-        input logic sign,
+        input logic                       sign,
         input logic signed [EXP_BITS+1:0] exponent_in,
-        input logic [FRAC_BITS:0] mantissa,
-        input logic g,
-        input logic r,
-        input logic s,
-        input round_mode_t mode_in
+        input logic        [FRAC_BITS:0]  mantissa,
+        input logic                       g,
+        input logic                       r,
+        input logic                       s,
+        input round_mode_t                mode_in
     );
-        logic [FRAC_BITS+3:0] m;            // {mantissa, g, r, s}
-        logic signed [EXP_BITS+1:0] e;
-        logic [FRAC_BITS+1:0] q;
-        logic round_bit;
-        logic sticky;
-        logic round_up;
-        logic to_inf;
-        logic signed [EXP_BITS+2:0] shift;  // right shift into the subnormal range
+        logic        [FRAC_BITS+3:0] m;     // {mantissa, g, r, s}
+        logic signed [EXP_BITS+1:0]  e;
+        logic        [FRAC_BITS+1:0] q;
+        logic                        round_bit;
+        logic                        sticky;
+        logic                        round_up;
+        logic                        to_inf;
+        logic signed [EXP_BITS+2:0]  shift; // right shift into the subnormal range
 
         m = {mantissa, g, r, s};
         e = exponent_in;
@@ -353,10 +353,10 @@ module flp_add_sub
     end
 
     // IEEE 754 fields of the operands (Sign, Exponent, Fraction)
-    logic SignA, SignB;
-    logic [EXP_BITS-1:0] ExpA, ExpB;
+    logic                 SignA, SignB;
+    logic [EXP_BITS-1:0]  ExpA, ExpB;
     logic [FRAC_BITS-1:0] FracA, FracB;
-    logic [EXP_BITS-1:0] RoundedExp;
+    logic [EXP_BITS-1:0]  RoundedExp;
     logic [FRAC_BITS-1:0] RoundedFrac;
 
     always_comb

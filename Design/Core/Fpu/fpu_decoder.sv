@@ -47,17 +47,17 @@ import shared_pkg::*;
 module fpu_decoder
 (
     // ─── Instruction fields ───────────────────────────────────────────────────
-    input [2:0] funct3,             // Function field 3
-    input [6:0] funct7,             // Function field 7
-    input [4:0] Rs2,                // Source register 2 (for conversion)
-    input FPUD,                    // FPU instruction flag from opcode decoder
+    input                   [2:0] funct3,         // Function field 3
+    input                   [6:0] funct7,         // Function field 7
+    input                   [4:0] Rs2,            // Source register 2 (for conversion)
+    input                         FPUD,           // FPU instruction flag from opcode decoder
 
     // ─── Outputs ───────────────────────────────────────────────────────────────
-    output fpu_operation_t FPUControlD,        // FPU operation type
-    output move_operation_t MoveOperationD,    // GPR/FPR move type
-    output logic FPURegWriteD,                 // FPR write enable
-    output logic Write,                       // GPR write enable (for moves)
-    output logic FPUValidD                     // Valid FPU operation flag
+    output fpu_operation_t        FPUControlD,    // FPU operation type
+    output move_operation_t       MoveOperationD, // GPR/FPR move type
+    output logic                  FPURegWriteD,   // FPR write enable
+    output logic                  Write,          // GPR write enable (for moves)
+    output logic                  FPUValidD       // Valid FPU operation flag
 );
 
     // ─── Internal wires ───────────────────────────────────────────────────────

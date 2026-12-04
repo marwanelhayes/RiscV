@@ -13,11 +13,11 @@ module risc_mux3
 ) 
 (
     // ─── Input data ───────────────────────────────────────────────────────────
-    input [DATA_WIDTH-1:0] IN_1,IN_2,IN_3,IN_4,    // Four input channels
-    input [1:0] sel,                               // 2-bit select signal
+    input        [DATA_WIDTH-1:0] IN_1,IN_2,IN_3,IN_4, // Four input channels
+    input        [1:0]            sel,                 // 2-bit select signal
 
     // ─── Output ───────────────────────────────────────────────────────────────
-    output logic [DATA_WIDTH-1:0] Y                 // Selected output
+    output logic [DATA_WIDTH-1:0] Y                    // Selected output
 );
 
     // ─── 4-to-1 mux implementation ───────────────────────────────────────────

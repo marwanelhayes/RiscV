@@ -34,7 +34,7 @@ package csr_seq_pkg;
         int unsigned count;
         virtual function bit randomize_item ();
             int unsigned phase = count % 80;
-            bit to_u = (count++ / 80) % 2;       // odd cycles enter U, even cycles S
+            bit          to_u  = (count++ / 80) % 2; // odd cycles enter U, even cycles S
             if(phase >= 56)
                 return item.randomize();
             if(phase == 0)

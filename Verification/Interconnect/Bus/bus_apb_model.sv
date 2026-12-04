@@ -27,8 +27,8 @@ module bus_apb_model
 );
 
     bit [31:0]       mem [bit [OFF_W-3:0]];
-    logic [31:0]     rd_word;               // word at PAddr, captured in the setup phase
-    logic            ready_q;
+    logic [31:0] rd_word; // word at PAddr, captured in the setup phase
+    logic        ready_q;
 
     assign PRData  = rd_word;
     assign PReady  = ready_q;

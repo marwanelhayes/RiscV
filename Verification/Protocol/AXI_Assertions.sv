@@ -12,50 +12,50 @@ import uvm_pkg::*;
 import shared_pkg::*;
 
 module AXI_Assertions #(
-    parameter int  DATA_WIDTH   = 32,
-    parameter int  ADDR_WIDTH   = 32,
-    parameter int  AXI_SIZE     = 4,
-    parameter bit  ALLOW_EXCLUSIVE_RESP = 1'b0,
-    parameter bit  REQUIRE_NONZERO_WSTRB = 1'b0
+    parameter int DATA_WIDTH            = 32,
+    parameter int ADDR_WIDTH            = 32,
+    parameter int AXI_SIZE              = 4,
+    parameter bit ALLOW_EXCLUSIVE_RESP  = 1'b0,
+    parameter bit REQUIRE_NONZERO_WSTRB = 1'b0
 )
 (
-    input   logic                  clk,
-    input   logic                  rst,
+    input logic                            clk,
+    input logic                            rst,
 
     // ── AXI4 master interface: write address channel ─────────────────────────
-    input   logic [ADDR_WIDTH-1:0] MAWAddr,
-    input   logic [7:0]            MAWLen,
-    input   logic [AXI_SIZE-1:0]   MAWSize,
-    input   axi_burst_t            MAWBurst,
-    input   logic                  MAWValid,
-    input   logic                  MAWReady,
+    input logic       [ADDR_WIDTH-1:0]     MAWAddr,
+    input logic       [7:0]                MAWLen,
+    input logic       [AXI_SIZE-1:0]       MAWSize,
+    input axi_burst_t                      MAWBurst,
+    input logic                            MAWValid,
+    input logic                            MAWReady,
 
     // ── AXI4 master interface: write data channel ────────────────────────────
-    input   logic [DATA_WIDTH-1:0] MWData,
-    input   logic [(DATA_WIDTH/8)-1:0] MWStrb,
-    input   logic                  MWLast,
-    input   logic                  MWValid,
-    input   logic                  MWReady,
+    input logic       [DATA_WIDTH-1:0]     MWData,
+    input logic       [(DATA_WIDTH/8)-1:0] MWStrb,
+    input logic                            MWLast,
+    input logic                            MWValid,
+    input logic                            MWReady,
 
     // ── AXI4 master interface: write response channel ────────────────────────
-    input   logic                  MBReady,
-    input   axi_resp_t             MBResp,
-    input   logic                  MBValid,
+    input logic                            MBReady,
+    input axi_resp_t                       MBResp,
+    input logic                            MBValid,
 
     // ── AXI4 master interface: read address channel ──────────────────────────
-    input   logic [ADDR_WIDTH-1:0] MARAddr,
-    input   logic [7:0]            MARLen,
-    input   logic [AXI_SIZE-1:0]   MARSize,
-    input   axi_burst_t            MARBurst,
-    input   logic                  MARValid,
-    input   logic                  MARReady,
+    input logic       [ADDR_WIDTH-1:0]     MARAddr,
+    input logic       [7:0]                MARLen,
+    input logic       [AXI_SIZE-1:0]       MARSize,
+    input axi_burst_t                      MARBurst,
+    input logic                            MARValid,
+    input logic                            MARReady,
 
     // ── AXI4 master interface: read data channel ─────────────────────────────
-    input   logic                  MRReady,
-    input   logic [DATA_WIDTH-1:0] MRRData,
-    input   axi_resp_t             MRRResp,
-    input   logic                  MRRLast,
-    input   logic                  MRRValid
+    input logic                            MRReady,
+    input logic       [DATA_WIDTH-1:0]     MRRData,
+    input axi_resp_t                       MRRResp,
+    input logic                            MRRLast,
+    input logic                            MRRValid
 );
 
     localparam int DATA_BYTES = DATA_WIDTH / 8;
@@ -93,10 +93,10 @@ module AXI_Assertions #(
     endfunction
 
     function automatic bit does_not_cross_4kb(
-        input logic [ADDR_WIDTH-1:0] addr,
-        input logic [7:0]            len,
-        input logic [AXI_SIZE-1:0]   size,
-        input axi_burst_t            burst
+        input logic       [ADDR_WIDTH-1:0] addr,
+        input logic       [7:0]            len,
+        input logic       [AXI_SIZE-1:0]   size,
+        input axi_burst_t                  burst
     );
         longint unsigned bytes;
         longint unsigned beats;

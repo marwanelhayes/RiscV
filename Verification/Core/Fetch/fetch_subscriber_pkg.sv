@@ -19,7 +19,7 @@ package fetch_subscriber_pkg;
 
         localparam int ITLB_MAX_LEVEL = (FINAL_DATA_WIDTH == 64) ? 4 : 1;     // Sv57 leaf / Sv32 megapage
 
-        int ml_bins [];         // {SatpMode, level} pairs a translated hit can have
+        int ml_bins [];        // {SatpMode, level} pairs a translated hit can have
         int va_bins [];        // {SatpMode, VAFault} pairs reachable at this XLEN
 
         // ── Functional coverage model ────────────────────────────────────────

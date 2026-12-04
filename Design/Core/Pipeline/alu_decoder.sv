@@ -13,24 +13,24 @@ import shared_pkg::*;
 module alu_decoder
 #(
     parameter int ALU_SUB_CONTROL_WIDTH = 2,
-    parameter int DATA_WIDTH = 32   // XLEN: decides the legal shift amounts
+    parameter int DATA_WIDTH            = 32 // XLEN: decides the legal shift amounts
 )
 (
     // ─── Instruction fields ───────────────────────────────────────────────────
-    input [2:0] funct3,                     // Function field 3
-    input [6:0] funct7,                      // Function field 7 (imm[11:5] for I-type)
-    input [ALU_SUB_CONTROL_WIDTH-1:0] ALUControl,  // Sub-operation code from opcode decoder
-    input WordOp,                            // RV64 OP-IMM-32 / OP-32 instruction
+    input                  [2:0]                       funct3,      // Function field 3
+    input                  [6:0]                       funct7,      // Function field 7 (imm[11:5] for I-type)
+    input                  [ALU_SUB_CONTROL_WIDTH-1:0] ALUControl,  // Sub-operation code from opcode decoder
+    input                                              WordOp,      // RV64 OP-IMM-32 / OP-32 instruction
 
     // ─── Output ───────────────────────────────────────────────────────────────
-    output alu_operation_t ALUControlD,     // Detailed ALU operation
-    output logic Illegal                    // Reserved funct3/funct7 encoding
+    output alu_operation_t                             ALUControlD, // Detailed ALU operation
+    output logic                                       Illegal      // Reserved funct3/funct7 encoding
 );
 
     localparam bit IS_RV64 = (DATA_WIDTH == 64);
 
     // ─── Internal wires ───────────────────────────────────────────────────────
-    logic Unsign;                            // Unsigned operation flag
+    logic       Unsign;                      // Unsigned operation flag
     logic [6:0] ShiftFunct7;                 // imm[11:5] without shamt[5] on RV64
 
     // ─── Unsigned operation detection ────────────────────────────────────────

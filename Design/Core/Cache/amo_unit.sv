@@ -18,15 +18,15 @@ module amo_unit
 )
 (
     // ── Operation ───────────────────────────────────────────────────────────────
-    input  amo_op_t               AmoOp,     // AMO* operation (funct5)
-    input  logic                  IsWord,    // .W (32-bit) access
+    input  amo_op_t                  AmoOp,   // AMO* operation (funct5)
+    input  logic                     IsWord,  // .W (32-bit) access
 
     // ── Operands ────────────────────────────────────────────────────────────────
-    input  logic [DATA_WIDTH-1:0] OldData,   // Memory value (sign-extended for .W)
-    input  logic [DATA_WIDTH-1:0] SrcData,   // rs2
+    input  logic    [DATA_WIDTH-1:0] OldData, // Memory value (sign-extended for .W)
+    input  logic    [DATA_WIDTH-1:0] SrcData, // rs2
 
     // ── Result ──────────────────────────────────────────────────────────────────
-    output logic [DATA_WIDTH-1:0] NewData    // Value written to memory
+    output logic    [DATA_WIDTH-1:0] NewData  // Value written to memory
 );
 
     // ─── Internal wires – conditioned operands ─────────────────────────────────

@@ -78,9 +78,9 @@ package mem_test_pkg;
                     ent[27] = {10'b0, 44'(BEYOND_PPN), 10'h0CF};                    // leaf beyond RAM
                     if (FINAL_DATA_WIDTH == 64)
                     begin
-                        ent[28] = {1'b1, 9'b0, 44'($urandom_range(0, RAM_PPN)), 10'h0CF};   // N set
-                        ent[29] = {1'b0, 2'b01, 7'b0, 44'($urandom_range(0, RAM_PPN)), 10'h0CF};   // PBMT = 1
-                        ent[30] = {3'b0, 7'h01, 44'($urandom_range(0, RAM_PPN)), 10'h0CF};  // reserved bit 54 set
+                        ent[28] = {1'b1, 9'b0, 44'($urandom_range(0, RAM_PPN)), 10'h0CF};        // N set
+                        ent[29] = {1'b0, 2'b01, 7'b0, 44'($urandom_range(0, RAM_PPN)), 10'h0CF}; // PBMT = 1
+                        ent[30] = {3'b0, 7'h01, 44'($urandom_range(0, RAM_PPN)), 10'h0CF};       // reserved bit 54 set
                     end
                 end
                 else

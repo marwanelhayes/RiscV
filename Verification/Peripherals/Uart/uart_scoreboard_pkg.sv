@@ -28,8 +28,8 @@ package uart_scoreboard_pkg;
             super.new(name, parent);
         endfunction:new
 
-        bit [7:0] tx_q[$];
-        bit [7:0] rx_q[$];
+        bit [7:0] tx_q     [$];
+        bit [7:0] rx_q     [$];
         int       tx_bytes;
         int       rx_bytes;
 

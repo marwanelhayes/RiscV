@@ -52,22 +52,22 @@ package riscv_iss_pkg;
     import shared_pkg::*;
     import flp_ref_pkg::*;
 
-    localparam int  XLEN    = FINAL_DATA_WIDTH;
-    localparam bit  IS_RV64 = (XLEN == 64);
+    localparam int          XLEN            = FINAL_DATA_WIDTH;
+    localparam bit          IS_RV64         = (XLEN == 64);
     localparam logic [31:0] MVENDORID_VALUE = 32'h48_41_4E_4F;
     localparam logic [63:0] MSTATUS_UXL64   = 64'h2_0000_0000;  // UXL = 2 (RV64 only)
     localparam logic [63:0] MSTATUS_SXL64   = 64'h8_0000_0000;  // SXL = 2 (RV64 only)
     localparam logic [63:0] SSTATUS_MASK64  = IS_RV64 ? 64'h8000_0002_000C_6122 : 64'h800C_6122;
 
     // Result of translate()
-    localparam int  TR_OK     = 0;
-    localparam int  TR_PAGE   = 1;                              // page fault
-    localparam int  TR_ACCESS = 2;                              // access fault (PTE read or final PA)
+    localparam int TR_OK     = 0;
+    localparam int TR_PAGE   = 1;                               // page fault
+    localparam int TR_ACCESS = 2;                               // access fault (PTE read or final PA)
 
     typedef logic [XLEN-1:0] xlen_t;
 
     // SoC devices in the I/O window (shared_pkg SOC_*; the bridge decodes the same list)
-    localparam int          SOC_DEVS = 4;
+    localparam int          SOC_DEVS     = 4;
     localparam logic [31:0] SOC_DEV_BASE [SOC_DEVS] = '{SOC_FINISHER_BASE, SOC_CLINT_BASE, SOC_PLIC_BASE, SOC_UART_BASE};
     localparam int          SOC_DEV_LOG2 [SOC_DEVS] = '{SOC_FINISHER_LOG2, SOC_CLINT_LOG2, SOC_PLIC_LOG2, SOC_UART_LOG2};
 
@@ -84,8 +84,8 @@ package riscv_iss_pkg;
         bit          interrupt;     // The trap is an interrupt
         xlen_t       cause;         // mcause written
         xlen_t       tval;          // mtval written
-        bit          rd_we;         // Integer register written
-        int          rd;            // Integer destination
+        bit rd_we;                  // Integer register written
+        int rd;                     // Integer destination
         xlen_t       rd_val;        // Integer result
         bit          frd_we;        // FP register written
         int          frd;           // FP destination
@@ -106,7 +106,7 @@ package riscv_iss_pkg;
         // ── Architectural state ──────────────────────────────────────────────
         xlen_t       pc;
         xlen_t       x [32];
-        logic [31:0] f [32];
+        logic [31:0] f            [32];
         logic [1:0]  priv;          // current privilege mode (0 = U, 1 = S, 3 = M)
         bit          mstatus_mie, mstatus_mpie;
         logic [1:0]  mstatus_mpp;   // U (00), S (01) or M (11)
@@ -114,32 +114,32 @@ package riscv_iss_pkg;
         bit          mstatus_sie, mstatus_spie, mstatus_spp, mstatus_tsr;
         bit          mstatus_sum, mstatus_mxr, mstatus_tvm;
         vm_mode_t    satp_mode;                 // satp.MODE
-        logic [MMU_ASID_W-1:0] satp_asid;       // satp.ASID
-        logic [MMU_PPN_W-1:0]  satp_ppn;        // satp.PPN
-        bit          menvcfg_fiom, senvcfg_fiom;                // writable, no effect
-        bit          menvcfg_stce;              // Sstc enable
-        logic [63:0] stimecmp;                  // Sstc (+ stimecmph on RV32)
-        logic [2:0]  mcounteren;    // IR, TM, CY
-        logic [2:0]  scounteren;    // IR, TM, CY
-        bit          mie_meie, mie_mtie, mie_msie, mie_seie, mie_stie, mie_ssie;
-        bit          mip_ssip, mip_stip, mip_seip_sw;   // software-writable mip bits
-        logic [2:0]  mideleg;       // SEI, STI, SSI
-        logic [19:0] medeleg;
+        logic [MMU_ASID_W-1:0] satp_asid;                       // satp.ASID
+        logic [MMU_PPN_W-1:0]  satp_ppn;                        // satp.PPN
+        bit                    menvcfg_fiom, senvcfg_fiom;      // writable, no effect
+        bit                    menvcfg_stce;                    // Sstc enable
+        logic [63:0]           stimecmp;                        // Sstc (+ stimecmph on RV32)
+        logic [2:0]            mcounteren;                      // IR, TM, CY
+        logic [2:0]            scounteren;                      // IR, TM, CY
+        bit                    mie_meie, mie_mtie, mie_msie, mie_seie, mie_stie, mie_ssie;
+        bit                    mip_ssip, mip_stip, mip_seip_sw; // software-writable mip bits
+        logic [2:0]            mideleg;                         // SEI, STI, SSI
+        logic [19:0]           medeleg;
         xlen_t       mtvec, mscratch, mepc, mcause, mtval;
         xlen_t       stvec, sscratch, sepc, scause, stval;
-        bit          last_trap_to_s;     // the last take_trap went to S
-        logic [63:0] minstret;
-        bit [1:0]    mstatus_fs;    // 0 Off, 1 Initial, 2 Clean, 3 Dirty
-        logic [4:0]  fflags;
-        logic [2:0]  frm;
-        logic [7:0]  pmpcfg [PMP_ENTRIES];
-        logic [PMP_ADDR_W-1:0] pmpaddr [PMP_ENTRIES];
-        bit          res_valid;     // LR/SC reservation
-        logic [63:0] res_addr;      // physical address
+        bit                    last_trap_to_s; // the last take_trap went to S
+        logic [63:0]           minstret;
+        bit   [1:0]            mstatus_fs;     // 0 Off, 1 Initial, 2 Clean, 3 Dirty
+        logic [4:0]            fflags;
+        logic [2:0]            frm;
+        logic [7:0]            pmpcfg         [PMP_ENTRIES];
+        logic [PMP_ADDR_W-1:0] pmpaddr        [PMP_ENTRIES];
+        bit                    res_valid;      // LR/SC reservation
+        logic [63:0]           res_addr;       // physical address
 
         // Unified instruction and data memory.
-        logic [7:0]  dmem [int];    // byte address -> byte (absent = 0)
-        logic [7:0]  dmem_init [int]; // data image restored on every reset (load_data)
+        logic [7:0] dmem      [int]; // byte address -> byte (absent = 0)
+        logic [7:0] dmem_init [int]; // data image restored on every reset (load_data)
 
         // ── Inputs of the current step ──────────────────────────────────────
         bit          irq_ext, irq_tmr, irq_sw, irq_sext;
@@ -151,7 +151,7 @@ package riscv_iss_pkg;
         logic [63:0] uc_addr;
         xlen_t       uc_rdata, uc_wdata;    // bus byte lanes
         logic [XLEN/8-1:0] uc_be;
-        bit          uc_used;                // this step accessed an I/O device
+        bit                uc_used; // this step accessed an I/O device
         string       uc_err;                 // this step's I/O access disagrees with the feed
 
         function new();
@@ -383,7 +383,7 @@ package riscv_iss_pkg;
         function automatic int translate(xlen_t va, int size, int kind, logic [1:0] mode,
                                          output logic [63:0] pa, input bit amo = 1'b0);
             localparam int PTE_BYTES = 1 << MMU_PTE_OFF_W;
-            logic [63:0] base, pte_pa, pte, ppn, idx, low;
+            logic        [63:0] base, pte_pa, pte, ppn, idx, low;
             logic signed [63:0] top;
             pa = 64'(va);
             if(satp_mode != Bare && (mode != 2'b11))
@@ -464,9 +464,9 @@ package riscv_iss_pkg;
 
         // I/O store: the DUT must write this address, these byte lanes and this data
         function automatic void mmio_store(logic [63:0] a, int size, xlen_t v);
-            logic [XLEN/8-1:0] be = '0;
-            bit data_ok = 1;
-            int lane;
+            logic [XLEN/8-1:0] be      = '0;
+            bit                data_ok = 1;
+            int                lane;
             uc_used = 1;
             for(int i = 0; i < size; i++)
             begin
@@ -576,7 +576,7 @@ package riscv_iss_pkg;
                 12'h300: v = mstatus_value();
                 12'h301: v = {(IS_RV64 ? 2'd2 : 2'd1), {(XLEN-2){1'b0}}} |
                              (xlen_t'(1) << 8) | (xlen_t'(1) << 12) | (xlen_t'(1) << 5) |  // I, M, F
-                             (xlen_t'(1) << 18) | (xlen_t'(1) << 20) | xlen_t'(1);          // S, U, A
+                             (xlen_t'(1) << 18) | (xlen_t'(1) << 20) | xlen_t'(1);         // S, U, A
                 12'h302: v = xlen_t'(medeleg);
                 12'h303: v = deleg_mask();
                 12'h304: v = mie_value();
@@ -585,7 +585,7 @@ package riscv_iss_pkg;
                 12'h105: v = stvec;
                 12'h106: v = xlen_t'(scounteren);
                 12'h10A: v = xlen_t'(senvcfg_fiom);                                         // senvcfg
-                12'h180: v = IS_RV64 ? xlen_t'({satp_mode, satp_asid, satp_ppn})                 // satp
+                12'h180: v = IS_RV64 ? xlen_t'({satp_mode, satp_asid, satp_ppn})            // satp
                                      : xlen_t'({satp_mode == Sv32, satp_asid, satp_ppn});
                 12'h140: v = sscratch;
                 12'h141: v = sepc;
@@ -602,14 +602,14 @@ package riscv_iss_pkg;
                 12'h30A: begin
                              v = xlen_t'(menvcfg_fiom);
                              if(IS_RV64)
-                                 v[XLEN-1] = menvcfg_stce;                           // menvcfg[63]
-                         end   // menvcfg
+                                 v[XLEN-1] = menvcfg_stce; // menvcfg[63]
+                         end                               // menvcfg
                 12'h31A: begin
                              if(IS_RV64)
                                  return 0;
                              v = '0;
-                             v[XLEN-1] = menvcfg_stce;                               // menvcfgh[31]
-                         end   // menvcfgh
+                             v[XLEN-1] = menvcfg_stce; // menvcfgh[31]
+                         end                           // menvcfgh
                 12'h14D: v = stimecmp[XLEN-1:0];
                 12'h15D: begin
                              if(IS_RV64)
@@ -625,25 +625,26 @@ package riscv_iss_pkg;
                              if(IS_RV64)
                                  return 0;
                              v = '0;
-                         end   // mstatush
-                12'hB00, 12'hC00: v = dut_csr_rdata;                                        // mcycle / cycle
+                         end                         // mstatush
+                12'hB00, 12'hC00: v = dut_csr_rdata; // mcycle / cycle
                 12'hB80, 12'hC80: begin
                                       if(IS_RV64)
                                           return 0;
                                       v = dut_csr_rdata;
-                                  end   // mcycleh / cycleh
-                12'hC01: v = mtime[XLEN-1:0];                                               // time
+                                  end         // mcycleh / cycleh
+                12'hC01: v = mtime[XLEN-1:0]; // time
                 12'hC81: begin
                              if(IS_RV64)
                                  return 0;
                              v = xlen_t'(mtime[63:32]);
-                         end   // timeh
-                12'hB02, 12'hC02: v = minstret[XLEN-1:0];                                   // minstret / instret
+                         end                              // timeh
+                12'hB02, 12'hC02: v = minstret[XLEN-1:0]; // minstret / instret
                 12'hB82, 12'hC82: begin
                                       if(IS_RV64)
                                           return 0;
                                       v = xlen_t'(minstret[63:32]);
                                   end
+                12'h7A0, 12'h7A1, 12'h7A2, 12'h7A3, 12'h7A4: v = '0;                         // tselect/tdata1-3/tinfo: zero triggers
                 12'hF11: v = xlen_t'(MVENDORID_VALUE);
                 12'hF12, 12'hF13, 12'hF14: v = '0;                                          // marchid/mimpid/mhartid
                 default: begin
@@ -917,7 +918,7 @@ package riscv_iss_pkg;
         // ── FP helper ───────────────────────────────────────────────────────
         function automatic logic [31:0] fp_op(fpu_operation_t op, round_mode_t rm,
                                               logic [31:0] a, logic [31:0] b);
-            logic ov, un, nan, inf, zr, inv;
+            logic        ov, un, nan, inf, zr, inv;
             logic [31:0] res;
             flp_ref_compute(op, rm, a, b, ov, un, nan, inf, zr, inv, res);
             return res;
@@ -990,7 +991,7 @@ package riscv_iss_pkg;
                                 r.rd_we = 1;
                                 res = pc + immU;
                             end   // AUIPC
-                7'b1101111: begin                                                   // JAL
+                7'b1101111: begin // JAL
                     t = pc + immJ;
                     if(t[1])
                     begin
@@ -1294,7 +1295,7 @@ package riscv_iss_pkg;
                         end
                     end
                 end
-                7'b1010011: begin                                                   // OP-FP (single)
+                7'b1010011: begin                                                 // OP-FP (single)
                     illegal = (mstatus_fs == 2'b00) || !fp_execute(in, r, res);   // FS Off
                 end
                 default: illegal = 1;
@@ -1324,9 +1325,9 @@ package riscv_iss_pkg;
         // ── A extension: LR / SC / AMO*. Returns 0 for an illegal encoding;
         //    a misaligned address takes the trap in r (r.trap = 1) ───────────
         function automatic bit amo_execute(logic [31:0] in, ref iss_commit_t r, ref xlen_t res);
-            logic [4:0]  f5;
-            logic [2:0]  f3;
-            int          rs1, rs2, size, tr;
+            logic [4:0] f5;
+            logic [2:0] f3;
+            int         rs1, rs2, size, tr;
             xlen_t       addr, src, mval, wval;
             logic [63:0] pa;
 
@@ -1390,13 +1391,13 @@ package riscv_iss_pkg;
                     res_valid = 0;
                     return 1;
                 end
-                5'b00001: wval = src;                                 // AMOSWAP
-                5'b00000: wval = mval + src;                          // AMOADD
-                5'b00100: wval = mval ^ src;                          // AMOXOR
-                5'b01100: wval = mval & src;                          // AMOAND
-                5'b01000: wval = mval | src;                          // AMOOR
-                5'b10000: wval = ($signed(mval) < $signed(src)) ? mval : src;   // AMOMIN
-                5'b10100: wval = ($signed(mval) > $signed(src)) ? mval : src;   // AMOMAX
+                5'b00001: wval = src;                                         // AMOSWAP
+                5'b00000: wval = mval + src;                                  // AMOADD
+                5'b00100: wval = mval ^ src;                                  // AMOXOR
+                5'b01100: wval = mval & src;                                  // AMOAND
+                5'b01000: wval = mval | src;                                  // AMOOR
+                5'b10000: wval = ($signed(mval) < $signed(src)) ? mval : src; // AMOMIN
+                5'b10100: wval = ($signed(mval) > $signed(src)) ? mval : src; // AMOMAX
                 5'b11000: wval = (size == 4) ? ((mval[31:0] < src[31:0]) ? mval : src)
                                              : ((mval < src) ? mval : src);    // AMOMINU
                 default:  wval = (size == 4) ? ((mval[31:0] > src[31:0]) ? mval : src)

@@ -11,8 +11,8 @@ module execute_top;
     import execute_test_pkg::*;
     import shared_pkg::*;
 
-    bit clk;
-    logic DivWaitE;                   // Divide in EX, result not ready (DUT output)
+    bit   clk;
+    logic DivWaitE; // Divide in EX, result not ready (DUT output)
 
     execute_interface intf (clk);
 

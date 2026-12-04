@@ -26,38 +26,38 @@ module memory_sva
 #(
     parameter int PA_W = (FINAL_DATA_WIDTH == 64) ? 64 : 34     // memory_stage PA_W
 ) (
-    input logic clk, rst,
-    input logic StallW, FlushW, TrapPendingM, DataExcM, CPUFlushAll, FenceIM, FenceIBusyM,
-    input logic ValidM, MemReadM, MemWriteM, ValidW, RegWriteM, RegWriteW, FPURegWriteW,
-    input gpr_t RdM, RdW,
-    input logic [FINAL_DATA_WIDTH-1:0] ResultDataM, ReadDataW, ALUOutM, ALUOutW,
+    input logic                              clk, rst,
+    input logic                              StallW, FlushW, TrapPendingM, DataExcM, CPUFlushAll, FenceIM, FenceIBusyM,
+    input logic                              ValidM, MemReadM, MemWriteM, ValidW, RegWriteM, RegWriteW, FPURegWriteW,
+    input gpr_t                              RdM, RdW,
+    input logic     [FINAL_DATA_WIDTH-1:0]   ResultDataM, ReadDataW, ALUOutM, ALUOutW,
 
     // ── A extension ─────────────────────────────────────────────────────────────
-    input logic IsLrM, IsScM, IsRmwM,
-    input logic CacheReadEnM, CacheWriteEnM, CacheHitC,
-    input logic RmwReadDoneM, AtomicDoneNowM, AmoWritePhase, AtomicDone,
-    input logic ResValid,
-    input logic [PA_W-1:0] ResAddr, PAddrM,
+    input logic                              IsLrM, IsScM, IsRmwM,
+    input logic                              CacheReadEnM, CacheWriteEnM, CacheHitC,
+    input logic                              RmwReadDoneM, AtomicDoneNowM, AmoWritePhase, AtomicDone,
+    input logic                              ResValid,
+    input logic     [PA_W-1:0]               ResAddr, PAddrM,
 
     // ── Translation ─────────────────────────────────────────────────────────────
-    input vm_mode_t SatpMode,
-    input logic DTLBMissM, DataPageM, DTLBVAFault, MemAccM, TranslateM, PTWBusy, PtwReadEn, PtwAddrFault, ITLBMissF, ITLBWaitF, RefillI, FaultI, FaultAccI,
-    input logic [MMU_PA_W-1:0] PtwAddr,
+    input vm_mode_t                          SatpMode,
+    input logic                              DTLBMissM, DataPageM, DTLBVAFault, MemAccM, TranslateM, PTWBusy, PtwReadEn, PtwAddrFault, ITLBMissF, ITLBWaitF, RefillI, FaultI, FaultAccI,
+    input logic     [MMU_PA_W-1:0]           PtwAddr,
 
     // ── amo_unit ────────────────────────────────────────────────────────────────
-    input amo_op_t AmoOpM,
-    input logic [2:0] funct3M,
-    input logic [FINAL_DATA_WIDTH-1:0] WriteDataM, AtomicResult, AmoNewM,
+    input amo_op_t                           AmoOpM,
+    input logic     [2:0]                    funct3M,
+    input logic     [FINAL_DATA_WIDTH-1:0]   WriteDataM, AtomicResult, AmoNewM,
 
     // ── Uncached port and the D AXI master ──────────────────────────────────────
-    input logic UncachedM, UcBusy, UcDone,
-    input logic MAWValid, MAWReady, MWValid, MWReady, MARValid, MARReady,
-    input logic [7:0] MAWLen, MARLen,
-    input logic [CACHE_AXI_SIZE-1:0] MAWSize, MARSize,
-    input logic [FINAL_ADDR_WIDTH-1:0] MAWAddr, MARAddr,
-    input logic [FINAL_DATA_WIDTH-1:0] MWData,
-    input logic [FINAL_DATA_WIDTH/8-1:0] MWStrb,
-    input logic MWLast
+    input logic                              UncachedM, UcBusy, UcDone,
+    input logic                              MAWValid, MAWReady, MWValid, MWReady, MARValid, MARReady,
+    input logic     [7:0]                    MAWLen, MARLen,
+    input logic     [CACHE_AXI_SIZE-1:0]     MAWSize, MARSize,
+    input logic     [FINAL_ADDR_WIDTH-1:0]   MAWAddr, MARAddr,
+    input logic     [FINAL_DATA_WIDTH-1:0]   MWData,
+    input logic     [FINAL_DATA_WIDTH/8-1:0] MWStrb,
+    input logic                              MWLast
 );
     localparam int XLEN = FINAL_DATA_WIDTH;
 
@@ -220,10 +220,10 @@ module memory_sva
 
     // ── Uncached (I/O) path ───────────────────────────────────────────────────────
     localparam int BYTE_OFF_W = $clog2(XLEN / 8);
-    logic [1:0] ArCnt, AwCnt, WCnt;                         // handshakes of the current uncached access
+    logic [1:0]            ArCnt, AwCnt, WCnt;              // handshakes of the current uncached access
     logic [BYTE_OFF_W-1:0] UcOff;
-    logic [XLEN-1:0] UcMask;                                // bits of the accessed bytes (spec: funct3[1:0] = log2 size)
-    logic [XLEN/8-1:0] UcStrb;                              // their byte enables
+    logic [XLEN-1:0]       UcMask;                          // bits of the accessed bytes (spec: funct3[1:0] = log2 size)
+    logic [XLEN/8-1:0]     UcStrb;                          // their byte enables
     assign UcOff  = PAddrM[BYTE_OFF_W-1:0];
     assign UcMask = (funct3M[1:0] == 2'd3) ? '1 : ((XLEN'(1) << (8 << funct3M[1:0])) - XLEN'(1));
     assign UcStrb = ((funct3M[1:0] == 2'd3) ? {(XLEN/8){1'b1}} : ((XLEN/8)'(1) << (1 << funct3M[1:0])) - (XLEN/8)'(1)) << UcOff;

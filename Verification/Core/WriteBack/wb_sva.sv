@@ -9,8 +9,8 @@ import uvm_pkg::*;
 import shared_pkg::*;
 
 module wb_sva (
-    input logic clk, rst,
-    input logic StallF, PCSrcE, TrapIsSet,
+    input logic                        clk, rst,
+    input logic                        StallF, PCSrcE, TrapIsSet,
     input logic [FINAL_DATA_WIDTH-1:0] PCF, PCPlus4F, PCBranchE, CsrOutPC
 );
     default clocking @(posedge clk);

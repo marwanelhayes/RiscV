@@ -57,8 +57,8 @@ package pmp_subscriber_pkg;
         endfunction:new
 
         virtual function void write (T t);
-            bit [1:0] kind;
-            bit equal_tor, reversed_tor, napot_all;
+            bit   [1:0]            kind;
+            bit                    equal_tor, reversed_tor, napot_all;
             logic [PMP_ADDR_W-1:0] lower;
             kind = {t.IsFetch, t.IsStore};
             if (t.Winner < 0)

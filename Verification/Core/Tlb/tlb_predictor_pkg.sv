@@ -44,8 +44,8 @@ package tlb_predictor_pkg;
         tlb_item exp_clone , exp;
 
         page_t pages [TLB_ENTRIES];
-        bit    valid [TLB_ENTRIES];
-        int    ptr;             // next slot to replace
+        bit valid [TLB_ENTRIES];
+        int ptr; // next slot to replace
 
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);

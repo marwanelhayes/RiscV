@@ -18,15 +18,15 @@ module fp_reg_file
 )
 (
     // ─── Clock and reset ───────────────────────────────────────────────────────
-    input clk,
-    input rst,
+    input                         clk,
+    input                         rst,
 
     // ─── Read/Write interface ─────────────────────────────────────────────────
-    input fpr_t Rs1,             // Source register 1 index
-    input fpr_t Rs2,             // Source register 2 index
-    input fpr_t Rd,              // Destination register index
-    input [DATA_WIDTH-1:0] WData,    // Write data
-    input WE,                    // Write enable
+    input  fpr_t                  Rs1,   // Source register 1 index
+    input  fpr_t                  Rs2,   // Source register 2 index
+    input  fpr_t                  Rd,    // Destination register index
+    input        [DATA_WIDTH-1:0] WData, // Write data
+    input                         WE,    // Write enable
 
     // ─── Read data outputs ───────────────────────────────────────────────────
     output logic [DATA_WIDTH-1:0] RD1,   // Read data port 1

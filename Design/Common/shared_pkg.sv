@@ -34,7 +34,13 @@ package shared_pkg;
         OP_32        = 7'b011_1011 ,   // RV64 only: ADDW ... REMUW
         AMO          = 7'b010_1111 ,   // A extension: LR, SC, AMO*
         CSR          = 7'b111_0011 ,
-        FLOATING_PT  = 7'b101_0011
+        FLOATING_PT  = 7'b101_0011 ,
+        LOAD_FP      = 7'b000_0111 ,   // FLW (Unpriv F, single-precision load and store)
+        STORE_FP     = 7'b010_0111 ,   // FSW
+        FMADD        = 7'b100_0011 ,   // fused multiply-add family (Unpriv F)
+        FMSUB        = 7'b100_0111 ,
+        FNMSUB       = 7'b100_1011 ,
+        FNMADD       = 7'b100_1111
     } opcode_t;
 
     typedef enum logic [4:0] 
@@ -170,6 +176,11 @@ package shared_pkg;
         cycleh      = 12'hC80 ,  // RV32 only, read-only alias of mcycleh
         timeh_csr   = 12'hC81 ,  // RV32 only, read-only MTime[63:32]
         instreth    = 12'hC82 ,  // RV32 only, read-only alias of minstreth
+        tselect     = 12'h7A0 ,  // Sdtrig trigger CSRs (RISC-V Debug spec): zero triggers implemented
+        tdata1      = 12'h7A1 ,
+        tdata2      = 12'h7A2 ,
+        tdata3      = 12'h7A3 ,
+        tinfo       = 12'h7A4 ,
         mvendorid   = 12'hF11 ,
         marchid     = 12'hF12 ,
         mimpid      = 12'hF13 ,
@@ -252,11 +263,29 @@ package shared_pkg;
     {
         RNE     = 3'b000, // toward nearest, ties to even
         RTZ     = 3'b001, // toward zero
-        RDN     = 3'b010, // toward +∞
-        RUP     = 3'b011, // toward -∞
+        RDN     = 3'b010, // toward -∞ (round down)
+        RUP     = 3'b011, // toward +∞ (round up)
         RMM     = 3'b100, // toward nearest, ties to max magnitude
         DYN     = 3'b111  // dynamic rounding mode
     } round_mode_t;
+
+    // Accrued exception flags, fflags bits 4..0 (Unpriv F, "Floating-Point Control and Status Register")
+    typedef struct packed
+    {
+        logic NV;   // invalid operation
+        logic DZ;   // divide by zero
+        logic OF;   // overflow
+        logic UF;   // underflow
+        logic NX;   // inexact
+    } fflags_t;
+
+    // Misaligned load/store sequencing: low part, high part, low-part write of a crossing store
+    typedef enum logic [1:0]
+    {
+        MisLo,
+        MisHi,
+        MisLoWr
+    } mis_state_t;
 
     typedef enum logic [1:0]
     {
@@ -324,7 +353,15 @@ package shared_pkg;
         FCVT_S_W    = 17    ,
         FCVT_S_WU   = 18    ,
         FMV_S_X     = 19    ,
-        NOOPERATION = 20
+        NOOPERATION = 20    ,
+        FMADD_S     = 21    ,
+        FMSUB_S     = 22    ,
+        FNMSUB_S    = 23    ,
+        FNMADD_S    = 24    ,
+        FCVT_L_S    = 25    ,   // RV64 only
+        FCVT_LU_S   = 26    ,   // RV64 only
+        FCVT_S_L    = 27    ,   // RV64 only
+        FCVT_S_LU   = 28        // RV64 only
     } fpu_operation_t;
 
     typedef enum logic [1:0]
@@ -435,35 +472,35 @@ package shared_pkg;
     // Parameter declaration section for clean code and easy modification
     // You can modify these parameters to change the design specifications
     // These parameters are used across the design and verification packages, so changing them here will reflect in all the relevant files     
-    parameter int   ALU_OP                  = 4;
-    parameter int   INSTR_WIDTH             = 32;       // Instructions are 32-bit at any XLEN
-    parameter int   FINAL_DATA_WIDTH        = `XLEN;    // XLEN: 32 or 64
-    parameter int   PMP_ENTRIES             = 16;
-    parameter int   TLB_ENTRIES             = 8;        // ITLB and DTLB entries each (fully associative)
-    parameter int   REG_ADDR_WIDTH          = 5;        // Register index width (32 integer / 32 FP registers)
+    parameter int   ALU_OP                      = 4;
+    parameter int   INSTR_WIDTH                 = 32;                               // Instructions are 32-bit at any XLEN
+    parameter int   FINAL_DATA_WIDTH            = `XLEN;                            // XLEN: 32 or 64
+    parameter int   PMP_ENTRIES                 = 16;
+    parameter int   TLB_ENTRIES                 = 8;                                // ITLB and DTLB entries each (fully associative)
+    parameter int   REG_ADDR_WIDTH              = 5;                                // Register index width (32 integer / 32 FP registers)
     parameter int   FINAL_ALU_SUB_CONTROL_WIDTH = 2;
-    parameter int   FINAL_FPU_STAGES        = 4;        // FPU mul/div/sqrt pipeline stages
-    parameter int   PMP_ADDR_W              = FINAL_DATA_WIDTH == 64 ? 54 : 32;
-    parameter int   PMP_PA_W                = PMP_ADDR_W + 2;
-    parameter int   MMU_IDX_W               = FINAL_DATA_WIDTH == 64 ? 9  : 10;   // VPN bits per level (Priv §12.3, §12.4)
-    parameter int   MMU_VPN_W               = FINAL_DATA_WIDTH == 64 ? 45 : 20;   // widest VPN: Sv57 / Sv32
-    parameter int   MMU_PPN_W               = FINAL_DATA_WIDTH == 64 ? 44 : 22;   // PTE and satp PPN
-    parameter int   MMU_PA_W                = MMU_PPN_W + 12;                     // translated PA: 56 / 34
-    parameter int   MMU_ASID_W              = FINAL_DATA_WIDTH == 64 ? 16 : 9;    // ASIDMAX (Priv §12.1.11)
-    parameter int   MMU_PTE_OFF_W           = FINAL_DATA_WIDTH == 64 ? 3  : 2;    // log2 of the PTE size in bytes
-    parameter int   FINAL_ADDR_WIDTH        = 17;       // Physical address width (128 KiB per memory)
-    parameter flp_t FINAL_PRECISION         = SINGLE;
-    parameter int   FINAL_FLP_WIDTH         = (FINAL_PRECISION == SINGLE) ? 32 : 64;
-    parameter int   FINAL_FLP_EXP_BITS      = (FINAL_PRECISION == SINGLE) ? 8  : 11;
-    parameter int   FINAL_FLP_FRAC_BITS     = (FINAL_PRECISION == SINGLE) ? 23 : 52;
-    parameter int   FINAL_FLP_BIAS          = (FINAL_PRECISION == SINGLE) ? 127: 1023;
-    parameter int   CLK_PERIOD              = 10;
-    parameter int   CACHE_TOTAL_LINES       = (2 ** 5);                          
-    parameter int   CACHE_WAY               = 1;
-    parameter int   CACHE_LINE_WORDS        = 4;                           
-    parameter bit   ICACHE_READ_ONLY        = 1'b1;
-    parameter bit   DCACHE_READ_ONLY        = 1'b0;                         
-    parameter int   CACHE_AXI_SIZE          = 4;
+    parameter int   FINAL_FPU_STAGES            = 4;                                // FPU mul/div/sqrt pipeline stages
+    parameter int   PMP_ADDR_W                  = FINAL_DATA_WIDTH == 64 ? 54 : 32;
+    parameter int   PMP_PA_W                    = PMP_ADDR_W + 2;
+    parameter int   MMU_IDX_W                   = FINAL_DATA_WIDTH == 64 ? 9  : 10; // VPN bits per level (Priv §12.3, §12.4)
+    parameter int   MMU_VPN_W                   = FINAL_DATA_WIDTH == 64 ? 45 : 20; // widest VPN: Sv57 / Sv32
+    parameter int   MMU_PPN_W                   = FINAL_DATA_WIDTH == 64 ? 44 : 22; // PTE and satp PPN
+    parameter int   MMU_PA_W                    = MMU_PPN_W + 12;                   // translated PA: 56 / 34
+    parameter int   MMU_ASID_W                  = FINAL_DATA_WIDTH == 64 ? 16 : 9;  // ASIDMAX (Priv §12.1.11)
+    parameter int   MMU_PTE_OFF_W               = FINAL_DATA_WIDTH == 64 ? 3  : 2;  // log2 of the PTE size in bytes
+    parameter int   FINAL_ADDR_WIDTH            = 17;                               // Physical address width (128 KiB per memory)
+    parameter flp_t FINAL_PRECISION             = SINGLE;
+    parameter int   FINAL_FLP_WIDTH             = (FINAL_PRECISION == SINGLE) ? 32 : 64;
+    parameter int   FINAL_FLP_EXP_BITS          = (FINAL_PRECISION == SINGLE) ? 8  : 11;
+    parameter int   FINAL_FLP_FRAC_BITS         = (FINAL_PRECISION == SINGLE) ? 23 : 52;
+    parameter int   FINAL_FLP_BIAS              = (FINAL_PRECISION == SINGLE) ? 127: 1023;
+    parameter int   CLK_PERIOD                  = 10;
+    parameter int   CACHE_TOTAL_LINES           = (2 ** 5);
+    parameter int   CACHE_WAY                   = 1;
+    parameter int   CACHE_LINE_WORDS            = 4;
+    parameter bit   ICACHE_READ_ONLY            = 1'b1;
+    parameter bit   DCACHE_READ_ONLY            = 1'b0;
+    parameter int   CACHE_AXI_SIZE              = 4;
 
     // ── Platform memory maps (Priv §3.6 PMA; B7) ─────────────────────────
     // Lookup order in pma.sv: I/O window, then ROM, then main memory.
@@ -477,41 +514,41 @@ package shared_pkg;
     } pma_map_t;
 
     // SoC (QEMU virt map, hw/riscv/virt.c virt_memmap[])
-    parameter int   SOC_ADDR_WIDTH          = 32;       // SoC physical bus width
-    parameter int   SOC_DRAM_LOG2           = 26;       // 64 MiB DRAM
-    parameter logic [63:0] SOC_DRAM_BASE    = 64'h8000_0000;
-    parameter logic [63:0] SOC_ROM_BASE     = 64'h0000_1000;
-    parameter int   SOC_ROM_LOG2            = 12;       // 4 KiB boot ROM
-    parameter logic [63:0] SOC_IO_BASE      = 64'h0010_0000;   // first device (finisher)
-    parameter logic [63:0] SOC_IO_LIMIT     = 64'h1000_1000;   // end of the UART page
-    parameter logic [63:0] SOC_RESET_VECTOR = SOC_ROM_BASE;
-    parameter logic [63:0] BENCH_RESET_VECTOR = 64'h0;     // bench programs start at 0
-    parameter logic [31:0] SOC_FINISHER_BASE = 32'h0010_0000;  // 4 KiB, sifive,test0
-    parameter logic [31:0] SOC_CLINT_BASE    = 32'h0200_0000;  // 64 KiB, ACLINT MSWI + MTIMER
-    parameter logic [31:0] SOC_PLIC_BASE     = 32'h0C00_0000;  // 64 MiB
-    parameter logic [31:0] SOC_UART_BASE     = 32'h1000_0000;  // 256 B, ns16550a
-    parameter int   SOC_FINISHER_LOG2       = 12;       // device windows (log2 bytes) = APB offset widths
-    parameter int   SOC_CLINT_LOG2          = 16;
-    parameter int   SOC_PLIC_LOG2           = 26;
-    parameter int   SOC_UART_LOG2           = 8;
-    parameter int   SOC_TIMEBASE_DIV        = 1;        // mtime ticks every SOC_TIMEBASE_DIV clocks (DT timebase-frequency)
-    parameter int   PLIC_SOURCES            = 31;       // interrupt sources 1..31 (DT riscv,ndev)
-    parameter int   PLIC_PRIO_W             = 3;        // priority bits per source
-    parameter int   UART_RX_DEPTH           = 16;       // UART receive FIFO bytes
-    parameter int   UART_PLIC_SOURCE        = 10;       // UART interrupt source (QEMU virt UART0_IRQ)
+    parameter int          SOC_ADDR_WIDTH     = 32;            // SoC physical bus width
+    parameter int          SOC_DRAM_LOG2      = 26;            // 64 MiB DRAM
+    parameter logic [63:0] SOC_DRAM_BASE      = 64'h8000_0000;
+    parameter logic [63:0] SOC_ROM_BASE       = 64'h0000_1000;
+    parameter int          SOC_ROM_LOG2       = 12;            // 4 KiB boot ROM
+    parameter logic [63:0] SOC_IO_BASE        = 64'h0010_0000; // first device (finisher)
+    parameter logic [63:0] SOC_IO_LIMIT       = 64'h1000_1000; // end of the UART page
+    parameter logic [63:0] SOC_RESET_VECTOR   = SOC_ROM_BASE;
+    parameter logic [63:0] BENCH_RESET_VECTOR = 64'h0;         // bench programs start at 0
+    parameter logic [31:0] SOC_FINISHER_BASE  = 32'h0010_0000; // 4 KiB, sifive,test0
+    parameter logic [31:0] SOC_CLINT_BASE     = 32'h0200_0000; // 64 KiB, ACLINT MSWI + MTIMER
+    parameter logic [31:0] SOC_PLIC_BASE      = 32'h0C00_0000; // 64 MiB
+    parameter logic [31:0] SOC_UART_BASE      = 32'h1000_0000; // 256 B, ns16550a
+    parameter int          SOC_FINISHER_LOG2  = 12;            // device windows (log2 bytes) = APB offset widths
+    parameter int          SOC_CLINT_LOG2     = 16;
+    parameter int          SOC_PLIC_LOG2      = 26;
+    parameter int          SOC_UART_LOG2      = 8;
+    parameter int          SOC_TIMEBASE_DIV   = 1;             // mtime ticks every SOC_TIMEBASE_DIV clocks (DT timebase-frequency)
+    parameter int          PLIC_SOURCES       = 31;            // interrupt sources 1..31 (DT riscv,ndev)
+    parameter int          PLIC_PRIO_W        = 3;             // priority bits per source
+    parameter int          UART_RX_DEPTH      = 16;            // UART receive FIFO bytes
+    parameter int          UART_PLIC_SOURCE   = 10;            // UART interrupt source (QEMU virt UART0_IRQ)
 
     // Bench map: one RAM at 0 of 2**FINAL_ADDR_WIDTH bytes, no ROM, no I/O (today's rule)
-    parameter pma_map_t BENCH_MAP = '{MemBase: 64'h0, MemLog2: 6'(FINAL_ADDR_WIDTH), RomBase: 64'h0, RomLog2: 6'd0,
-                                      IoBase: 64'h0, IoLimit: 64'h0};
+    parameter pma_map_t BENCH_MAP      = '{MemBase: 64'h0, MemLog2: 6'(FINAL_ADDR_WIDTH), RomBase: 64'h0, RomLog2: 6'd0,
+                                           IoBase: 64'h0, IoLimit: 64'h0};
     // SoC map
-    parameter pma_map_t VIRT_MAP  = '{MemBase: SOC_DRAM_BASE, MemLog2: 6'(SOC_DRAM_LOG2), RomBase: SOC_ROM_BASE,
-                                      RomLog2: 6'(SOC_ROM_LOG2), IoBase: SOC_IO_BASE, IoLimit: SOC_IO_LIMIT};
+    parameter pma_map_t VIRT_MAP       = '{MemBase: SOC_DRAM_BASE, MemLog2: 6'(SOC_DRAM_LOG2), RomBase: SOC_ROM_BASE,
+                                           RomLog2: 6'(SOC_ROM_LOG2), IoBase: SOC_IO_BASE, IoLimit: SOC_IO_LIMIT};
 
     // ── Verification reference image path ─────────────────────────────────
     // Used by the instruction-memory model, predictors and scoreboards so
     // they all load the same program image. Relative to the simulation
     // working directory (Scratch/syn, see Scripts/synth.sh).
-    parameter string INSTR_MEM_PATH         = "../../Program/Dump/binary1.txt";
+    parameter string    INSTR_MEM_PATH = "../../Program/Dump/binary1.txt";
 
     // Page-table levels of a satp mode (Priv §12.3-§12.6); Bare has none
     function automatic int vm_levels(vm_mode_t mode);

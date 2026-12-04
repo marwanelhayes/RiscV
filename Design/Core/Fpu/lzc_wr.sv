@@ -6,19 +6,19 @@
 module lzc_wr #(
     parameter int WIDTH = 24   // You can change this to ANY integer (e.g., 23, 24, 27, 53)
 )(
-    input  logic [WIDTH-1:0]       A_in,
+    input  logic [WIDTH-1:0]         A_in,
     // Output size is automatically calculated to hold 'WIDTH'
-    output logic [$clog2(WIDTH)-1:0] leading_zeros, 
-    output logic                   is_zero
+    output logic [$clog2(WIDTH)-1:0] leading_zeros,
+    output logic                     is_zero
 );
 
     localparam int PWR2_W = 1 << $clog2(WIDTH);
 
     // 1. Calculate the next perfect power of 2 (e.g., 24 -> 32)
     
-    logic [PWR2_W-1:0]          padded_A;
-    logic [$clog2(PWR2_W)-1:0]  tree_count;
-    logic                       tree_valid;
+    logic [PWR2_W-1:0]         padded_A;
+    logic [$clog2(PWR2_W)-1:0] tree_count;
+    logic                      tree_valid;
 
     // 2. Safe Zero Padding
     // We do NOT use the replication operator {N{1'b0}} because if N=0 (e.g., WIDTH=32), 
@@ -58,16 +58,16 @@ module lzc #(
     parameter int WIDTH = 32
     // Automatically calculate the number of bits needed for the count
 )(
-    input  logic [WIDTH-1:0]       A_in,  // Input operand A 
+    input  logic [WIDTH-1:0]         A_in,  // Input operand A 
     output logic [$clog2(WIDTH)-1:0] Z_out, // Leading zero count (Z bits) [cite: 35]
-    output logic                   V_flag // Valid flag (1 = has a '1', 0 = all zeros) 
+    output logic                     V_flag // Valid flag (1 = has a '1', 0 = all zeros) 
                                           // Note: The paper defines V as the all-zero flag[cite: 35], 
                                           // but for tree logic, a 'Valid' flag is easier to route. 
                                           // We will invert it at the top level if needed.
 );
 
     localparam int COUNT_WIDTH = $clog2(WIDTH);
-    localparam int HALF_WIDTH = WIDTH / 2;
+    localparam int HALF_WIDTH  = WIDTH / 2;
 
     generate
         // -----------------------------------------------------------------

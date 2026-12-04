@@ -14,16 +14,16 @@ interface soc_interface
     localparam CLK = (CLK_PERIOD/5.0);
 
     // ─── DUT input signals ──────────────────────────────────────────────────
-    logic               rst;
-    logic [7:0]         UartRxByte;
-    logic               UartRxValid;
+    logic       rst;
+    logic [7:0] UartRxByte;
+    logic       UartRxValid;
 
     // ─── DUT output signals ─────────────────────────────────────────────────
-    logic [7:0]         UartTxByte;
-    logic               UartTxValid;
-    logic               SimFinish;
-    logic               SimPass;
-    logic [15:0]        SimCode;
+    logic [7:0]  UartTxByte;
+    logic        UartTxValid;
+    logic        SimFinish;
+    logic        SimPass;
+    logic [15:0] SimCode;
 
     clocking mck @(posedge clk);
         default input #1step output #CLK;

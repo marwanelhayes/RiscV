@@ -23,7 +23,7 @@ package pmp_seq_pkg;
 
         virtual function bit randomize_item ();
             logic [PMP_ADDR_W-1:0] base, mask;
-            int trailing, pick;
+            int                    trailing, pick;
             if (!item.randomize())
                 return 0;
             base = item.PAddr[PMP_PA_W-1:2];

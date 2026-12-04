@@ -22,23 +22,23 @@ interface uart_interface
     localparam CLK = (CLK_PERIOD/5.0);
 
     // ─── DUT input signals ──────────────────────────────────────────────────
-    logic             rst;
-    logic             PSel;
-    logic             PEnable;
-    logic             PWrite;
-    logic [7:0]       PAddr;
-    logic [31:0]      PWData;
-    logic [3:0]       PStrb;
-    logic [7:0]       RxByte;
-    logic             RxValid;
+    logic        rst;
+    logic        PSel;
+    logic        PEnable;
+    logic        PWrite;
+    logic [7:0]  PAddr;
+    logic [31:0] PWData;
+    logic [3:0]  PStrb;
+    logic [7:0]  RxByte;
+    logic        RxValid;
 
     // ─── DUT output signals ─────────────────────────────────────────────────
-    logic [31:0]      PRData;
-    logic             PReady;
-    logic             PSlvErr;
-    logic [7:0]       TxByte;
-    logic             TxValid;
-    logic             Irq;
+    logic [31:0] PRData;
+    logic        PReady;
+    logic        PSlvErr;
+    logic [7:0]  TxByte;
+    logic        TxValid;
+    logic        Irq;
 
     // ─── DUT state taps (coverage, driven by uart_top) ──────────────────────
     logic [CNT_W-1:0] RxCount;
@@ -75,9 +75,9 @@ interface uart_interface
     endtask:initialize
 
     task drv2intf (uart_item drv);
-        logic [31:0] wdata;
-        logic [3:0]  strb;
-        int unsigned lane;
+        logic        [31:0] wdata;
+        logic        [3:0]  strb;
+        int unsigned        lane;
         lane = drv.PAddr[1:0];
         wdata = drv.PWData;
         strb = drv.PStrb;

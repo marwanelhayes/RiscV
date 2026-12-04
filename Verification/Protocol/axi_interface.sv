@@ -7,9 +7,9 @@ import shared_pkg::*;
 
 interface axi_interface
 #(
-    parameter int  DATA_WIDTH = 32,
-    parameter int  ADDR_WIDTH = 32,
-    parameter int  AXI_SIZE   = 4
+    parameter int DATA_WIDTH = 32,
+    parameter int ADDR_WIDTH = 32,
+    parameter int AXI_SIZE   = 4
 )
 (
     input bit clk
@@ -22,15 +22,15 @@ interface axi_interface
     logic [7:0]            MAWLen;
     logic [AXI_SIZE-1:0]   MAWSize;
     axi_burst_t            MAWBurst;
-    logic                  MAWValid;
-    logic                  MAWReady;
+    logic MAWValid;
+    logic MAWReady;
 
     // ── AXI4 write data channel ──────────────────────────────────────────────
-    logic [DATA_WIDTH-1:0] MWData;
+    logic [DATA_WIDTH-1:0]     MWData;
     logic [(DATA_WIDTH/8)-1:0] MWStrb;
-    logic                  MWLast;
-    logic                  MWValid;
-    logic                  MWReady;
+    logic                      MWLast;
+    logic                      MWValid;
+    logic                      MWReady;
 
     // ── AXI4 write response channel ──────────────────────────────────────────
     logic                  MBReady;
@@ -42,15 +42,15 @@ interface axi_interface
     logic [7:0]            MARLen;
     logic [AXI_SIZE-1:0]   MARSize;
     axi_burst_t            MARBurst;
-    logic                  MARValid;
-    logic                  MARReady;
+    logic MARValid;
+    logic MARReady;
 
     // ── AXI4 read data channel ───────────────────────────────────────────────
     logic                  MRReady;
     logic [DATA_WIDTH-1:0] MRRData;
     axi_resp_t             MRRResp;
-    logic                  MRRLast;
-    logic                  MRRValid;
+    logic MRRLast;
+    logic MRRValid;
 
     modport MASTER (
         input  clk,

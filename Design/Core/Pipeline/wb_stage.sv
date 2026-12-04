@@ -16,37 +16,37 @@ import shared_pkg::*;
 
 module wb_stage
 #(
-    parameter int DATA_WIDTH = 32,      // XLEN (also the PC width)
-    parameter int ADDR_WIDTH = 32,      // Physical address width (unused here)
-    parameter logic [63:0] RESET_VECTOR = 64'h0   // First fetch after reset
+    parameter int          DATA_WIDTH   = 32,   // XLEN (also the PC width)
+    parameter int          ADDR_WIDTH   = 32,   // Physical address width (unused here)
+    parameter logic [63:0] RESET_VECTOR = 64'h0 // First fetch after reset
 ) 
 (
     // ─── Clock and reset ───────────────────────────────────────────────────────
-    input clk,
-    input rst,
+    input                              clk,
+    input                              rst,
 
     // ── Branch/jump redirect from EX stage ───────────────────────────────────
-    input PCSrcE,                               // Branch/jump taken
-    input [DATA_WIDTH-1:0] PCBranchE,          // Branch/jump target address
+    input                              PCSrcE,    // Branch/jump taken
+    input             [DATA_WIDTH-1:0] PCBranchE, // Branch/jump target address
 
     // ── Pipeline control from hazard unit ────────────────────────────────────
-    input StallF,                              // Stall fetch stage
-    input [DATA_WIDTH-1:0] PCPlus4F,          // Next sequential PC
+    input                              StallF,    // Stall fetch stage
+    input             [DATA_WIDTH-1:0] PCPlus4F,  // Next sequential PC
 
     // ── Write-back data inputs ───────────────────────────────────────────────
-    input [DATA_WIDTH-1:0] ALUOutW,            // ALU result
-    input [DATA_WIDTH-1:0] ReadDataW,         // Loaded data from memory
-    input selector_t SelectorW,                // Write-back source select
+    input             [DATA_WIDTH-1:0] ALUOutW,   // ALU result
+    input             [DATA_WIDTH-1:0] ReadDataW, // Loaded data from memory
+    input  selector_t                  SelectorW, // Write-back source select
 
     // ── CSR and trap interface ────────────────────────────────────────────────
-    input logic [DATA_WIDTH-1:0] CsrOutPC,     // Trap vector or mepc
-    input logic TrapIsSet,                    // Trap/MRET redirect this cycle
-    input [DATA_WIDTH-1:0] PCPlus4W,          // PC+4 (link value)
-    input [DATA_WIDTH-1:0] CsrOutW,           // CSR read data
+    input  logic      [DATA_WIDTH-1:0] CsrOutPC,  // Trap vector or mepc
+    input  logic                       TrapIsSet, // Trap/MRET redirect this cycle
+    input             [DATA_WIDTH-1:0] PCPlus4W,  // PC+4 (link value)
+    input             [DATA_WIDTH-1:0] CsrOutW,   // CSR read data
 
     // ── Outputs ───────────────────────────────────────────────────────────────
-    output logic [DATA_WIDTH-1:0] ResultW,    // Final write-back result
-    output logic [DATA_WIDTH-1:0] PCF         // PC for fetch stage
+    output logic      [DATA_WIDTH-1:0] ResultW,   // Final write-back result
+    output logic      [DATA_WIDTH-1:0] PCF        // PC for fetch stage
 );
 
     // ─── Write-back data selection ───────────────────────────────────────────

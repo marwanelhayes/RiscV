@@ -25,10 +25,10 @@ package flp_ref_pkg;
 
     import shared_pkg::*;
 
-    localparam int FW = FINAL_FLP_WIDTH;
-    localparam int EB = FINAL_FLP_EXP_BITS;
-    localparam int FB = FINAL_FLP_FRAC_BITS;
-    localparam int WIDE = 320;                  // > 2*254 exponent span + 24 bits
+    localparam int FW   = FINAL_FLP_WIDTH;
+    localparam int EB   = FINAL_FLP_EXP_BITS;
+    localparam int FB   = FINAL_FLP_FRAC_BITS;
+    localparam int WIDE = 320; // > 2*254 exponent span + 24 bits
 
     typedef logic [WIDE-1:0] wide_t;
 
@@ -130,8 +130,8 @@ package flp_ref_pkg;
     // ── Exact operations on finite, non-zero operands ─────────────────────────
     function automatic logic [31:0] exact_add(fp_t a, fp_t b, round_mode_t rm);
         wide_t ma, mb, mag;
-        int    e;
-        bit    sign;
+        int e;
+        bit sign;
         e  = (a.e < b.e) ? a.e : b.e;
         ma = wide_t'(a.m) << (a.e - e);
         mb = wide_t'(b.m) << (b.e - e);
@@ -231,7 +231,7 @@ package flp_ref_pkg;
     function automatic logic [31:0] fcvt_to_int(logic [31:0] ab, round_mode_t rm, bit is_unsigned);
         fp_t   a;
         wide_t n, fracbits;
-        bit    g, s, up;
+        bit     g, s, up;
         longint v;
         a = unpack(ab);
         if(a.nan)
@@ -300,10 +300,10 @@ package flp_ref_pkg;
     endfunction:fcvt_from_int
 
     function automatic int fclass_s(input logic [FW-1:0] bits);
-        bit sign = bits[FW-1];
+        bit            sign      = bits[FW-1];
         logic [EB-1:0] exp_bits  = bits[FW-2 -: EB];
         logic [FB-1:0] frac_bits = bits[FB-1:0];
-        int c = 0;
+        int            c         = 0;
         if(exp_bits == {EB{1'b1}}) begin
             if(frac_bits == 0)
                 c = sign ? (1<<0) : (1<<7);
@@ -325,17 +325,17 @@ package flp_ref_pkg;
 
     // ── Result and status flags of one FPU operation ─────────────────────────
     function automatic void flp_ref_compute(
-        input  fpu_operation_t      operation,
-        input  round_mode_t         round_mode,
-        input  logic [FW-1:0]       InA,
-        input  logic [FW-1:0]       InB,
-        output logic                n_Overflow,
-        output logic                n_Underflow,
-        output logic                n_NaN,
-        output logic                n_Inf,
-        output logic                n_Zero,
-        output logic                n_InvalidDiv,
-        output logic [FW-1:0]       n_Result
+        input  fpu_operation_t          operation,
+        input  round_mode_t             round_mode,
+        input  logic           [FW-1:0] InA,
+        input  logic           [FW-1:0] InB,
+        output logic                    n_Overflow,
+        output logic                    n_Underflow,
+        output logic                    n_NaN,
+        output logic                    n_Inf,
+        output logic                    n_Zero,
+        output logic                    n_InvalidDiv,
+        output logic           [FW-1:0] n_Result
     );
         fp_t         a, b, bn;
         round_mode_t rm;

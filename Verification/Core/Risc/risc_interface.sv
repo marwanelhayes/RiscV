@@ -14,7 +14,7 @@ interface risc_interface
     logic rst;
     logic ExternalInterrupt;
     logic TimerInterrupt;
-    logic SoftwareInterrupt; 
+    logic SoftwareInterrupt;
     logic SExternalInterrupt;
 
     //For clocking block the input output signal direction is with respect to the testbench not the design

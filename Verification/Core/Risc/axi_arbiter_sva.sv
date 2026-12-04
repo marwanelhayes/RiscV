@@ -17,24 +17,24 @@ import shared_pkg::*;
 
 module axi_arbiter_sva
 (
-    input  logic        clk,
-    input  logic        rst,
-    input  logic [1:0]  State,          // 0 idle, 1 D read, 2 D write, 3 I read
-    input  logic        ReadDone,
-    input  logic        WriteDone,
-    input  logic        IMARValid,
-    input  logic        IMARReady,
-    input  logic        IMRRValid,
-    input  logic        DMARValid,
-    input  logic        DMARReady,
-    input  logic        DMRRValid,
-    input  logic        DMAWValid,
-    input  logic        DMAWReady,
-    input  logic        DMWReady,
-    input  logic        DMBValid,
-    input  logic        MARValid,
-    input  logic        MAWValid,
-    input  logic        MWValid
+    input logic       clk,
+    input logic       rst,
+    input logic [1:0] State, // 0 idle, 1 D read, 2 D write, 3 I read
+    input logic       ReadDone,
+    input logic       WriteDone,
+    input logic       IMARValid,
+    input logic       IMARReady,
+    input logic       IMRRValid,
+    input logic       DMARValid,
+    input logic       DMARReady,
+    input logic       DMRRValid,
+    input logic       DMAWValid,
+    input logic       DMAWReady,
+    input logic       DMWReady,
+    input logic       DMBValid,
+    input logic       MARValid,
+    input logic       MAWValid,
+    input logic       MWValid
 );
 
     localparam logic [1:0] IDLE    = 2'd0;

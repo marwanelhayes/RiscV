@@ -13,35 +13,35 @@ interface decode_interface
     localparam CLK = (CLK_PERIOD/5.0);
 
     // ─── DUT input signals ──────────────────────────────────────────────────
-    logic                                  rst;
-    logic [FINAL_DATA_WIDTH-1:0]           PCPlus4D;
-    logic [INSTR_WIDTH-1:0]                InstructionD;
-    logic                                  ValidD;
-    logic                                  FetchExcD, FetchExcE;
+    logic                        rst;
+    logic [FINAL_DATA_WIDTH-1:0] PCPlus4D;
+    logic [INSTR_WIDTH-1:0]      InstructionD;
+    logic                        ValidD;
+    logic                        FetchExcD, FetchExcE;
     exc_cause_t                            FetchExcCauseD, FetchExcCauseE;
     gpr_t                                  RdW;
-    logic                                  FlushE;
-    logic                                  StallE;
-    logic                                  RegWriteW;
-    logic signed [FINAL_DATA_WIDTH-1:0]    ResultW;
+    logic                               FlushE;
+    logic                               StallE;
+    logic                               RegWriteW;
+    logic signed [FINAL_DATA_WIDTH-1:0] ResultW;
     fpr_t                                  RdFW;
-    logic [FINAL_FLP_WIDTH-1:0]            FPUOutW;
-    logic                                  FPURegWriteW;
+    logic [FINAL_FLP_WIDTH-1:0] FPUOutW;
+    logic                       FPURegWriteW;
 
     // ─── DUT output signals ─────────────────────────────────────────────────
     gpr_t                                  Rs1E, Rs2E, Rs1D, Rs2D, RdE;
     logic                                  ValidE, JumpE, JalrE;
     alu_operation_t                        ALUControlE;
     csr_t                                  CsrOperationE;
-    logic signed [FINAL_DATA_WIDTH-1:0]    RD1E, RD2E, SignImmE;
-    logic [FINAL_DATA_WIDTH-1:0]           PCBranchE;
+    logic signed [FINAL_DATA_WIDTH-1:0] RD1E, RD2E, SignImmE;
+    logic        [FINAL_DATA_WIDTH-1:0] PCBranchE;
     csr_index_t                            CsrIndexE;
-    logic [2:0]                            funct3E;
-    logic [FINAL_DATA_WIDTH-1:0]           PCPlus4E;
-    logic                                  RegWriteE;
+    logic [2:0]                  funct3E;
+    logic [FINAL_DATA_WIDTH-1:0] PCPlus4E;
+    logic                        RegWriteE;
     selector_t                             SelectorE;
-    logic                                  MemWriteE, MemReadE, BranchE, CsrAccessE, ALUSrcE, AuipcE, WordOpE;
-    logic                                  AmoE;
+    logic MemWriteE, MemReadE, BranchE, CsrAccessE, ALUSrcE, AuipcE, WordOpE;
+    logic AmoE;
     amo_op_t                               AmoOpE;
     logic                                  EcallE, EbreakE, MRetE, SRetE, WfiE, SFenceVmaE, IllegaleInstructionE;
     fpr_t                                  RdFE;

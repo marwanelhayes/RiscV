@@ -31,85 +31,85 @@ interface mem_interface
     // ─── DUT input signals (*M) ──────────────────────────────────────────────
     logic rst;
     priv_mode_t DataMode;
-    logic [7:0] PmpCfg [PMP_ENTRIES];
-    logic [PMP_ADDR_W-1:0] PmpAddr [PMP_ENTRIES];
-    logic ValidM;
-    logic TrapPendingM;
-    logic MemReadM;
+    logic        [7:0]                  PmpCfg       [PMP_ENTRIES];
+    logic        [PMP_ADDR_W-1:0]       PmpAddr      [PMP_ENTRIES];
+    logic                               ValidM;
+    logic                               TrapPendingM;
+    logic                               MemReadM;
     logic signed [FINAL_DATA_WIDTH-1:0] ALUOutM;
     logic signed [FINAL_DATA_WIDTH-1:0] WriteDataM;
-    logic [FINAL_DATA_WIDTH-1:0] PCPlus4M;
+    logic        [FINAL_DATA_WIDTH-1:0] PCPlus4M;
     gpr_t RdM;
-    logic [2:0] funct3M;
-    logic RegWriteM;
+    logic [2:0]                  funct3M;
+    logic                        RegWriteM;
     logic [FINAL_DATA_WIDTH-1:0] CsrOutM;
     selector_t SelectorM;
     logic MemWriteM;
     fpr_t RdFM;
-    logic OverflowM;
-    logic UnderflowM;
-    logic NaNM;
-    logic InfM;
-    logic ZeroM;
-    logic InvalidDivM;
+    logic                       OverflowM;
+    logic                       UnderflowM;
+    logic                       NaNM;
+    logic                       InfM;
+    logic                       ZeroM;
+    logic                       InvalidDivM;
     logic [FINAL_FLP_WIDTH-1:0] FPUOutM;
     move_operation_t MoveOperationM;
     logic FPURegWriteM;
     logic AmoM;
     amo_op_t AmoOpM;
     vm_mode_t SatpMode;
-    logic [MMU_ASID_W-1:0] SatpAsid;
-    logic [MMU_PPN_W-1:0] SatpPpn;
-    logic MStatusSUM;
-    logic MStatusMXR;
-    logic TLBFlush;
-    logic TLBFlushAnyVA, TLBFlushAnyAsid;
-    logic [MMU_VPN_W-1:0] TLBFlushVPN;
-    logic [MMU_ASID_W-1:0] TLBFlushAsid;
-    logic FenceIM;                   // driven by mem_top
-    logic ITLBMissF;                 // ITLB stand-in (mem_top)
+    logic [MMU_ASID_W-1:0]       SatpAsid;
+    logic [MMU_PPN_W-1:0]        SatpPpn;
+    logic                        MStatusSUM;
+    logic                        MStatusMXR;
+    logic                        TLBFlush;
+    logic                        TLBFlushAnyVA, TLBFlushAnyAsid;
+    logic [MMU_VPN_W-1:0]        TLBFlushVPN;
+    logic [MMU_ASID_W-1:0]       TLBFlushAsid;
+    logic                        FenceIM;   // driven by mem_top
+    logic                        ITLBMissF; // ITLB stand-in (mem_top)
     logic [FINAL_DATA_WIDTH-1:0] VAddrI;
-    logic FaultClearI;
+    logic                        FaultClearI;
 
     // ─── Walker outputs (DUT) ────────────────────────────────────────────────
-    logic PTWBusy;
+    logic                  PTWBusy;
     // Coverage view of the DTLB / walker (tied by mem_top, never compared)
-    logic DTLBHit, DTLBVAFault, PtePmpFault;
-    logic IoM, UncachedM, UcDone;     // coverage taps: M access targets I/O, goes to the uncached port, port Done
-    logic [2:0] HitLevel, HitClass;
-    logic ITLBWaitF;
-    logic RefillI;
-    logic [MMU_VPN_W-1:0] RefillVPN;
-    logic [MMU_PPN_W-1:0] RefillPPN;
-    logic [2:0] RefillLevel;
-    logic [6:0] RefillFlags;          // {G, D, A, U, X, W, R}
+    logic                  DTLBHit, DTLBVAFault, PtePmpFault;
+    logic                  IoM, UncachedM, UcDone; // coverage taps: M access targets I/O, goes to the uncached port, port Done
+    logic [2:0]            HitLevel, HitClass;
+    logic                  ITLBWaitF;
+    logic                  RefillI;
+    logic [MMU_VPN_W-1:0]  RefillVPN;
+    logic [MMU_PPN_W-1:0]  RefillPPN;
+    logic [2:0]            RefillLevel;
+    logic [6:0]            RefillFlags;            // {G, D, A, U, X, W, R}
     logic [MMU_ASID_W-1:0] RefillAsid;
-    logic FaultI;
-    logic FaultAccI;
+    logic                  FaultI;
+    logic                  FaultAccI;
 
     // ─── Cache hit response (DUT output) and the stall it causes ────────────
     logic CacheHitM;
-    logic DataExcM;                  // PMP or RAM access fault (DUT output)
+    logic DataExcM; // PMP or RAM access fault (DUT output)
     exc_cause_t DataExcCauseM;
     logic FlushW;
-    logic StallW;                    // hazard-unit contract, driven by mem_top
+    logic StallW; // hazard-unit contract, driven by mem_top
 
     // ─── DUT output signals (*W) ─────────────────────────────────────────────
-    logic ValidW;
+    logic                               ValidW;
     logic signed [FINAL_DATA_WIDTH-1:0] ReadDataW;
     gpr_t RdW;
     logic RegWriteW;
     selector_t SelectorW;
-    logic [FINAL_DATA_WIDTH-1:0] PCPlus4W;
-    logic [FINAL_DATA_WIDTH-1:0] CsrOutW;
+    logic        [FINAL_DATA_WIDTH-1:0] PCPlus4W;
+    logic        [FINAL_DATA_WIDTH-1:0] CsrOutW;
     logic signed [FINAL_DATA_WIDTH-1:0] ALUOutW;
     fpr_t RdFW;
-    logic OverflowW;
-    logic UnderflowW;
-    logic NaNW;
-    logic InfW;
-    logic ZeroW;
-    logic InvalidDivW;
+    logic                       OverflowW;
+    logic                       UnderflowW;
+    logic                       NaNW;
+    logic                       InfW;
+    logic                       ZeroW;
+    logic                       InvalidDivW;
     logic [FINAL_FLP_WIDTH-1:0] FPUOutW;
     move_operation_t MoveOperationW;
     logic FPURegWriteW;

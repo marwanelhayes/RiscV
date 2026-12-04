@@ -28,10 +28,10 @@ package bus_subscriber_pkg;
         split_kind_t smp_split;
         burst_kind_t smp_burst;
         axi_resp_t   smp_resp;
-        bit [1:0]    smp_boff;      // byte offset PADDR[1:0] of a device read
-        bit [1:0]    smp_devidx;    // device of the first APB transfer
-        bit          smp_rdev;      // single-beat device read
-        bit          smp_dev;       // the access went to an APB device (single beat, no error)
+        bit [1:0] smp_boff;         // byte offset PADDR[1:0] of a device read
+        bit [1:0] smp_devidx;       // device of the first APB transfer
+        bit       smp_rdev;         // single-beat device read
+        bit       smp_dev;          // the access went to an APB device (single beat, no error)
 
         // ── Functional coverage model ────────────────────────────────────────
         // Sampled out of reset (rst==1 is normal operation) except the reset bin.

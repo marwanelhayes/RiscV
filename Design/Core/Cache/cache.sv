@@ -51,80 +51,80 @@ import shared_pkg::*;
 
 module cache
 #(
-    parameter int  DATA_WIDTH   = 32,
-    parameter int  ADDR_WIDTH   = 32,
-    parameter int  TOTAL_LINES  = 32,   // total cache lines, power of 2 recommended. This represents the cache capacity for lines of words. Multiply this value by LINE_WORDS to get the number of words stored in cache
-    parameter int  WAY          = 1,   // 1=direct, TOTAL_LINES =fully WAY
-    parameter int  LINE_WORDS   = 4,   // words per cache line, power of 2
-    parameter bit  READ_ONLY    = 1'b0,   // 1 for I-cache
-    parameter int  AXI_SIZE     = 4
+    parameter int DATA_WIDTH  = 32,
+    parameter int ADDR_WIDTH  = 32,
+    parameter int TOTAL_LINES = 32,    // total cache lines, power of 2 recommended. This represents the cache capacity for lines of words. Multiply this value by LINE_WORDS to get the number of words stored in cache
+    parameter int WAY         = 1,     // 1=direct, TOTAL_LINES =fully WAY
+    parameter int LINE_WORDS  = 4,     // words per cache line, power of 2
+    parameter bit READ_ONLY   = 1'b0,  // 1 for I-cache
+    parameter int AXI_SIZE    = 4
 )
 (
-    input  logic                  clk,
-    input  logic                  rst,
+    input  logic                            clk,
+    input  logic                            rst,
 
     // ── CPU-side interface ────────────────────────────────────────────────────
-    input  logic [ADDR_WIDTH-1:0] CPUAddr,
-    input  logic [DATA_WIDTH-1:0] CPUWriteData,
-    input  logic [(DATA_WIDTH/8)-1:0] CPUByteEn,  // Bytes written by a store
-    input  logic                  CPUWriteEn,
-    input  logic                  CPUReadEn,
-    output logic [DATA_WIDTH-1:0] CPUReadData,
-    output logic                  CacheHit,     // 0 = pipeline must stall
+    input  logic       [ADDR_WIDTH-1:0]     CPUAddr,
+    input  logic       [DATA_WIDTH-1:0]     CPUWriteData,
+    input  logic       [(DATA_WIDTH/8)-1:0] CPUByteEn,        // Bytes written by a store
+    input  logic                            CPUWriteEn,
+    input  logic                            CPUReadEn,
+    output logic       [DATA_WIDTH-1:0]     CPUReadData,
+    output logic                            CacheHit,         // 0 = pipeline must stall
 
-    input  logic                  CPUFlushAll,      // D-cache write-back request pulse
-    input  logic                  CPUInvalidateAll, // I-cache invalidate request pulse
-    output logic                  CPUFlushDone,
-    output logic                  CPUInvalidateDone,
+    input  logic                            CPUFlushAll,      // D-cache write-back request pulse
+    input  logic                            CPUInvalidateAll, // I-cache invalidate request pulse
+    output logic                            CPUFlushDone,
+    output logic                            CPUInvalidateDone,
 
     // ── AXI4 master interface: write address channel ─────────────────────────
-    output logic [ADDR_WIDTH-1:0] MAWAddr,
-    output logic [7:0]            MAWLen,
-    output logic [AXI_SIZE-1:0]   MAWSize,
-    output axi_burst_t            MAWBurst,
-    output logic                  MAWValid,
-    input  logic                  MAWReady,
+    output logic       [ADDR_WIDTH-1:0]     MAWAddr,
+    output logic       [7:0]                MAWLen,
+    output logic       [AXI_SIZE-1:0]       MAWSize,
+    output axi_burst_t                      MAWBurst,
+    output logic                            MAWValid,
+    input  logic                            MAWReady,
 
     // ── AXI4 master interface: write data channel ────────────────────────────
-    output logic [DATA_WIDTH-1:0] MWData,
-    output logic [(DATA_WIDTH/8)-1:0] MWStrb,
-    output logic                  MWLast,
-    output logic                  MWValid,
-    input  logic                  MWReady,
+    output logic       [DATA_WIDTH-1:0]     MWData,
+    output logic       [(DATA_WIDTH/8)-1:0] MWStrb,
+    output logic                            MWLast,
+    output logic                            MWValid,
+    input  logic                            MWReady,
 
     // ── AXI4 master interface: write response channel ────────────────────────
-    output logic                  MBReady,
-    input  axi_resp_t             MBResp,
-    input  logic                  MBValid,
+    output logic                            MBReady,
+    input  axi_resp_t                       MBResp,
+    input  logic                            MBValid,
 
     // ── AXI4 master interface: read address channel ──────────────────────────
-    output logic [ADDR_WIDTH-1:0] MARAddr,
-    output logic [7:0]            MARLen,
-    output logic [AXI_SIZE-1:0]   MARSize,
-    output axi_burst_t            MARBurst,
-    output logic                  MARValid,
-    input  logic                  MARReady,
+    output logic       [ADDR_WIDTH-1:0]     MARAddr,
+    output logic       [7:0]                MARLen,
+    output logic       [AXI_SIZE-1:0]       MARSize,
+    output axi_burst_t                      MARBurst,
+    output logic                            MARValid,
+    input  logic                            MARReady,
 
     // ── AXI4 master interface: read data channel ─────────────────────────────
-    output logic                  MRReady,
-    input  logic [DATA_WIDTH-1:0] MRRData,
-    input  axi_resp_t             MRRResp,
-    input  logic                  MRRLast,
-    input  logic                  MRRValid
+    output logic                            MRReady,
+    input  logic       [DATA_WIDTH-1:0]     MRRData,
+    input  axi_resp_t                       MRRResp,
+    input  logic                            MRRLast,
+    input  logic                            MRRValid
 );
 
-    localparam int DATA_BYTES  = DATA_WIDTH / 8;
-    localparam int SETS        = TOTAL_LINES / WAY;
-    localparam int LINE_BYTES  = LINE_WORDS * DATA_BYTES;
-    localparam int TRANSFER_SIZE = $clog2(DATA_BYTES);   // AXI size encoding (0=1B, 1=2B, 2=4B, ...)
-    localparam int BYTE_OFF_W  = (DATA_BYTES  > 1)  ? $clog2(DATA_BYTES)  : 0;
-    localparam int OFF_W       = (LINE_BYTES  > 1)  ? $clog2(LINE_BYTES)  : 0;
-    localparam int IDX_W_RAW   = (SETS        > 1)  ? $clog2(SETS)        : 0;
-    localparam int IDX_W       = (IDX_W_RAW   > 0)  ? IDX_W_RAW           : 1;
-    localparam int WAY_W       = (WAY         > 1)  ? $clog2(WAY)         : 1;
-    localparam int WORD_W_RAW  = (LINE_WORDS  > 1)  ? $clog2(LINE_WORDS)  : 0;
-    localparam int WORD_W      = (WORD_W_RAW  > 0)  ? WORD_W_RAW          : 1;
-    localparam int TAG_W       = ADDR_WIDTH - OFF_W - IDX_W_RAW;
+    localparam int DATA_BYTES    = DATA_WIDTH / 8;
+    localparam int SETS          = TOTAL_LINES / WAY;
+    localparam int LINE_BYTES    = LINE_WORDS * DATA_BYTES;
+    localparam int TRANSFER_SIZE = $clog2(DATA_BYTES); // AXI size encoding (0=1B, 1=2B, 2=4B, ...)
+    localparam int BYTE_OFF_W    = (DATA_BYTES  > 1)  ? $clog2(DATA_BYTES)  : 0;
+    localparam int OFF_W         = (LINE_BYTES  > 1)  ? $clog2(LINE_BYTES)  : 0;
+    localparam int IDX_W_RAW     = (SETS        > 1)  ? $clog2(SETS)        : 0;
+    localparam int IDX_W         = (IDX_W_RAW   > 0)  ? IDX_W_RAW           : 1;
+    localparam int WAY_W         = (WAY         > 1)  ? $clog2(WAY)         : 1;
+    localparam int WORD_W_RAW    = (LINE_WORDS  > 1)  ? $clog2(LINE_WORDS)  : 0;
+    localparam int WORD_W        = (WORD_W_RAW  > 0)  ? WORD_W_RAW          : 1;
+    localparam int TAG_W         = ADDR_WIDTH - OFF_W - IDX_W_RAW;
 
     // The cache must be smaller than the address space it caches
     // (elaboration-time check).
@@ -144,46 +144,46 @@ module cache
         end:gen_index_beyond_page
     endgenerate
 
-    logic valid_reg [SETS][WAY];  // valid bits
-    logic valid [SETS][WAY];
-    logic dirty_reg [SETS][WAY];
-    logic [TAG_W-1:0] tags_reg [SETS][WAY];  // tags
-    logic [DATA_WIDTH-1:0] data_reg [SETS][WAY][LINE_WORDS];  // Data arrays
-    logic                  data_we;     // Data write port
-    logic [IDX_W-1:0]      data_idx;
-    logic [WAY_W-1:0]      data_way;
-    logic [WORD_W-1:0]     data_word;
-    logic [DATA_WIDTH-1:0] data_wdata;
-    logic [DATA_BYTES-1:0] data_be;
-    logic [IDX_W-1:0]      rd_idx;      // Data read port
-    logic [WAY_W-1:0]      rd_way;
-    logic [WORD_W-1:0]     rd_word;
-    logic [DATA_WIDTH-1:0] rd_data;
-    logic [DATA_WIDTH-1:0] rt_data_reg; // Read-through word
-    logic                  tag_we;      // Tag write (refill done)
-    logic [WAY_W-1:0]      fill_way;    // Way being refilled / written back
-    logic [WORD_W-1:0] counter_reg; // for tracking burst progress
-    logic [WORD_W-1:0] counter;
-    logic [WAY_W-1:0] lru_way_empty_reg [SETS]; // for replacement logic
-    logic [WAY_W-1:0] lru_way_empty [SETS];
-    logic pending_write;
-    logic [DATA_WIDTH-1:0] pending_write_data;
+    logic                      valid_reg          [SETS][WAY];             // valid bits
+    logic                      valid              [SETS][WAY];
+    logic                      dirty_reg          [SETS][WAY];
+    logic [TAG_W-1:0]          tags_reg           [SETS][WAY];             // tags
+    logic [DATA_WIDTH-1:0]     data_reg           [SETS][WAY][LINE_WORDS]; // Data arrays
+    logic                      data_we;                                    // Data write port
+    logic [IDX_W-1:0]          data_idx;
+    logic [WAY_W-1:0]          data_way;
+    logic [WORD_W-1:0]         data_word;
+    logic [DATA_WIDTH-1:0]     data_wdata;
+    logic [DATA_BYTES-1:0]     data_be;
+    logic [IDX_W-1:0]          rd_idx;                                     // Data read port
+    logic [WAY_W-1:0]          rd_way;
+    logic [WORD_W-1:0]         rd_word;
+    logic [DATA_WIDTH-1:0]     rd_data;
+    logic [DATA_WIDTH-1:0]     rt_data_reg;                                // Read-through word
+    logic                      tag_we;                                     // Tag write (refill done)
+    logic [WAY_W-1:0]          fill_way;                                   // Way being refilled / written back
+    logic [WORD_W-1:0]         counter_reg;                                // for tracking burst progress
+    logic [WORD_W-1:0]         counter;
+    logic [WAY_W-1:0]          lru_way_empty_reg  [SETS];                  // for replacement logic
+    logic [WAY_W-1:0]          lru_way_empty      [SETS];
+    logic                      pending_write;
+    logic [DATA_WIDTH-1:0]     pending_write_data;
     logic [(DATA_WIDTH/8)-1:0] pending_write_be;
-    logic [ADDR_WIDTH-1:0] miss_line_addr;
-    logic [WAY_W-1:0] hit_way;
-    logic [WAY_W-1:0] victim_way;
-    logic [WAY_W-1:0] victim_way_reg;
-    logic [WAY-1:0] hit_array;
+    logic [ADDR_WIDTH-1:0]     miss_line_addr;
+    logic [WAY_W-1:0]          hit_way;
+    logic [WAY_W-1:0]          victim_way;
+    logic [WAY_W-1:0]          victim_way_reg;
+    logic [WAY-1:0]            hit_array;
 
-    logic [IDX_W-1:0] CpuIdx;
-    logic [TAG_W-1:0] CpuTag;
-    logic [OFF_W-1:0] CpuOffset;
-    logic [OFF_W-1:BYTE_OFF_W] CpuWordOffset;       // word index inside the line (offset above the byte lane)
+    logic [IDX_W-1:0]          CpuIdx;
+    logic [TAG_W-1:0]          CpuTag;
+    logic [OFF_W-1:0]          CpuOffset;
+    logic [OFF_W-1:BYTE_OFF_W] CpuWordOffset; // word index inside the line (offset above the byte lane)
 
 
-    logic [IDX_W-1:0] CpuIdx_reg;
-    logic [TAG_W-1:0] CpuTag_reg;
-    logic [OFF_W-1:0] CpuOffset_reg;
+    logic [IDX_W-1:0]          CpuIdx_reg;
+    logic [TAG_W-1:0]          CpuTag_reg;
+    logic [OFF_W-1:0]          CpuOffset_reg;
     logic [OFF_W-1:BYTE_OFF_W] CpuWordOffset_reg;
 
     logic read_through_hit_reg;
@@ -200,11 +200,11 @@ module cache
     logic [7:0]            MAWLen_next;
     logic [2:0]            MAWSize_next;
     axi_burst_t            MAWBurst_next;
-    logic                  MAWValid_next;
-    logic [DATA_WIDTH-1:0] MWData_next;
+    logic                      MAWValid_next;
+    logic [DATA_WIDTH-1:0]     MWData_next;
     logic [(DATA_WIDTH/8)-1:0] MWStrb_next;
-    logic                  MWLast_next;
-    logic                  MWValid_next;
+    logic                      MWLast_next;
+    logic                      MWValid_next;
 
     logic                  MBReady_next;
     logic [ADDR_WIDTH-1:0] MARAddr_next;
@@ -421,7 +421,7 @@ module cache
             // True LRU: per-set age ranks, kept as a permutation of
             // 0..WAY-1 (0 = most recently used). A way is "used" by a hit on an
             // idle access or by a successful refill into it.
-            logic [WAY_W-1:0] lru_age [SETS][WAY];
+            logic [WAY_W-1:0] lru_age       [SETS][WAY];
             logic             lru_touch;
             logic [IDX_W-1:0] lru_touch_idx;
             logic [WAY_W-1:0] lru_touch_way;

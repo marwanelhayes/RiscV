@@ -36,10 +36,10 @@ package fetch_mem_checker_pkg;
         // the low half). Words past the end of the image must be zero.
         task check_image();
             localparam int PER_WORD = FINAL_DATA_WIDTH / INSTR_WIDTH;
-            int fd;
-            int failures;
-            logic [INSTR_WIDTH-1:0] image [$];
-            logic [INSTR_WIDTH-1:0] line;
+            int                          fd;
+            int                          failures;
+            logic [INSTR_WIDTH-1:0]      image    [$];
+            logic [INSTR_WIDTH-1:0]      line;
             logic [FINAL_DATA_WIDTH-1:0] expected;
             uvm_reg_data_t actual;
             uvm_status_e status;

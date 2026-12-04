@@ -42,12 +42,12 @@ package tlb_seq_pkg;
             num_items = 20000;
         endfunction:new
 
-        int unsigned step;                  // item index inside the epoch
-        int unsigned refills;               // refills this epoch
-        bit [MMU_IDX_W-1:0] tops [$];       // top VPN chunk of the refilled pages (never masked: distinct = no overlap)
-        bit [MMU_VPN_W-1:0] vpn [$];
-        bit [2:0]           level [$];
-        bit [MMU_ASID_W-1:0] asid [$];
+        int unsigned                  step;        // item index inside the epoch
+        int unsigned                  refills;     // refills this epoch
+        bit          [MMU_IDX_W-1:0]  tops    [$]; // top VPN chunk of the refilled pages (never masked: distinct = no overlap)
+        bit          [MMU_VPN_W-1:0]  vpn     [$];
+        bit          [2:0]            level   [$];
+        bit          [MMU_ASID_W-1:0] asid    [$];
 
         // Page of a refilled entry; superpage entries get random low VPN bits
         function bit [MMU_VPN_W-1:0] lookup_page (int pick);
@@ -57,8 +57,8 @@ package tlb_seq_pkg;
         endfunction:lookup_page
 
         virtual function bit randomize_item ();
-            bit       ok;
-            int       pick;
+            bit                 ok;
+            int                 pick;
             bit [MMU_VPN_W-1:0] page;
 
             item.VpnPool.constraint_mode(0);

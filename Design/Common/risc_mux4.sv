@@ -13,11 +13,11 @@ module risc_mux4
 ) 
 (
     // ─── Input data ───────────────────────────────────────────────────────────
-    input [DATA_WIDTH-1:0] IN_1,IN_2,IN_3,IN_4,IN_5,IN_6,IN_7,IN_8,    // Eight inputs
-    input [2:0] sel,                                                   // 3-bit select
+    input        [DATA_WIDTH-1:0] IN_1,IN_2,IN_3,IN_4,IN_5,IN_6,IN_7,IN_8, // Eight inputs
+    input        [2:0]            sel,                                     // 3-bit select
 
     // ─── Output ───────────────────────────────────────────────────────────────
-    output logic [DATA_WIDTH-1:0] Y                                    // Selected output
+    output logic [DATA_WIDTH-1:0] Y                                        // Selected output
 );
 
     // ─── 8-to-1 mux implementation ───────────────────────────────────────────

@@ -15,43 +15,43 @@ interface tlb_interface
     localparam CLK = (CLK_PERIOD/5.0);
 
     // ─── DUT inputs ───────────────────────────────────────────────────────────
-    logic rst;
+    logic                        rst;
     logic [FINAL_DATA_WIDTH-1:0] VAddr;
-    logic IsFetch;
-    logic IsStore;
+    logic                        IsFetch;
+    logic                        IsStore;
     priv_mode_t Mode;
     logic Sum;
     logic Mxr;
     vm_mode_t SatpMode;
-    logic [MMU_ASID_W-1:0] SatpAsid;
-    logic RefillEn;
-    logic [MMU_VPN_W-1:0] RefillVPN;
-    logic [MMU_PPN_W-1:0] RefillPPN;
-    logic [2:0] RefillLevel;
-    logic [6:0] RefillFlags;
-    logic [MMU_ASID_W-1:0] RefillAsid;
-    logic FlushEn;
-    logic FlushAnyVA;
-    logic FlushAnyAsid;
+    logic [MMU_ASID_W-1:0]       SatpAsid;
+    logic                        RefillEn;
+    logic [MMU_VPN_W-1:0]        RefillVPN;
+    logic [MMU_PPN_W-1:0]        RefillPPN;
+    logic [2:0]                  RefillLevel;
+    logic [6:0]                  RefillFlags;
+    logic [MMU_ASID_W-1:0]       RefillAsid;
+    logic                        FlushEn;
+    logic                        FlushAnyVA;
+    logic                        FlushAnyAsid;
     logic [FINAL_DATA_WIDTH-1:0] FlushVA;
-    logic [MMU_ASID_W-1:0] FlushAsid;
+    logic [MMU_ASID_W-1:0]       FlushAsid;
 
     // ─── DUT outputs ──────────────────────────────────────────────────────────
-    logic TLBHit;
+    logic                TLBHit;
     logic [MMU_PA_W-1:0] PAddr;
-    logic PageFault;
-    logic VAFault;
+    logic                PageFault;
+    logic                VAFault;
 
     // ─── Coverage only ────────────────────────────────────────────────────────
-    int HitIdx;
+    int         HitIdx;
     logic [5:0] HitFlags;
     logic [2:0] HitLevel;
     logic [1:0] VpnClass;
     logic [2:0] VpnLevel;
-    logic FlushHitG;
-    logic FlushMissG;
-    logic FlushHitN;
-    logic FlushMissN;
+    logic       FlushHitG;
+    logic       FlushMissG;
+    logic       FlushHitN;
+    logic       FlushMissN;
 
     // For the clocking block, directions are from the testbench's point of view
     clocking mck @(posedge clk);
@@ -78,57 +78,57 @@ interface tlb_interface
         output FlushVA;
         output FlushAsid;
 
-        input  TLBHit;
-        input  PAddr;
-        input  PageFault;
-        input  VAFault;
-        input  HitIdx;
-        input  HitFlags;
-        input  HitLevel;
-        input  VpnClass;
-        input  VpnLevel;
-        input  FlushHitG;
-        input  FlushMissG;
-        input  FlushHitN;
-        input  FlushMissN;
+        input TLBHit;
+        input PAddr;
+        input PageFault;
+        input VAFault;
+        input HitIdx;
+        input HitFlags;
+        input HitLevel;
+        input VpnClass;
+        input VpnLevel;
+        input FlushHitG;
+        input FlushMissG;
+        input FlushHitN;
+        input FlushMissN;
     endclocking:mck
 
     clocking pck @(posedge clk);
         default input #1step;
 
-        input  rst;
-        input  VAddr;
-        input  IsFetch;
-        input  IsStore;
-        input  Mode;
-        input  Sum;
-        input  Mxr;
-        input  SatpMode;
-        input  SatpAsid;
-        input  RefillEn;
-        input  RefillVPN;
-        input  RefillPPN;
-        input  RefillLevel;
-        input  RefillFlags;
-        input  RefillAsid;
-        input  FlushEn;
-        input  FlushAnyVA;
-        input  FlushAnyAsid;
-        input  FlushVA;
-        input  FlushAsid;
-        input  TLBHit;
-        input  PAddr;
-        input  PageFault;
-        input  VAFault;
-        input  HitIdx;
-        input  HitFlags;
-        input  HitLevel;
-        input  VpnClass;
-        input  VpnLevel;
-        input  FlushHitG;
-        input  FlushMissG;
-        input  FlushHitN;
-        input  FlushMissN;
+        input rst;
+        input VAddr;
+        input IsFetch;
+        input IsStore;
+        input Mode;
+        input Sum;
+        input Mxr;
+        input SatpMode;
+        input SatpAsid;
+        input RefillEn;
+        input RefillVPN;
+        input RefillPPN;
+        input RefillLevel;
+        input RefillFlags;
+        input RefillAsid;
+        input FlushEn;
+        input FlushAnyVA;
+        input FlushAnyAsid;
+        input FlushVA;
+        input FlushAsid;
+        input TLBHit;
+        input PAddr;
+        input PageFault;
+        input VAFault;
+        input HitIdx;
+        input HitFlags;
+        input HitLevel;
+        input VpnClass;
+        input VpnLevel;
+        input FlushHitG;
+        input FlushMissG;
+        input FlushHitN;
+        input FlushMissN;
     endclocking:pck
 
     // Reset for five cycles, then release

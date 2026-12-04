@@ -74,7 +74,7 @@ package mem_flat_predictor_pkg;
         mem_item exp, exp_clone, shadow_inputs;
 
         localparam int DATA_BYTES = FINAL_DATA_WIDTH / 8;
-        localparam int PTE_BYTES  = FINAL_DATA_WIDTH / 8;              // 4 B on RV32, 8 B on RV64
+        localparam int PTE_BYTES  = FINAL_DATA_WIDTH / 8; // 4 B on RV32, 8 B on RV64
         localparam int BYTE_OFF_W = $clog2(DATA_BYTES);
         localparam int DEPTH      = 2**(FINAL_ADDR_WIDTH - BYTE_OFF_W);
         typedef logic [FINAL_DATA_WIDTH-1:0] x_t;
@@ -92,8 +92,8 @@ package mem_flat_predictor_pkg;
         logic prev_rst = 1'b1;
 
         // LR/SC reservation on the PA (cleared by reset, like the DUT)
-        bit                          res_valid;
-        logic [63:0]                 res_addr;
+        bit          res_valid;
+        logic [63:0] res_addr;
 
         // Walker I side: fault held last cycle, and whether last cycle's ITLB miss walks to a fault
         bit                          q_FaultI, q_FaultAccI, q_ifault, q_iacc;
@@ -105,17 +105,17 @@ package mem_flat_predictor_pkg;
         gpr_t                               q_RdW;
         logic                               q_RegWriteW;
         selector_t                          q_SelectorW;
-        logic [FINAL_DATA_WIDTH-1:0]        q_PCPlus4W;
-        logic [FINAL_DATA_WIDTH-1:0]        q_CsrOutW;
+        logic        [FINAL_DATA_WIDTH-1:0] q_PCPlus4W;
+        logic        [FINAL_DATA_WIDTH-1:0] q_CsrOutW;
         logic signed [FINAL_DATA_WIDTH-1:0] q_ALUOutW;
         fpr_t                               q_RdFW;
-        logic                               q_OverflowW;
-        logic                               q_UnderflowW;
-        logic                               q_NaNW;
-        logic                               q_InfW;
-        logic                               q_ZeroW;
-        logic                               q_InvalidDivW;
-        logic [FINAL_FLP_WIDTH-1:0]         q_FPUOutW;
+        logic                       q_OverflowW;
+        logic                       q_UnderflowW;
+        logic                       q_NaNW;
+        logic                       q_InfW;
+        logic                       q_ZeroW;
+        logic                       q_InvalidDivW;
+        logic [FINAL_FLP_WIDTH-1:0] q_FPUOutW;
         move_operation_t                    q_MoveOperationW;
         logic                               q_FPURegWriteW;
 
@@ -256,10 +256,10 @@ package mem_flat_predictor_pkg;
 
         // Architectural load/store (ISA semantics). Called when MEM advances.
         function void flat_predict (mem_item t);
-            logic [FINAL_ADDR_WIDTH-1:0] byte_addr;
-            int unsigned word_addr, off, size;
+            logic        [FINAL_ADDR_WIDTH-1:0] byte_addr;
+            int unsigned                        word_addr, off, size;
             x_t v;
-            bit exc, page;
+            bit          exc, page;
             logic [63:0] pa;
             exc       = data_exc(t, page, pa);
             byte_addr = pa[FINAL_ADDR_WIDTH-1:0];
@@ -392,8 +392,8 @@ package mem_flat_predictor_pkg;
             exp.RefillVPN      = t.VAddrI[MMU_VPN_W+11:12];
             exp.RefillPPN      = ipte[MMU_PPN_W+9:10];
             exp.RefillLevel    = 3'(ilevel);
-            exp.RefillFlags    = {ipte[5], ipte[7], ipte[6], ipte[4], ipte[3], ipte[2], ipte[1]};     // {G, D, A, U, X, W, R}
-            exp.RefillAsid     = t.SatpAsid;                   // held for the whole walk (the driver keeps satp while StallW)
+            exp.RefillFlags    = {ipte[5], ipte[7], ipte[6], ipte[4], ipte[3], ipte[2], ipte[1]}; // {G, D, A, U, X, W, R}
+            exp.RefillAsid     = t.SatpAsid;                                                      // held for the whole walk (the driver keeps satp while StallW)
             exp.FaultI         = t.rst && (q_FaultI || (t.FaultI && q_ifault));
             exp.FaultAccI      = q_FaultI ? q_FaultAccI : q_iacc;
             q_FaultI           = t.rst && t.FaultI && !t.FaultClearI;

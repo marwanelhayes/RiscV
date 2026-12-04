@@ -87,48 +87,48 @@ package execute_item_pkg;
         rand logic                                SExternalInterrupt;
         rand logic                                MemStallBit;
         rand logic [63:0]                         MTime;
-        logic                                     StallE;
-        logic                                     StallM;
-        logic                                     FlushM;
-        logic                                     ValidM;
-        logic signed [FINAL_DATA_WIDTH-1:0]       ALUOutM;
-        logic signed [FINAL_DATA_WIDTH-1:0]       WriteDataM;
+        logic                               StallE;
+        logic                               StallM;
+        logic                               FlushM;
+        logic                               ValidM;
+        logic signed [FINAL_DATA_WIDTH-1:0] ALUOutM;
+        logic signed [FINAL_DATA_WIDTH-1:0] WriteDataM;
         gpr_t                                     RdM;
-        logic                                     PCSrcE;
-        logic [FINAL_DATA_WIDTH-1:0]              PCTargetE;
-        logic                                     RegWriteM;
-        logic [FINAL_DATA_WIDTH-1:0]              PCPlus4M;
+        logic                        PCSrcE;
+        logic [FINAL_DATA_WIDTH-1:0] PCTargetE;
+        logic                        RegWriteM;
+        logic [FINAL_DATA_WIDTH-1:0] PCPlus4M;
         selector_t                                SelectorM;
-        logic [2:0]                               funct3M;
-        logic [FINAL_DATA_WIDTH-1:0]              CsrOutM;
-        logic                                     MemWriteM;
-        logic                                     MemReadM;
-        logic                                     AmoM;
+        logic [2:0]                  funct3M;
+        logic [FINAL_DATA_WIDTH-1:0] CsrOutM;
+        logic                        MemWriteM;
+        logic                        MemReadM;
+        logic                        AmoM;
         amo_op_t                                  AmoOpM;
-        logic                                     TrapIsSet, TrapTakenM, TrapPendingM, SerializeM;
-        logic [FINAL_DATA_WIDTH-1:0]              CsrOutPC;
+        logic                        TrapIsSet, TrapTakenM, TrapPendingM, SerializeM;
+        logic [FINAL_DATA_WIDTH-1:0] CsrOutPC;
         fpr_t                                     RdFM;
-        logic                                     OverflowM;
-        logic                                     UnderflowM;
-        logic                                     NaNM;
-        logic                                     InfM;
-        logic                                     ZeroM;
-        logic                                     InvalidDivM;
-        logic [FINAL_FLP_WIDTH-1:0]               FPUOutM;
-        logic                                     FPURegWriteM;
+        logic                       OverflowM;
+        logic                       UnderflowM;
+        logic                       NaNM;
+        logic                       InfM;
+        logic                       ZeroM;
+        logic                       InvalidDivM;
+        logic [FINAL_FLP_WIDTH-1:0] FPUOutM;
+        logic                       FPURegWriteM;
         move_operation_t                          MoveOperationM;
-        logic                                     FPUBusyE;
-        logic                                     FPUDoneE;
-        logic                                     WfiStallE;
+        logic FPUBusyE;
+        logic FPUDoneE;
+        logic WfiStallE;
         vm_mode_t                                 SatpMode;
-        logic [MMU_ASID_W-1:0]                    SatpAsid, TLBFlushAsid;
-        logic [MMU_PPN_W-1:0]                     SatpPpn;
-        logic [MMU_VPN_W-1:0]                     TLBFlushVPN;
-        logic                                     MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid;
+        logic [MMU_ASID_W-1:0] SatpAsid, TLBFlushAsid;
+        logic [MMU_PPN_W-1:0]  SatpPpn;
+        logic [MMU_VPN_W-1:0]  TLBFlushVPN;
+        logic                  MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid;
 
         // ── Compare masks (set by the predictor on the expected item) ───────
         bit chk_flush_op = 1; // TLBFlushVPN / TLBFlushAsid are defined (an SFENCE.VMA is in M)
-        bit chk_csrout = 1;   // CsrOutM is predictable (not a cycle-counter read)
+        bit chk_csrout   = 1; // CsrOutM is predictable (not a cycle-counter read)
 
         localparam bit IS_RV64 = (FINAL_DATA_WIDTH == 64);
 
@@ -209,7 +209,7 @@ package execute_item_pkg;
         rand int unsigned satp_mode_pick, satp_asid_pick;
         constraint OperandPicks { satp_mode_pick < 100; satp_asid_pick < 100; }
         function void post_randomize();
-            logic [3:0] md;
+            logic [3:0]  md;
             logic [63:0] v64;
             if(raw_csr)
                 CsrIndexE = csr_index_t'(raw_index);

@@ -43,7 +43,7 @@ package execute_predictor_pkg;
 
         `uvm_component_utils(execute_predictor)
 
-        localparam int XL = FINAL_DATA_WIDTH;
+        localparam int XL     = FINAL_DATA_WIDTH;
         localparam int LOG_XL = $clog2(FINAL_DATA_WIDTH);
         typedef logic [XL-1:0] x_t;
 
@@ -52,8 +52,8 @@ package execute_predictor_pkg;
         endfunction:new
 
         execute_item q;                 // EX/MEM shadow
-        bit          exc_m;
-        int          code_m;
+        bit exc_m;
+        int code_m;
         x_t          tval_m, csr_in_m;
         riscv_iss    csr;               // CSR state of the ISA model
         logic [31:0] fres_issued;       // FP result of the instruction in EX (issue-cycle operands)
@@ -183,14 +183,14 @@ package execute_predictor_pkg;
             execute_item exp;
             x_t csr_base, tvec, pce, res_m, srca, wdata, srcb, a_alu, result, target, addr, tval, csr_rv, wv, src;
             logic [31:0] fa, fb, fres;
-            logic ov, un, nan, inf, zr, inv;
+            logic        ov, un, nan, inf, zr, inv;
             round_mode_t rm;
             logic [63:0] w64;
-            logic [3:0] wr_mode;
-            bit mode_ok, mode_change;
-            bit taken, commit, exc, csr_legal, csr_illegal, csr_unpred, irq, wake, trap_taken, mret_taken, sret_taken, to_s, wr, minstret_written;
-            int code, irq_code, trap_code;
-            logic [1:0] priv;
+            logic [3:0]  wr_mode;
+            bit          mode_ok, mode_change;
+            bit          taken, commit, exc, csr_legal, csr_illegal, csr_unpred, irq, wake, trap_taken, mret_taken, sret_taken, to_s, wr, minstret_written;
+            int          code, irq_code, trap_code;
+            logic [1:0]  priv;
             iss_commit_t dummy;
 
             if(!t.rst)

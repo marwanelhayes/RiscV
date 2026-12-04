@@ -38,10 +38,10 @@ package ptw_item_pkg;
     localparam int CASE_KEYS = 4 * 10 * 5 * 2;
 
     function automatic bit case_ok (int unsigned key);
-        int unsigned side = key % 2;
-        int unsigned lvl  = (key / 2) % 5;
-        int unsigned oc   = (key / 10) % 10;
-        int unsigned mi   = key / 100;
+        int unsigned side   = key % 2;
+        int unsigned lvl    = (key / 2) % 5;
+        int unsigned oc     = (key / 10) % 10;
+        int unsigned mi     = key / 100;
         int unsigned levels = (mi == 0) ? 2 : (mi + 1);
         if (side > 1)
             return 0;
@@ -89,10 +89,10 @@ package ptw_item_pkg;
         bit Second;                             // second walk of an item with both sides requesting
         bit Side;                               // walk served side: 0 instruction, 1 data
         walk_kind_e Kind;
-        logic [MMU_VPN_W-1:0] RefillVPN;
-        logic [MMU_PPN_W-1:0] RefillPPN;
-        logic [2:0] RefillLevel;
-        logic [6:0] RefillFlags;
+        logic [MMU_VPN_W-1:0]  RefillVPN;
+        logic [MMU_PPN_W-1:0]  RefillPPN;
+        logic [2:0]            RefillLevel;
+        logic [6:0]            RefillFlags;
         logic [MMU_ASID_W-1:0] RefillAsid;
 
         // ── Derived from the stimulus by derive() for the served side ────────
@@ -171,8 +171,8 @@ package ptw_item_pkg;
         endfunction: super_mask
 
         function logic [63:0] make_pte (pte_kind_e k, logic [63:0] r, int l);
-            logic [63:0] p = r;
-            bit leaf = (k == PK_LEAF) || (k == PK_LEAF_MIS) || (k == PK_RES_N) || (k == PK_RES_PBMT) || (k == PK_RES_RSV);
+            logic [63:0] p    = r;
+            bit          leaf = (k == PK_LEAF) || (k == PK_LEAF_MIS) || (k == PK_RES_N) || (k == PK_RES_PBMT) || (k == PK_RES_RSV);
             // N, PBMT and reserved bits (bit 63:54) are zero unless the kind sets them
             p[63:MMU_PPN_W+10] = '0;
             if (leaf)
@@ -235,9 +235,9 @@ package ptw_item_pkg;
         // The side's tables must not alias one another or the root: the walks start at the same
         // root, so the top-level index differs, and every pointer gets a table of its own.
         function void post_randomize ();
-            int levels = vm_levels(SatpMode);
-            int bits   = vm_va_bits(SatpMode);
-            bit [MMU_PPN_W-1:0] used [$];
+            int                   levels = vm_levels(SatpMode);
+            int                   bits   = vm_va_bits(SatpMode);
+            bit   [MMU_PPN_W-1:0] used   [$];
             logic [MMU_PPN_W-1:0] ppn;
 
             if (vpn_seg(0, levels - 1) == vpn_seg(1, levels - 1))

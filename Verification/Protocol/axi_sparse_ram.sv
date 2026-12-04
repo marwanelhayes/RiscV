@@ -19,43 +19,43 @@ module axi_sparse_ram
     parameter int AXI_SIZE   = 4
 )
 (
-    input  logic                  clk,
-    input  logic                  rst,
+    input  logic                            clk,
+    input  logic                            rst,
 
     // AXI4 slave write address channel
-    input  logic [ADDR_WIDTH-1:0] MAWAddr,
-    input  logic [7:0]            MAWLen,
-    input  logic [AXI_SIZE-1:0]   MAWSize,
-    input  axi_burst_t            MAWBurst,
-    input  logic                  MAWValid,
-    output logic                  MAWReady,
+    input  logic       [ADDR_WIDTH-1:0]     MAWAddr,
+    input  logic       [7:0]                MAWLen,
+    input  logic       [AXI_SIZE-1:0]       MAWSize,
+    input  axi_burst_t                      MAWBurst,
+    input  logic                            MAWValid,
+    output logic                            MAWReady,
 
     // AXI4 slave write data channel
-    input  logic [DATA_WIDTH-1:0] MWData,
-    input  logic [(DATA_WIDTH/8)-1:0] MWStrb,
-    input  logic                  MWLast,
-    input  logic                  MWValid,
-    output logic                  MWReady,
+    input  logic       [DATA_WIDTH-1:0]     MWData,
+    input  logic       [(DATA_WIDTH/8)-1:0] MWStrb,
+    input  logic                            MWLast,
+    input  logic                            MWValid,
+    output logic                            MWReady,
 
     // AXI4 slave write response channel
-    input  logic                  MBReady,
-    output axi_resp_t             MBResp,
-    output logic                  MBValid,
+    input  logic                            MBReady,
+    output axi_resp_t                       MBResp,
+    output logic                            MBValid,
 
     // AXI4 slave read address channel
-    input  logic [ADDR_WIDTH-1:0] MARAddr,
-    input  logic [7:0]            MARLen,
-    input  logic [AXI_SIZE-1:0]   MARSize,
-    input  axi_burst_t            MARBurst,
-    input  logic                  MARValid,
-    output logic                  MARReady,
+    input  logic       [ADDR_WIDTH-1:0]     MARAddr,
+    input  logic       [7:0]                MARLen,
+    input  logic       [AXI_SIZE-1:0]       MARSize,
+    input  axi_burst_t                      MARBurst,
+    input  logic                            MARValid,
+    output logic                            MARReady,
 
     // AXI4 slave read data channel
-    input  logic                  MRReady,
-    output logic [DATA_WIDTH-1:0] MRRData,
-    output axi_resp_t             MRRResp,
-    output logic                  MRRLast,
-    output logic                  MRRValid
+    input  logic                            MRReady,
+    output logic       [DATA_WIDTH-1:0]     MRRData,
+    output axi_resp_t                       MRRResp,
+    output logic                            MRRLast,
+    output logic                            MRRValid
 );
 
     localparam int BYTES = DATA_WIDTH / 8;
@@ -64,8 +64,8 @@ module axi_sparse_ram
     logic [ADDR_WIDTH-1:0] raddr, waddr;
     logic [AXI_SIZE-1:0]   rsize, wsize;
     axi_burst_t            rburst, wburst;
-    logic [7:0]            rlen, rcnt;
-    logic                  read_active, write_active;
+    logic [7:0] rlen, rcnt;
+    logic       read_active, write_active;
 
     function automatic logic [DATA_WIDTH-1:0] read_word (input logic [ADDR_WIDTH-1:0] addr);
         logic [ADDR_WIDTH-1:0] base;

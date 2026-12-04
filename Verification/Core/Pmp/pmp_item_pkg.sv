@@ -21,8 +21,8 @@ package pmp_item_pkg;
         rand logic [PMP_ADDR_W-1:0] PmpAddr [PMP_ENTRIES];
 
         logic Allow;
-        int Winner;
-        bit Partial;
+        int   Winner;
+        bit   Partial;
 
         constraint LegalAccess
         {

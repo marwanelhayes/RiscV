@@ -24,23 +24,23 @@ module plic_sva
     parameter int OFF_W   = 26
 )
 (
-    input logic                clk,
-    input logic                rst,
-    input logic                PSel,
-    input logic                PEnable,
-    input logic                PWrite,
-    input logic [OFF_W-1:0]    PAddr,
-    input logic [31:0]         PWData,
-    input logic [3:0]          PStrb,
-    input logic [31:0]         PRData,
-    input logic [SOURCES:1]    IrqSources,
-    input logic                MExtIrq,
-    input logic                SExtIrq,
-    input logic [SOURCES:1]    Pending,
-    input logic [SOURCES:1]    InFlight,
-    input var logic [SOURCES:1] Enable    [2],
-    input var logic [PRIO_W-1:0] Threshold [2],
-    input var logic [PRIO_W-1:0] Prio      [1:SOURCES]
+    input logic                  clk,
+    input logic                  rst,
+    input logic                  PSel,
+    input logic                  PEnable,
+    input logic                  PWrite,
+    input logic     [OFF_W-1:0]  PAddr,
+    input logic     [31:0]       PWData,
+    input logic     [3:0]        PStrb,
+    input logic     [31:0]       PRData,
+    input logic     [SOURCES:1]  IrqSources,
+    input logic                  MExtIrq,
+    input logic                  SExtIrq,
+    input logic     [SOURCES:1]  Pending,
+    input logic     [SOURCES:1]  InFlight,
+    input var logic [SOURCES:1]  Enable     [2],
+    input var logic [PRIO_W-1:0] Threshold  [2],
+    input var logic [PRIO_W-1:0] Prio       [1:SOURCES]
 );
 
     default clocking @(posedge clk);
@@ -48,13 +48,13 @@ module plic_sva
     default disable iff ($sampled(rst) !== 1'b1);   // reset as the flops saw it at this edge
 
     // ─── Independent view of the bus and the state ────────────────────────────
-    logic [SOURCES:1] Above [2];                    // priority above the context threshold
+    logic [SOURCES:1] Above         [2];            // priority above the context threshold
     logic [SOURCES:1] Prio0;                        // priority is 0 (never interrupts)
     logic             EipM, EipS;
     logic [1:0]       ClaimRead;                    // claim read of a context, access phase
     logic [1:0]       CompleteWrite;                // complete write of a context, access phase, full word
     logic [4:0]       CompId;
-    logic [OFF_W-1:0] ClaimAddr [2];
+    logic [OFF_W-1:0] ClaimAddr     [2];
 
     always_comb
     begin

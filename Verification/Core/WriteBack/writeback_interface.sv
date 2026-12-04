@@ -12,16 +12,16 @@ interface writeback_interface
 );
     localparam CLK = (CLK_PERIOD/5.0);
     
-    logic rst;
-    logic PCSrcE;
-    logic StallF;
-    logic [FINAL_DATA_WIDTH-1:0] PCPlus4F;
-    logic [FINAL_DATA_WIDTH-1:0] PCBranchE;
-    logic [FINAL_DATA_WIDTH-1:0] ALUOutW;
+    logic                               rst;
+    logic                               PCSrcE;
+    logic                               StallF;
+    logic        [FINAL_DATA_WIDTH-1:0] PCPlus4F;
+    logic        [FINAL_DATA_WIDTH-1:0] PCBranchE;
+    logic        [FINAL_DATA_WIDTH-1:0] ALUOutW;
     logic signed [FINAL_DATA_WIDTH-1:0] ReadDataW;
     selector_t SelectorW;
     logic [FINAL_DATA_WIDTH-1:0] CsrOutPC;
-    logic TrapIsSet;
+    logic                        TrapIsSet;
     logic [FINAL_DATA_WIDTH-1:0] CsrOutW;
     logic [FINAL_DATA_WIDTH-1:0] PCPlus4W;
     

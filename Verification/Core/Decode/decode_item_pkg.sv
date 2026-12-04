@@ -54,11 +54,11 @@ package decode_item_pkg;
         logic signed [FINAL_DATA_WIDTH-1:0] RD1E;
         logic signed [FINAL_DATA_WIDTH-1:0] RD2E;
         logic signed [FINAL_DATA_WIDTH-1:0] SignImmE;
-        logic [FINAL_DATA_WIDTH-1:0] PCBranchE;
+        logic        [FINAL_DATA_WIDTH-1:0] PCBranchE;
         csr_index_t CsrIndexE;
-        logic [2:0] funct3E;
+        logic [2:0]                  funct3E;
         logic [FINAL_DATA_WIDTH-1:0] PCPlus4E;
-        logic RegWriteE;
+        logic                        RegWriteE;
         selector_t SelectorE;
         logic MemWriteE;
         logic MemReadE;
@@ -205,8 +205,8 @@ package decode_item_pkg;
             ok &= chk("FetchExcE", FetchExcE, e.FetchExcE) & chk("FetchExcCauseE", FetchExcCauseE, e.FetchExcCauseE);
             ok &= chk("PCPlus4E", PCPlus4E, e.PCPlus4E);
             ok &= chk("IllegaleInstructionE", IllegaleInstructionE, e.IllegaleInstructionE);
-            ok &= chk("WfiE", WfiE, e.WfiE);           // 0x10500073 only, never on a bubble or illegal form
-            ok &= chk("SFenceVmaE", SFenceVmaE, e.SFenceVmaE);   // funct7 0001001, rd = 0, rs1/rs2 free
+            ok &= chk("WfiE", WfiE, e.WfiE);                   // 0x10500073 only, never on a bubble or illegal form
+            ok &= chk("SFenceVmaE", SFenceVmaE, e.SFenceVmaE); // funct7 0001001, rd = 0, rs1/rs2 free
             if(e.chk_all)
             begin
                 // Side-effect controls must be exact for a legal instruction

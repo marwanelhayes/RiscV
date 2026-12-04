@@ -30,75 +30,75 @@ module axi_arbiter
 )
 (
     // ─── Clock and reset ──────────────────────────────────────────────────────
-    input  logic                      clk,
-    input  logic                      rst,          // active low, asynchronous
+    input  logic                            clk,
+    input  logic                            rst, // active low, asynchronous
 
     // ─── I side: read channels of the I-cache ─────────────────────────────────
-    input  logic [ADDR_WIDTH-1:0]     IMARAddr,
-    input  logic [7:0]                IMARLen,
-    input  logic [AXI_SIZE-1:0]       IMARSize,
-    input  axi_burst_t                IMARBurst,
-    input  logic                      IMARValid,
-    output logic                      IMARReady,
-    input  logic                      IMRReady,
-    output logic [DATA_WIDTH-1:0]     IMRRData,
-    output axi_resp_t                 IMRRResp,
-    output logic                      IMRRLast,
-    output logic                      IMRRValid,
+    input  logic       [ADDR_WIDTH-1:0]     IMARAddr,
+    input  logic       [7:0]                IMARLen,
+    input  logic       [AXI_SIZE-1:0]       IMARSize,
+    input  axi_burst_t                      IMARBurst,
+    input  logic                            IMARValid,
+    output logic                            IMARReady,
+    input  logic                            IMRReady,
+    output logic       [DATA_WIDTH-1:0]     IMRRData,
+    output axi_resp_t                       IMRRResp,
+    output logic                            IMRRLast,
+    output logic                            IMRRValid,
 
     // ─── D side: all five channels ────────────────────────────────────────────
-    input  logic [ADDR_WIDTH-1:0]     DMAWAddr,
-    input  logic [7:0]                DMAWLen,
-    input  logic [AXI_SIZE-1:0]       DMAWSize,
-    input  axi_burst_t                DMAWBurst,
-    input  logic                      DMAWValid,
-    output logic                      DMAWReady,
-    input  logic [DATA_WIDTH-1:0]     DMWData,
-    input  logic [(DATA_WIDTH/8)-1:0] DMWStrb,
-    input  logic                      DMWLast,
-    input  logic                      DMWValid,
-    output logic                      DMWReady,
-    input  logic                      DMBReady,
-    output axi_resp_t                 DMBResp,
-    output logic                      DMBValid,
-    input  logic [ADDR_WIDTH-1:0]     DMARAddr,
-    input  logic [7:0]                DMARLen,
-    input  logic [AXI_SIZE-1:0]       DMARSize,
-    input  axi_burst_t                DMARBurst,
-    input  logic                      DMARValid,
-    output logic                      DMARReady,
-    input  logic                      DMRReady,
-    output logic [DATA_WIDTH-1:0]     DMRRData,
-    output axi_resp_t                 DMRRResp,
-    output logic                      DMRRLast,
-    output logic                      DMRRValid,
+    input  logic       [ADDR_WIDTH-1:0]     DMAWAddr,
+    input  logic       [7:0]                DMAWLen,
+    input  logic       [AXI_SIZE-1:0]       DMAWSize,
+    input  axi_burst_t                      DMAWBurst,
+    input  logic                            DMAWValid,
+    output logic                            DMAWReady,
+    input  logic       [DATA_WIDTH-1:0]     DMWData,
+    input  logic       [(DATA_WIDTH/8)-1:0] DMWStrb,
+    input  logic                            DMWLast,
+    input  logic                            DMWValid,
+    output logic                            DMWReady,
+    input  logic                            DMBReady,
+    output axi_resp_t                       DMBResp,
+    output logic                            DMBValid,
+    input  logic       [ADDR_WIDTH-1:0]     DMARAddr,
+    input  logic       [7:0]                DMARLen,
+    input  logic       [AXI_SIZE-1:0]       DMARSize,
+    input  axi_burst_t                      DMARBurst,
+    input  logic                            DMARValid,
+    output logic                            DMARReady,
+    input  logic                            DMRReady,
+    output logic       [DATA_WIDTH-1:0]     DMRRData,
+    output axi_resp_t                       DMRRResp,
+    output logic                            DMRRLast,
+    output logic                            DMRRValid,
 
     // ─── Core master port ─────────────────────────────────────────────────────
-    output logic [ADDR_WIDTH-1:0]     MAWAddr,
-    output logic [7:0]                MAWLen,
-    output logic [AXI_SIZE-1:0]       MAWSize,
-    output axi_burst_t                MAWBurst,
-    output logic                      MAWValid,
-    input  logic                      MAWReady,
-    output logic [DATA_WIDTH-1:0]     MWData,
-    output logic [(DATA_WIDTH/8)-1:0] MWStrb,
-    output logic                      MWLast,
-    output logic                      MWValid,
-    input  logic                      MWReady,
-    output logic                      MBReady,
-    input  axi_resp_t                 MBResp,
-    input  logic                      MBValid,
-    output logic [ADDR_WIDTH-1:0]     MARAddr,
-    output logic [7:0]                MARLen,
-    output logic [AXI_SIZE-1:0]       MARSize,
-    output axi_burst_t                MARBurst,
-    output logic                      MARValid,
-    input  logic                      MARReady,
-    output logic                      MRReady,
-    input  logic [DATA_WIDTH-1:0]     MRRData,
-    input  axi_resp_t                 MRRResp,
-    input  logic                      MRRLast,
-    input  logic                      MRRValid
+    output logic       [ADDR_WIDTH-1:0]     MAWAddr,
+    output logic       [7:0]                MAWLen,
+    output logic       [AXI_SIZE-1:0]       MAWSize,
+    output axi_burst_t                      MAWBurst,
+    output logic                            MAWValid,
+    input  logic                            MAWReady,
+    output logic       [DATA_WIDTH-1:0]     MWData,
+    output logic       [(DATA_WIDTH/8)-1:0] MWStrb,
+    output logic                            MWLast,
+    output logic                            MWValid,
+    input  logic                            MWReady,
+    output logic                            MBReady,
+    input  axi_resp_t                       MBResp,
+    input  logic                            MBValid,
+    output logic       [ADDR_WIDTH-1:0]     MARAddr,
+    output logic       [7:0]                MARLen,
+    output logic       [AXI_SIZE-1:0]       MARSize,
+    output axi_burst_t                      MARBurst,
+    output logic                            MARValid,
+    input  logic                            MARReady,
+    output logic                            MRReady,
+    input  logic       [DATA_WIDTH-1:0]     MRRData,
+    input  axi_resp_t                       MRRResp,
+    input  logic                            MRRLast,
+    input  logic                            MRRValid
 );
 
     typedef enum logic [1:0]
@@ -111,11 +111,11 @@ module axi_arbiter
 
     // ─── Owner ────────────────────────────────────────────────────────────────
     arb_state_t State;                          // current owner of the bus
-    logic       ReadI;                          // I owns a read
-    logic       ReadD;                          // D owns a read
-    logic       WriteD;                         // D owns a write
-    logic       ReadDone;                       // R beat with RLAST accepted
-    logic       WriteDone;                      // B accepted
+    logic ReadI;                                // I owns a read
+    logic ReadD;                                // D owns a read
+    logic WriteD;                               // D owns a write
+    logic ReadDone;                             // R beat with RLAST accepted
+    logic WriteDone;                            // B accepted
 
     always_comb
     begin

@@ -19,8 +19,7 @@
 #   python3 build_tests.py --xlen 32 --out <dir> [--riscv-tests <path>]
 #                          [--suites ui um ua uf mi si | --fence-i | --soc [DIR]]
 # Prints one line per test: "<name> <dir>" when built, "SKIP <name> <reason>"
-# when it does not link (too large for the memories) or is out of scope
-# (OUT_OF_SCOPE: needs an extension the core does not implement).
+# when it does not link (too large for the memories).
 # =============================================================================
 import argparse
 import glob
@@ -37,12 +36,6 @@ COMPLIANCE = os.path.join(REPO, "Verification", "Core", "Compliance")   # link.l
 PREFIX = "riscv64-unknown-elf-"
 MEM_BYTES = 131072                  # 2**FINAL_ADDR_WIDTH
 SOC_TESTS = os.path.join(REPO, "Verification", "Soc", "tests")      # soc_test.h, link_soc.ld, *.S
-
-# rv32mi/rv64mi/rv32si/rv64si tests the core does not claim (see Compliance)
-OUT_OF_SCOPE = {
-    "breakpoint": "out of scope: needs Sdtrig trigger CSRs (tselect traps)",
-}
-
 
 def suite_tests(isa_dir, suite):
     """Test names of one suite, from its Makefrag (<suite>_sc_tests)."""
@@ -177,11 +170,6 @@ def main():
             tests.append((f"{suite}-p-priv_sstc", os.path.join(COMPLIANCE, "priv_sstc.S")))
 
     for name, source in tests:
-        test = re.split(r"-[pv]-", name)[1]
-        key = name if name in OUT_OF_SCOPE else test
-        if key in OUT_OF_SCOPE:
-            print(f"SKIP {name} {OUT_OF_SCOPE[key]}")
-            continue
         is_v = "-v-" in name
         tdir, why = build(isa_dir, envs if is_v else env_dir, name, source, args.xlen, args.out, is_v)
         if not tdir and name.endswith(("-p-fence_i", "-p-fence_i_smc")):

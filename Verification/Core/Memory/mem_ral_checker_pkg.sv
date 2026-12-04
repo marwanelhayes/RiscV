@@ -57,8 +57,8 @@ package mem_ral_checker_pkg;
         endtask
 
         task check_write_beat();
-            logic [FINAL_ADDR_WIDTH-1:0] beat_addr;
-            logic [FINAL_DATA_WIDTH-1:0] beat_data;
+            logic [FINAL_ADDR_WIDTH-1:0]     beat_addr;
+            logic [FINAL_DATA_WIDTH-1:0]     beat_data;
             logic [(FINAL_DATA_WIDTH/8)-1:0] beat_strb;
             uvm_reg_data_t prior;
             uvm_reg_data_t after;

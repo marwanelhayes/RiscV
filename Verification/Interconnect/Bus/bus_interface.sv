@@ -22,48 +22,48 @@ interface bus_interface
 (
     input bit clk
 );
-    localparam CLK = (CLK_PERIOD/5.0);
-    localparam int TIMEOUT = 20000;       // cycles one transaction may take before the driver gives up
+    localparam     CLK     = (CLK_PERIOD/5.0);
+    localparam int TIMEOUT = 20000; // cycles one transaction may take before the driver gives up
 
     // ─── Driver -> decoder (AXI4 master) ──────────────────────────────────────
-    logic rst;
-    logic [AW-1:0]       MAWAddr;
-    logic [7:0]          MAWLen;
+    logic                      rst;
+    logic [AW-1:0]             MAWAddr;
+    logic [7:0]                MAWLen;
     logic [CACHE_AXI_SIZE-1:0] MAWSize;
     axi_burst_t          MAWBurst;
-    logic                MAWValid;
-    logic [DW-1:0]       MWData;
-    logic [DB-1:0]       MWStrb;
-    logic                MWLast;
-    logic                MWValid;
-    logic                MBReady;
-    logic [AW-1:0]       MARAddr;
-    logic [7:0]          MARLen;
+    logic                      MAWValid;
+    logic [DW-1:0]             MWData;
+    logic [DB-1:0]             MWStrb;
+    logic                      MWLast;
+    logic                      MWValid;
+    logic                      MBReady;
+    logic [AW-1:0]             MARAddr;
+    logic [7:0]                MARLen;
     logic [CACHE_AXI_SIZE-1:0] MARSize;
     axi_burst_t          MARBurst;
-    logic                MARValid;
-    logic                MRReady;
+    logic MARValid;
+    logic MRReady;
 
     // ─── Decoder -> driver ────────────────────────────────────────────────────
-    logic                MAWReady;
-    logic                MWReady;
+    logic MAWReady;
+    logic MWReady;
     axi_resp_t           MBResp;
-    logic                MBValid;
-    logic                MARReady;
-    logic [DW-1:0]       MRRData;
+    logic          MBValid;
+    logic          MARReady;
+    logic [DW-1:0] MRRData;
     axi_resp_t           MRRResp;
-    logic                MRRLast;
-    logic                MRRValid;
+    logic MRRLast;
+    logic MRRValid;
 
     // ─── APB device ports (driven by bus_top): bit i = device i ───────────────
-    logic [3:0]          PSel;
-    logic                PEnable;
-    logic                PWrite;
-    logic [25:0]         PAddr;
-    logic [31:0]         PWData;
-    logic [3:0]          PStrb;
-    logic [3:0]          PReady;
-    logic [31:0]         PRData [4];
+    logic [3:0]  PSel;
+    logic        PEnable;
+    logic        PWrite;
+    logic [25:0] PAddr;
+    logic [31:0] PWData;
+    logic [3:0]  PStrb;
+    logic [3:0]  PReady;
+    logic [31:0] PRData  [4];
 
     clocking mck @(posedge clk);
         default input #1step output #CLK;
@@ -125,7 +125,7 @@ interface bus_interface
     endtask:drv2intf
 
     task automatic drive_read (bus_item drv);
-        bit rr;
+        bit          rr;
         int unsigned cycles = 0;
         repeat(drv.aw_delay) @(mck);
         mck.MARAddr <= drv.addr;
@@ -162,16 +162,16 @@ interface bus_interface
 
     // AW and the W beats are driven independently; each starts after its own delay
     task automatic drive_write (bus_item drv);
-        bit aw_v = 0;
-        bit w_v = 0;
-        bit aw_done = 0;
-        bit w_done = 0;
-        bit b_r = 0;
-        int unsigned wi = 0;
-        int unsigned aw_cnt = drv.aw_delay;
-        int unsigned w_cnt = drv.w_delay;
-        int unsigned b_cnt = drv.b_delay;
-        int unsigned cycles = 0;
+        bit          aw_v    = 0;
+        bit          w_v     = 0;
+        bit          aw_done = 0;
+        bit          w_done  = 0;
+        bit          b_r     = 0;
+        int unsigned wi      = 0;
+        int unsigned aw_cnt  = drv.aw_delay;
+        int unsigned w_cnt   = drv.w_delay;
+        int unsigned b_cnt   = drv.b_delay;
+        int unsigned cycles  = 0;
         forever
         begin
             if (!aw_done && !aw_v)

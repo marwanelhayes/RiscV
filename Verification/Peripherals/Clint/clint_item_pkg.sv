@@ -35,11 +35,11 @@ package clint_item_pkg;
         rand int unsigned   Gap = 1;            // idle cycles after the access (RAL items keep 1)
 
         // ─── Sampled by the monitor (the driver owns PSel/PEnable) ───────────
-        logic               PSel, PEnable;
-        logic [31:0]        PRData;
-        logic               PReady, PSlvErr;
-        logic               MTimerIrq, MSoftIrq;
-        logic [63:0]        MTime;
+        logic        PSel, PEnable;
+        logic [31:0] PRData;
+        logic        PReady, PSlvErr;
+        logic        MTimerIrq, MSoftIrq;
+        logic [63:0] MTime;
 
         bit chk_rdata = 0;                      // PRData is defined: an access phase of a read
 

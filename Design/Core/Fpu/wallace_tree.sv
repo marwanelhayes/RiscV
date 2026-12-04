@@ -8,19 +8,19 @@ import shared_pkg::*;
 module wallace_tree #(
     parameter int WIDTH = 32
 ) (
-    input   logic signed [WIDTH-1:0]            A,
-    input   logic signed [WIDTH-1:0]            B,
-    input   mul_sel_t                           sel,
-    output  logic signed [2*WIDTH-1:0]          P
+    input  logic signed [WIDTH-1:0]   A,
+    input  logic signed [WIDTH-1:0]   B,
+    input  mul_sel_t                  sel,
+    output logic signed [2*WIDTH-1:0] P
 );
     // Partial products as shifted versions of 'a' gated by bits of 'b'
-    logic [2*WIDTH-1:0] ops     [WIDTH];
-    logic [2*WIDTH-1:0] next_ops[WIDTH];
+    logic [2*WIDTH-1:0] ops          [WIDTH];
+    logic [2*WIDTH-1:0] next_ops     [WIDTH];
     logic [2*WIDTH-1:0] product;
-    logic [WIDTH-1:0]     multiplicand, multiplier;
-    logic [1:0] remainder;
-    logic MulSign;
-    int n , level , out_idx;
+    logic [WIDTH-1:0]   multiplicand, multiplier;
+    logic [1:0]         remainder;
+    logic               MulSign;
+    int                 n, level , out_idx;
 
     // 3:2 compressor implemented via carry-save adder (bitwise)
     function logic [2*WIDTH-1:0] csa_sum (
@@ -45,9 +45,9 @@ module wallace_tree #(
     (
         input logic [WIDTH-1:0] dividend
     );
-        logic [WIDTH:0] A;
+        logic [WIDTH:0]   A;
         logic [WIDTH-1:0] Q;
-        int i;
+        int               i;
 
         begin
             A = '0;

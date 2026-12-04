@@ -45,8 +45,8 @@ package decode_reg_checker_pkg;
         task compare_reg(uvm_reg r, string kind, output bit ok);
             uvm_reg_data_t hw, mir;
             uvm_status_e   status;
-            mir = r.get_mirrored_value();    // predictor's expected value (pre-peek)
-            r.peek(status, hw);              // backdoor read of DUT memory
+            mir = r.get_mirrored_value();                     // predictor's expected value (pre-peek)
+            r.peek(status, hw);                               // backdoor read of DUT memory
             void'(r.predict(mir, .kind(UVM_PREDICT_DIRECT))); // undo peek's auto-predict
             ok = 1'b0;
             if(status != UVM_IS_OK)

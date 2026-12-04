@@ -21,10 +21,10 @@ interface flp_interface
     localparam CLK = (CLK_PERIOD/5.0);
 
     // ─── DUT input signals ────────────────────────────────────────────────────
-    logic                            rst;
-    logic                            valid;
-    logic [FINAL_FLP_WIDTH-1:0]      InA;
-    logic [FINAL_FLP_WIDTH-1:0]      InB;
+    logic                       rst;
+    logic                       valid;
+    logic [FINAL_FLP_WIDTH-1:0] InA;
+    logic [FINAL_FLP_WIDTH-1:0] InB;
     fpr_t                            RdF;
     logic                            RegWrite;
     round_mode_t                     round_mode;
@@ -32,15 +32,15 @@ interface flp_interface
     move_operation_t                 MoveOperation;
 
     // ─── DUT output signals ──────────────────────────────────────────────────
-    logic                            busy;
-    logic                            done;
-    logic                            Overflow;
-    logic                            Underflow;
-    logic                            NaN;
-    logic                            Inf;
-    logic                            Zero;
-    logic                            InvalidDiv;
-    logic [FINAL_FLP_WIDTH-1:0]      Result;
+    logic                       busy;
+    logic                       done;
+    logic                       Overflow;
+    logic                       Underflow;
+    logic                       NaN;
+    logic                       Inf;
+    logic                       Zero;
+    logic                       InvalidDiv;
+    logic [FINAL_FLP_WIDTH-1:0] Result;
     fpr_t                            RdFOut;
     logic                            RegWriteOut;
     move_operation_t                 MoveOperationOut;

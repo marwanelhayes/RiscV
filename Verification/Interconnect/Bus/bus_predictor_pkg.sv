@@ -146,7 +146,7 @@ package bus_predictor_pkg;
         // Apply the byte strobes of one 32-bit word write
         function void dev_write (bit [1:0] dev, bit [31:0] byte_off, bit [31:0] data, bit [3:0] strb);
             bit [33:0] key = {dev, byte_off[31:2]};
-            bit [31:0] w = dev_word(dev, byte_off);
+            bit [31:0] w   = dev_word(dev, byte_off);
             for (int i = 0; i < 4; i++)
             begin
                 if (strb[i])
@@ -156,8 +156,8 @@ package bus_predictor_pkg;
         endfunction:dev_write
 
         function bit [DW-1:0] dram_word (bit [31:0] a);
-            bit [31:0] base = a & ~32'(DB - 1);
-            bit [DW-1:0] w = '0;
+            bit [31:0]   base = a & ~32'(DB - 1);
+            bit [DW-1:0] w    = '0;
             for (int i = 0; i < DB; i++)
             begin
                 if (dram.exists(base + 32'(i)))
@@ -167,8 +167,8 @@ package bus_predictor_pkg;
         endfunction:dram_word
 
         function bit [DW-1:0] rom_beat (bit [31:0] a);
-            bit [DW-1:0] w = '0;
-            int unsigned first = ((a & 32'hFFF) & ~32'(DB - 1)) >> 2;
+            bit          [DW-1:0] w     = '0;
+            int unsigned          first = ((a & 32'hFFF) & ~32'(DB - 1)) >> 2;
             for (int i = 0; i < DW / 32; i++)
             begin
                 w[32*i +: 32] = rom_word(first + i);
@@ -178,14 +178,14 @@ package bus_predictor_pkg;
 
         // APB transfers of one single-beat access to a device; fills exp.apb, exp.rdata
         function void apb_beat (bus_item exp, bus_region_t reg_, bus_item t);
-            bit [1:0]    dev = dev_index(reg_);
+            bit [1:0]    dev      = dev_index(reg_);
             bit [31:0]   win_mask = 32'((64'd1 << window_log2(reg_)) - 1);
-            bit [31:0]   base = t.addr & ~32'(DB - 1);       // beat base: word (RV32) or double-word (RV64)
-            bit [63:0]   wd = 64'(t.write ? t.wdata[0] : '0);
-            bit [7:0]    ws = 8'(t.write ? t.wstrb[0] : '0);
+            bit [31:0]   base     = t.addr & ~32'(DB - 1); // beat base: word (RV32) or double-word (RV64)
+            bit [63:0]   wd       = 64'(t.write ? t.wdata[0] : '0);
+            bit [7:0]    ws       = 8'(t.write ? t.wstrb[0] : '0);
             bit          use_hi;
             bit          use_lo;
-            bit [DW-1:0] rd = '0;
+            bit [DW-1:0] rd       = '0;
             bus_apb_t    x;
             if (t.write)
             begin

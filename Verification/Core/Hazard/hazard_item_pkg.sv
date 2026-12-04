@@ -50,15 +50,15 @@ package hazard_item_pkg;
 
         logic [2:0] ForwardAE;
         logic [2:0] ForwardBE;
-        logic StallD;
-        logic StallF;
-        logic FlushE;
-        logic FlushD;
-        logic StallE;
-        logic StallM;
-        logic StallW;
-        logic FlushM;
-        logic FlushW;
+        logic       StallD;
+        logic       StallF;
+        logic       FlushE;
+        logic       FlushD;
+        logic       StallE;
+        logic       StallM;
+        logic       StallW;
+        logic       FlushM;
+        logic       FlushW;
         logic [1:0] ForwardFloatingAE;
         logic [1:0] ForwardFloatingBE;
 

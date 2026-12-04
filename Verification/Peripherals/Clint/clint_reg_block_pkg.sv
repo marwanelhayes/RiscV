@@ -31,10 +31,10 @@ package clint_reg_block_pkg;
 
         rand uvm_reg_field value;
 
-        int unsigned field_w = 32;
-        bit [31:0]   reset_value = 32'h0;
-        bit          volatile_f = 0;
-        bit [15:0]   offset = '0;
+        int unsigned        field_w     = 32;
+        bit          [31:0] reset_value = 32'h0;
+        bit                 volatile_f  = 0;
+        bit          [15:0] offset      = '0;
 
         function new (string name = "clint_reg");
             super.new(name, 32, UVM_NO_COVERAGE);

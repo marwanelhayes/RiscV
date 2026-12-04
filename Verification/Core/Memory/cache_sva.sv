@@ -28,45 +28,45 @@ module cache_sva #(
     parameter int WAY         = 4,
     parameter int LINE_WORDS  = 4,
     // ── derived (do not override) ────────────────────────────────────────────
-    parameter int SETS  = TOTAL_LINES / WAY,
-    parameter int OFF_W = $clog2(LINE_WORDS * (DATA_WIDTH/8)),
-    parameter int IDX_W = (SETS > 1) ? $clog2(SETS) : 1,
-    parameter int WAY_W = (WAY  > 1) ? $clog2(WAY)  : 1,
-    parameter int TAG_W = ADDR_WIDTH - OFF_W - ((SETS > 1) ? $clog2(SETS) : 0)
+    parameter int SETS        = TOTAL_LINES / WAY,
+    parameter int OFF_W       = $clog2(LINE_WORDS * (DATA_WIDTH/8)),
+    parameter int IDX_W       = (SETS > 1) ? $clog2(SETS) : 1,
+    parameter int WAY_W       = (WAY  > 1) ? $clog2(WAY)  : 1,
+    parameter int TAG_W       = ADDR_WIDTH - OFF_W - ((SETS > 1) ? $clog2(SETS) : 0)
 )
 (
-    input logic                 clk,
-    input logic                 rst,
-    input logic                 CPUReadEn,
-    input logic                 CPUWriteEn,
-    input logic                 CPUFlushDone,
-    input logic                 CPUInvalidateDone,
-    input logic                 maintenance_active,
-    input logic                 CacheHit,
-    input logic [WAY-1:0]       hit_array,
-    input wire logic            valid_reg [SETS][WAY],
-    input wire logic            dirty_reg [SETS][WAY],
-    input wire logic [TAG_W-1:0] tags_reg [SETS][WAY],
-    input logic [IDX_W-1:0]     CpuIdx,
-    input logic [TAG_W-1:0]     CpuTag,
-    input logic [WAY_W-1:0]     victim_way,
-    input wire logic [WAY_W-1:0] lru_way [SETS],
-    input axi_state_t           state,
-    input logic [DATA_WIDTH-1:0] CPUReadData,
-    input logic [ADDR_WIDTH-1:0] MARAddr,
-    input logic                 MARValid,
-    input logic [DATA_WIDTH-1:0] MRRData,
-    input logic                 MRRValid,
-    input logic                 MRReady,
-    input logic                 MRRLast,
-    input logic                 read_through_hit,
-    input logic                 read_through_hit_reg,
-    input logic                 MBValid,
-    input logic                 MBReady,
-    input axi_resp_t            MBResp,
-    input logic [IDX_W-1:0]     CpuIdx_reg,
-    input logic [WAY_W-1:0]     fill_way,
-    input logic                 flushing
+    input logic                        clk,
+    input logic                        rst,
+    input logic                        CPUReadEn,
+    input logic                        CPUWriteEn,
+    input logic                        CPUFlushDone,
+    input logic                        CPUInvalidateDone,
+    input logic                        maintenance_active,
+    input logic                        CacheHit,
+    input logic       [WAY-1:0]        hit_array,
+    input wire logic                   valid_reg            [SETS][WAY],
+    input wire logic                   dirty_reg            [SETS][WAY],
+    input wire logic  [TAG_W-1:0]      tags_reg             [SETS][WAY],
+    input logic       [IDX_W-1:0]      CpuIdx,
+    input logic       [TAG_W-1:0]      CpuTag,
+    input logic       [WAY_W-1:0]      victim_way,
+    input wire logic  [WAY_W-1:0]      lru_way              [SETS],
+    input axi_state_t                  state,
+    input logic       [DATA_WIDTH-1:0] CPUReadData,
+    input logic       [ADDR_WIDTH-1:0] MARAddr,
+    input logic                        MARValid,
+    input logic       [DATA_WIDTH-1:0] MRRData,
+    input logic                        MRRValid,
+    input logic                        MRReady,
+    input logic                        MRRLast,
+    input logic                        read_through_hit,
+    input logic                        read_through_hit_reg,
+    input logic                        MBValid,
+    input logic                        MBReady,
+    input axi_resp_t                   MBResp,
+    input logic       [IDX_W-1:0]      CpuIdx_reg,
+    input logic       [WAY_W-1:0]      fill_way,
+    input logic                        flushing
 );
 
     // Any invalid way available in a set?
@@ -119,9 +119,9 @@ module cache_sva #(
     generate
         if(WAY > 1)
         begin : gen_repl_checks
-            int unsigned ref_age   [SETS][WAY];    // 0 = most recently used
-            logic        prev_valid [SETS][WAY];
-            logic [TAG_W-1:0] prev_tag [SETS][WAY];
+            int unsigned             ref_age    [SETS][WAY]; // 0 = most recently used
+            logic                    prev_valid [SETS][WAY];
+            logic        [TAG_W-1:0] prev_tag   [SETS][WAY];
 
             function automatic void ref_touch(int s, int w);
                 for(int j = 0; j < WAY; j++)
@@ -263,7 +263,7 @@ module cache_sva #(
         end
 
     // Any response, OKAY or not, leaves the written-back line clean.
-    bit wb_done = 0;
+    bit               wb_done = 0;
     logic [IDX_W-1:0] wb_idx;
     logic [WAY_W-1:0] wb_way;
     always @(posedge clk)

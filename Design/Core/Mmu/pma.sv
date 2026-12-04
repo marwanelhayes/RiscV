@@ -19,8 +19,7 @@ import shared_pkg::*;
 module pma
 #(
     parameter int       PA_W = 34,                // Physical address width checked
-    parameter pma_map_t MAP  = '{MemBase: 64'h0, MemLog2: 6'd17, RomBase: 64'h0, RomLog2: 6'd0,
-                                 IoBase: 64'h0, IoLimit: 64'h0}   // Platform map (bench: one 128 KiB RAM at 0)
+    parameter pma_map_t MAP  = '{MemBase: 64'h0, MemLog2: 6'd17, RomBase: 64'h0, RomLog2: 6'd0, IoBase: 64'h0, IoLimit: 64'h0}   // Platform map (bench: one 128 KiB RAM at 0)
 )
 (
     // ─── Address ──────────────────────────────────────────────────────────────

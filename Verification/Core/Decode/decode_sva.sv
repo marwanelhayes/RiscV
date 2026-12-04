@@ -11,19 +11,19 @@ import uvm_pkg::*;
 import shared_pkg::*;
 
 module decode_sva (
-    input logic clk, rst,
-    input logic StallE, FlushE,
-    input logic ValidD, ValidE,
-    input gpr_t RdD, RdE, Rs1D, Rs2D, RdW,
-    input logic RegWriteD, RegWriteE, MemWriteE, FPURegWriteE, FPUValidD, FPUValidE, RegWriteW,
-    input logic [FINAL_DATA_WIDTH-1:0] PCPlus4D, PCPlus4E, RD1D, RD2D, ResultW,
+    input logic                           clk, rst,
+    input logic                           StallE, FlushE,
+    input logic                           ValidD, ValidE,
+    input gpr_t                           RdD, RdE, Rs1D, Rs2D, RdW,
+    input logic                           RegWriteD, RegWriteE, MemWriteE, FPURegWriteE, FPUValidD, FPUValidE, RegWriteW,
+    input logic    [FINAL_DATA_WIDTH-1:0] PCPlus4D, PCPlus4E, RD1D, RD2D, ResultW,
 
     // ── A extension ─────────────────────────────────────────────────────────────
-    input opcode_t opcodeD,
-    input logic [2:0] funct3D,
-    input logic FenceIE, WfiE,
-    input logic IllegaleInstructionD, MemReadD, MemWriteD, AmoD, AmoE,
-    input amo_op_t AmoOpD, AmoOpE
+    input opcode_t                        opcodeD,
+    input logic    [2:0]                  funct3D,
+    input logic                           FenceIE, WfiE,
+    input logic                           IllegaleInstructionD, MemReadD, MemWriteD, AmoD, AmoE,
+    input amo_op_t                        AmoOpD, AmoOpE
 );
     default clocking @(posedge clk);
     endclocking

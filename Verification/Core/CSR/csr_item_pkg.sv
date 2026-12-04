@@ -46,19 +46,19 @@ package csr_item_pkg;
         rand logic                         SoftwareInterrupt;
         rand logic                         SExternalInterrupt;
         rand csr_index_t                   CsrIndex;
-        logic [FINAL_DATA_WIDTH-1:0]       CsrOutPC;
-        logic [FINAL_DATA_WIDTH-1:0]       CsrOut;
-        logic                              TrapIsSet;
-        logic                              TrapTaken;
-        logic                              InterruptPending;
+        logic [FINAL_DATA_WIDTH-1:0] CsrOutPC;
+        logic [FINAL_DATA_WIDTH-1:0] CsrOut;
+        logic                        TrapIsSet;
+        logic                        TrapTaken;
+        logic                        InterruptPending;
         round_mode_t                       RoundingMode;
         priv_mode_t                        PrivMode;
         priv_mode_t                        DataMode;
         logic                              WfiStall;
         vm_mode_t                          SatpMode;
-        logic [MMU_ASID_W-1:0]             SatpAsid;
-        logic [MMU_PPN_W-1:0]              SatpPpn;
-        logic                              MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid;
+        logic [MMU_ASID_W-1:0] SatpAsid;
+        logic [MMU_PPN_W-1:0]  SatpPpn;
+        logic                  MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid;
 
         bit chk_csrout = 1;     // CsrOut is predictable (not a cycle-counter read)
 
@@ -94,6 +94,7 @@ package csr_item_pkg;
                 minstret := 4, mcycleh := 1, minstreth := 3, cycle := 2, instret := 3, cycleh := 1, instreth := 1,
                 mcounteren := 6, menvcfg := 2, menvcfgh := 1, time_csr := 3, timeh_csr := 2,
                 mvendorid := 1, marchid := 1, mimpid := 1, mhartid := 1,
+                tselect := 1, tdata1 := 1, tdata2 := 1, tdata3 := 1, tinfo := 1,
                 stimecmp := 5, stimecmph := 4, sstatus := 6, sie := 4, stvec := 4, scounteren := 4, senvcfg := 2, sscratch := 4,
                 sepc := 4, scause := 4, stval := 4, sip := 4, satp := 3, medelegh := 1, pmpcfg0 := 3, pmpaddr0 := 3
             };
