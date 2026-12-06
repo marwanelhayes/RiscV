@@ -14,10 +14,10 @@ module pmp_top;
     always #(CLK_PERIOD/2) clk = !clk;
 
     pmp_interface intf (clk);
-    pmp #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ENTRIES(PMP_ENTRIES), .ADDR_W(PMP_ADDR_W)) DUT
+    pmp #(.ENTRIES(PMP_ENTRIES), .ADDR_W(PMP_ADDR_W)) DUT
     (
         .PAddr(intf.PAddr),
-        .Double(intf.Double),
+        .ExtraGrains(intf.ExtraGrains),
         .IsFetch(intf.IsFetch),
         .IsStore(intf.IsStore),
         .Mode(intf.Mode),
@@ -29,6 +29,7 @@ module pmp_top;
     bind pmp pmp_sva #(.ENTRIES(ENTRIES)) PmpSva (.*);
     assign intf.Winner = DUT.PmpSva.Winner;
     assign intf.Partial = DUT.PmpSva.Partial;
+    assign intf.MidOutside = DUT.PmpSva.MidOutside;
 
     initial
     begin

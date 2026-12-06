@@ -21,11 +21,11 @@ Scripts/
 ├── sim_tlb.do       # Simulate TLB verification
 ├── sim_ptw.do       # Simulate PTW verification
 ├── sim_pmp.do       # Simulate PMP verification
+├── sim_rvc.do       # Simulate c_expander exhaustive check
 ├── sim_risc.do      # Simulate full processor verification
 ├── regress.sh       # Headless regression (all tops x XLEN x seeds, compliance, merged coverage)
 ├── synth.sh         # Yosys synthesis (outputs in Scratch/syn/out_rv<XLEN>/)
 ├── untrack.sh       # Untrack generated files
-├── align_sv.py      # Align SV declarations and trailing comments (whitespace only; --tabs for tabs)
 └── README.md        # This file
 ```
 (Run outputs go to `<repo>/Scratch/`, not tracked.)
@@ -95,8 +95,6 @@ JOBS=4 Scripts/regress.sh                   # fewer parallel simulations (defaul
 **Spike lock-step (risc_top):** when `Verification/Reference/spike/libspike_dpi.so` exists, `regress.sh` and `sim_risc.do` load it with `+SPIKE`, and the commit checker steps Spike next to the in-house ISS on every commit (`SPIKE_CHK` messages). The directed `rv<XLEN>mi-p-priv_pmp` test runs with Spike at both widths. Build the DPI library with `cd Verification/Reference/spike && make` once Spike is installed (steps in that Makefile). The core profile Spike runs with is listed at the top of `spike_dpi.cc`.
 
 `-voptargs=+acc` is required: the UVM RAL checkers (Fetch, Decode, CSR, Memory) read DUT storage through backdoor HDL paths.
-
-**FPU DPI golden:** `sim_fpu.do` loads `Verification/Reference/fpu_dpi/libfpu_ref.so` when present. The library embeds Python, so it must be rebuilt (`cd Verification/Reference/fpu_dpi && make`) against the host's `libpython` (it is currently built for Python 3.14; a library built for another Python version fails to load and the run aborts). If the file is absent, the FPU env uses the SystemVerilog reference model.
 
 ## Simulation Flow
 

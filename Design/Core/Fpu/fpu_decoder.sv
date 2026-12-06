@@ -4,7 +4,7 @@
 // FPU instruction decoder for RISC-V processor.
 //
 // Responsibilities:
-//   - Decode RISC-V floating-point instructions (RV32F)
+//   - Decode RISC-V floating-point instructions (F, single precision; RV64 adds FCVT.L/LU)
 //   - Generate FPU operation type
 //   - Handle move operations between GPR and FPR
 //   - Generate FPR / GPR write enables (compares and FCLASS write the GPR)
@@ -15,7 +15,8 @@
 //   - Sign manipulation: FSGNJ.S, FSGNJN.S, FSGNJX.S
 //   - Min/Max: FMIN.S, FMAX.S
 //   - Compare: FEQ.S, FLT.S, FLE.S, FCLASS.S
-//   - Conversion: FCVT.W.S, FCVT.WU.S, FCVT.S.W, FCVT.S.WU
+//   - Fused multiply-add: FMADD.S, FMSUB.S, FNMSUB.S, FNMADD.S (fmt = S only)
+//   - Conversion: FCVT.W.S, FCVT.WU.S, FCVT.S.W, FCVT.S.WU, FCVT.L.S, FCVT.LU.S, FCVT.S.L, FCVT.S.LU (RV64 only for L/LU)
 //   - Move: FMV.X.W, FMV.W.X
 // =============================================================================
 /*
@@ -39,30 +40,41 @@ Instruction encoding reference:
 1110000   00000   rs1     001     rd  1010011 FCLASS.S
 1101000   00000   rs1     rm      rd  1010011 FCVT.S.W
 1101000   00001   rs1     rm      rd  1010011 FCVT.S.WU
+1100000   00010   rs1     rm      rd  1010011 FCVT.L.S   (RV64)
+1100000   00011   rs1     rm      rd  1010011 FCVT.LU.S  (RV64)
+1101000   00010   rs1     rm      rd  1010011 FCVT.S.L   (RV64)
+1101000   00011   rs1     rm      rd  1010011 FCVT.S.LU  (RV64)
+rs3   00  rs2     rs1     rm      rd  1000011 FMADD.S   (opcodes 1000011/1000111/1001011/1001111 = FMADD/FMSUB/FNMSUB/FNMADD)
 1111000   00000   rs1     000     rd  1010011 FMV.W.X
 */
 
 import shared_pkg::*;
 
 module fpu_decoder
+#(
+    parameter int DATA_WIDTH = 32               // XLEN: 32 or 64
+)
 (
     // ─── Instruction fields ───────────────────────────────────────────────────
-    input                   [2:0] funct3,         // Function field 3
-    input                   [6:0] funct7,         // Function field 7
-    input                   [4:0] Rs2,            // Source register 2 (for conversion)
-    input                         FPUD,           // FPU instruction flag from opcode decoder
+    input [2:0] funct3,             // Function field 3
+    input [6:0] funct7,             // Function field 7
+    input [4:0] Rs2,                // Source register 2 (for conversion)
+    input opcode_t Opcode,          // Major opcode (OP-FP or one of the fused multiply-add opcodes)
+    input [2:0] Frm,                // Dynamic rounding mode (fcsr.frm)
 
     // ─── Outputs ───────────────────────────────────────────────────────────────
-    output fpu_operation_t        FPUControlD,    // FPU operation type
-    output move_operation_t       MoveOperationD, // GPR/FPR move type
-    output logic                  FPURegWriteD,   // FPR write enable
-    output logic                  Write,          // GPR write enable (for moves)
-    output logic                  FPUValidD       // Valid FPU operation flag
+    output fpu_operation_t FPUControlD,        // FPU operation type
+    output move_operation_t MoveOperationD,    // GPR/FPR move type
+    output logic FPURegWriteD,                 // FPR write enable
+    output logic Write,                       // GPR write enable (for moves)
+    output logic FPUValidD                     // Valid FPU operation flag
 );
 
     // ─── Internal wires ───────────────────────────────────────────────────────
     logic UsesRoundMode;                       // Operation has an rm field
     logic RoundModeReserved;                   // rm is a reserved encoding
+    logic [1:0] Fmt;                           // Floating-point format field, funct7[1:0] (Unpriv §20.6)
+    localparam bit IS_RV64 = (DATA_WIDTH == 64);
 
     // ─── FPU operation decoding ──────────────────────────────────────────────
     always_comb
@@ -71,8 +83,21 @@ module fpu_decoder
         MoveOperationD = FPUToFPU; 
         FPURegWriteD = 1'b0;
         Write = 1'b0;
+        Fmt = funct7[1:0];
 
-        if(FPUD)
+        // Fused multiply-add: only fmt = S (2'b00) is implemented; D, H and Q are illegal (Unpriv §20.6).
+        if((Opcode inside {FMADD, FMSUB, FNMSUB, FNMADD}) && (Fmt == 2'b00))
+        begin
+            FPURegWriteD = 1'b1;
+            case(Opcode)
+                FMADD:   FPUControlD = FMADD_S;
+                FMSUB:   FPUControlD = FMSUB_S;
+                FNMSUB:  FPUControlD = FNMSUB_S;
+                default: FPUControlD = FNMADD_S;
+            endcase
+        end
+
+        if(Opcode == FLOATING_PT)
         begin
             case(funct7)
                 // ── Floating-point addition ───────────────────────────────────
@@ -123,6 +148,9 @@ module fpu_decoder
                                                 FPUControlD = FSGNJX_S;
                                                 FPURegWriteD = 1'b1;
                                             end
+                                    default: begin
+                                                // illegal: keep the safe defaults
+                                             end
                                 endcase
                             end
 
@@ -137,6 +165,9 @@ module fpu_decoder
                                                 FPUControlD = FMAX_S;
                                                 FPURegWriteD = 1'b1;
                                             end
+                                    default: begin
+                                                // illegal: keep the safe defaults
+                                             end
                                 endcase
                             end
 
@@ -153,6 +184,25 @@ module fpu_decoder
                                                 MoveOperationD = FPUToReg;
                                                 Write = 1'b1;
                                             end
+                                    5'b00010: begin
+                                                if(IS_RV64)
+                                                begin
+                                                    FPUControlD = FCVT_L_S;
+                                                    MoveOperationD = FPUToReg;
+                                                    Write = 1'b1;
+                                                end
+                                            end
+                                    5'b00011: begin
+                                                if(IS_RV64)
+                                                begin
+                                                    FPUControlD = FCVT_LU_S;
+                                                    MoveOperationD = FPUToReg;
+                                                    Write = 1'b1;
+                                                end
+                                            end
+                                    default: begin
+                                                // illegal: keep the safe defaults
+                                             end
                                 endcase
                             end
 
@@ -171,6 +221,9 @@ module fpu_decoder
                                                     MoveOperationD = FPUToReg;
                                                     Write = 1'b1;    // FCLASS writes the integer rd
                                                 end
+                                        default: begin
+                                                    // illegal: keep the safe defaults
+                                                 end
                                     endcase
                                 end
                             end
@@ -193,6 +246,9 @@ module fpu_decoder
                                                 MoveOperationD = FPUToReg;
                                                 Write = 1'b1;    // Compares write the integer rd
                                             end
+                                    default: begin
+                                                // illegal: keep the safe defaults
+                                             end
                                 endcase
                             end
 
@@ -208,6 +264,23 @@ module fpu_decoder
                                                 FPUControlD = FCVT_S_WU;
                                                 FPURegWriteD = 1'b1;
                                             end
+                                    5'b00010: begin
+                                                if(IS_RV64)
+                                                begin
+                                                    FPUControlD = FCVT_S_L;
+                                                    FPURegWriteD = 1'b1;
+                                                end
+                                            end
+                                    5'b00011: begin
+                                                if(IS_RV64)
+                                                begin
+                                                    FPUControlD = FCVT_S_LU;
+                                                    FPURegWriteD = 1'b1;
+                                                end
+                                            end
+                                    default: begin
+                                                // illegal: keep the safe defaults
+                                             end
                                 endcase
                             end
 
@@ -220,17 +293,24 @@ module fpu_decoder
                                     FPURegWriteD = 1'b1;
                                 end
                             end
+                default: begin
+                            // illegal: keep the safe defaults
+                         end
             endcase
         end
     end
 
     // ─── Rounding-mode check ────────────────────────────────────────────────
-    // Operations with an rm field reject the reserved encodings 101 and 110.
+    // Operations with an rm field reject the reserved static encodings 101 and 110, and the
+    // dynamic encoding 111 when fcsr.frm holds a reserved value (Unpriv §20.2).
     always_comb
     begin
         UsesRoundMode = (FPUControlD inside {FADD_S, FSUB_S, FMUL_S, FDIV_S, FSQRT_S,
-                                             FCVT_W_S, FCVT_WU_S, FCVT_S_W, FCVT_S_WU});
-        RoundModeReserved = (funct3 == 3'b101) || (funct3 == 3'b110);
+                                             FMADD_S, FMSUB_S, FNMSUB_S, FNMADD_S,
+                                             FCVT_W_S, FCVT_WU_S, FCVT_L_S, FCVT_LU_S,
+                                             FCVT_S_W, FCVT_S_WU, FCVT_S_L, FCVT_S_LU});
+        RoundModeReserved = (funct3 inside {3'b101, 3'b110}) ||
+                            ((funct3 == 3'b111) && (Frm inside {3'b101, 3'b110, 3'b111}));
     end
 
     // ─── Valid FPU operation flag ───────────────────────────────────────────

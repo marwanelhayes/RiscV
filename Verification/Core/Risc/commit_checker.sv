@@ -11,7 +11,7 @@
 // Events compared:
 //   - M commit (ValidM && !StallM): step the ISS with the interrupt lines
 //     sampled at M entry. Compare the PC, trap decision and trap/xRET target.
-//     Check privilege and trap CSRs after the committing edge.
+//     Check privilege, fflags, mstatus.FS and trap CSRs after the committing edge.
 //   - Compare stores with the same ISS step. An SC / AMO* cache write can
 //     complete before commit during an I-cache stall; retain its data until M advances.
 //   - WB write (a new instruction in MEM/WB): rd/value and frd/value must match
@@ -55,66 +55,69 @@ import tb_base_pkg::*;
 
 module commit_checker
 #(
-    parameter pma_map_t        MAP          = BENCH_MAP,         // the bound core's PMA_MAP
-    parameter logic     [63:0] RESET_VECTOR = BENCH_RESET_VECTOR // the bound core's RESET_VECTOR
+    parameter pma_map_t    MAP          = BENCH_MAP,            // the bound core's PMA_MAP
+    parameter logic [63:0] RESET_VECTOR = BENCH_RESET_VECTOR    // the bound core's RESET_VECTOR
 )
 (
-    input logic                                clk,
-    input logic                                rst,
+    input logic                        clk,
+    input logic                        rst,
 
     // ── Interrupt lines ───────────────────────────────────────────────────────
-    input logic                                ExternalInterruptM,
-    input logic                                TimerInterruptM,
-    input logic                                SoftwareInterruptM,
-    input logic                                SExternalInterruptM,        // S external line (TB pulse until the PLIC)
-    input logic       [63:0]                   MTime,                      // DUT MTimeM (time/timeh, Sstc)
+    input logic                        ExternalInterruptM,
+    input logic                        TimerInterruptM,
+    input logic                        SoftwareInterruptM,
+    input logic                        SExternalInterruptM,   // S external line (TB pulse until the PLIC)
+    input logic [63:0]                 MTime,                // DUT MTimeM (time/timeh, Sstc)
 
     // ── M stage (commit point) ────────────────────────────────────────────────
-    input logic                                TrapIsSet,
-    input logic                                TrapTakenM,
-    input logic       [FINAL_DATA_WIDTH-1:0]   CsrOutPC,
-    input logic       [FINAL_DATA_WIDTH-1:0]   CsrOutM,
-    input logic       [FINAL_DATA_WIDTH-1:0]   MepcM,
-    input logic       [FINAL_DATA_WIDTH-1:0]   McauseM,
-    input logic       [FINAL_DATA_WIDTH-1:0]   MtvalM,
-    input logic       [FINAL_DATA_WIDTH-1:0]   SepcM,
-    input logic       [FINAL_DATA_WIDTH-1:0]   ScauseM,
-    input logic       [FINAL_DATA_WIDTH-1:0]   StvalM,
-    input priv_mode_t                          PrivModeM,                  // csr_file.PrivMode
+    input logic                        TrapIsSet,
+    input logic                        TrapTakenM,
+    input logic [FINAL_DATA_WIDTH-1:0] CsrOutPC,
+    input logic [FINAL_DATA_WIDTH-1:0] CsrOutM,
+    input logic [FINAL_DATA_WIDTH-1:0] MepcM,
+    input logic [FINAL_DATA_WIDTH-1:0] McauseM,
+    input logic [FINAL_DATA_WIDTH-1:0] MtvalM,
+    input logic [FINAL_DATA_WIDTH-1:0] SepcM,
+    input logic [FINAL_DATA_WIDTH-1:0] ScauseM,
+    input logic [FINAL_DATA_WIDTH-1:0] StvalM,
+    input priv_mode_t                  PrivModeM,            // csr_file.PrivMode
+    input logic [4:0]                  FflagsM,              // csr_file.Fflags
+    input logic [1:0]                  MStatusFSM,           // csr_file.MStatusFS
 
     // ── MEM stage (stores) ────────────────────────────────────────────────────
-    input logic                                ValidM,
-    input logic                                StallM,
-    input logic                                MemWriteM,
-    input logic       [FINAL_DATA_WIDTH-1:0]   ALUOutM,
-    input logic       [2:0]                    funct3M,
-    input logic       [FINAL_DATA_WIDTH-1:0]   WriteDataM,
-    input logic       [FINAL_DATA_WIDTH-1:0]   PCPlus4M,
-    input logic                                AmoM,
-    input logic                                AtomicStoreM,               // SC / AMO* cache write completes
-    input logic       [FINAL_DATA_WIDTH-1:0]   AtomicStoreDataM,           // its data (before lane replication)
+    input logic                        ValidM,
+    input logic                        StallM,
+    input logic                        MemWriteM,
+    input logic [FINAL_DATA_WIDTH-1:0] ALUOutM,
+    input logic [2:0]                  funct3M,
+    input logic [FINAL_DATA_WIDTH-1:0] WriteDataM,
+    input logic [FINAL_DATA_WIDTH-1:0] PCPlus4M,           // next sequential PC (PC + 2 or PC + 4)
+    input logic                        IsCompressedM,      // 16-bit instruction in M
+    input logic                        AmoM,
+    input logic                        AtomicStoreM,         // SC / AMO* cache write completes
+    input logic [FINAL_DATA_WIDTH-1:0] AtomicStoreDataM,     // its data (before lane replication)
 
     // ── WB stage (register writes) ───────────────────────────────────────────
-    input logic                                ValidW,
-    input logic                                StallW,
-    input logic                                RegWriteW,
-    input gpr_t                                RdW,
-    input logic       [FINAL_DATA_WIDTH-1:0]   ResultW,
-    input logic                                FPURegWriteW,
-    input fpr_t                                RdFW,
-    input logic       [FINAL_FLP_WIDTH-1:0]    FPUOutW,
+    input logic                        ValidW,
+    input logic                        StallW,
+    input logic                        RegWriteW,
+    input gpr_t                        RdW,
+    input logic [FINAL_DATA_WIDTH-1:0] ResultW,
+    input logic                        FPURegWriteW,
+    input fpr_t                        RdFW,
+    input logic [FINAL_FLP_WIDTH-1:0]  FPUOutW,
 
     // ── MMIO feed (SoC): uncached access of the M instruction ────────────────
-    input logic                                UcValid             = 1'b0, // access done (uncached_port Done)
-    input logic                                UcWrite             = 1'b0,
-    input logic       [63:0]                   UcAddr              = '0,   // exact physical address
-    input logic       [FINAL_DATA_WIDTH-1:0]   UcRData             = '0,   // load data, bus byte lanes
-    input logic       [FINAL_DATA_WIDTH-1:0]   UcWData             = '0,   // store data, bus byte lanes
-    input logic       [FINAL_DATA_WIDTH/8-1:0] UcByteEn            = '0    // store strobes
+    input logic                        UcValid  = 1'b0,      // access done (uncached_port Done)
+    input logic                        UcWrite  = 1'b0,
+    input logic [63:0]                 UcAddr   = '0,        // exact physical address
+    input logic [FINAL_DATA_WIDTH-1:0] UcRData  = '0,        // load data, bus byte lanes
+    input logic [FINAL_DATA_WIDTH-1:0] UcWData  = '0,        // store data, bus byte lanes
+    input logic [FINAL_DATA_WIDTH/8-1:0] UcByteEn = '0       // store strobes
 );
 
-    localparam int          XL        = FINAL_DATA_WIDTH;
-    localparam logic [31:0] SELF_LOOP = 32'h0000_006F; // JAL x0, 0
+    localparam int XL = FINAL_DATA_WIDTH;
+    localparam logic [31:0] SELF_LOOP = 32'h0000_006F;      // JAL x0, 0
     localparam bit          SOC       = (MAP != BENCH_MAP);
 
     typedef struct { int rd; logic [XL-1:0] val; xlen_t pc; } wr_t;
@@ -123,12 +126,12 @@ module commit_checker
     import "DPI-C" function int  spike_init(int xlen, string image, int unsigned mvendorid, string data_image);
     import "DPI-C" function void spike_reset();
     import "DPI-C" function void spike_step(input bit ext, input bit tmr, input bit sw, input bit sext,
-        input  longint unsigned csr_rdata, input longint unsigned mtime,
+        input longint unsigned csr_rdata, input longint unsigned mtime,
         output longint unsigned pc, output int unsigned insn, output bit trap, output bit interrupt,
         output longint unsigned cause, output longint unsigned tval,
-        output bit              rd_we, output int rd, output longint unsigned rd_val,
-        output bit              frd_we, output int frd, output int unsigned frd_val,
-        output bit              st_we, output longint unsigned st_addr, output int st_size,
+        output bit rd_we, output int rd, output longint unsigned rd_val,
+        output bit frd_we, output int frd, output int unsigned frd_val,
+        output bit st_we, output longint unsigned st_addr, output int st_size,
         output longint unsigned st_data, output longint unsigned next_pc);
     import "DPI-C" function void spike_soc(longint unsigned mem_base, int mem_log2, longint unsigned rom_base,
                                            int rom_log2, longint unsigned reset_pc);
@@ -140,24 +143,25 @@ module commit_checker
     localparam int SPIKE_MAX_ERRORS = 10;   // the models diverge after the first mismatch
 
     bit          use_spike;               // +SPIKE given
+    bit          trace;                   // +TRACE given
     bit          spike_on;                // still comparing
     int unsigned spike_commits, spike_errors;
 
     riscv_iss    iss;
     wr_t         gpr_q[$], fpr_q[$];
-    bit            AtomicSeen;
+    bit          AtomicSeen;
     logic [XL-1:0] AtomicData;
     iss_commit_t hist[$];                 // last commits, for error context
-    bit w_new;                            // MEM/WB loaded at the last edge
-    bit check_trap_csrs;                  // a trap was taken at the last edge
-    bit check_priv;                       // an instruction committed at the last edge
-    bit done;
-    bit tohost_on;                        // compliance program: end on a store to tohost
+    bit          w_new;                   // MEM/WB loaded at the last edge
+    bit          check_trap_csrs;         // a trap was taken at the last edge
+    bit          check_priv;              // an instruction committed at the last edge
+    bit          done;
+    bit          tohost_on;               // compliance program: end on a store to tohost
     xlen_t       tohost_addr, tohost_val;
     int unsigned commits, traps, interrupts, errors, pmp_faults;
-    int unsigned cause_n   [int unsigned]; // exceptions by cause
-    int unsigned to_s_n;                   // traps taken in S-mode
-    int unsigned pf_to_s_n;                // page faults (12, 13, 15) taken in S-mode
+    int unsigned cause_n[int unsigned];   // exceptions by cause
+    int unsigned to_s_n;                  // traps taken in S-mode
+    int unsigned pf_to_s_n;               // page faults (12, 13, 15) taken in S-mode
     uvm_event    done_ev, final_ev;
 
     initial
@@ -184,6 +188,7 @@ module commit_checker
         end
         done_ev  = uvm_event_pool::get_global("ISS_DONE");
         final_ev = uvm_event_pool::get_global("ISS_FINAL");
+        trace     = $test$plusargs("TRACE");    // +TRACE: print every ISS commit record
         use_spike = $test$plusargs("SPIKE");
         if(use_spike)
         begin
@@ -256,11 +261,11 @@ module commit_checker
     function automatic void spike_check(iss_commit_t r, bit ext, bit tmr, bit sw, bit sext, logic [XL-1:0] csr_rdata,
                                         logic [63:0] mtime);
         iss_commit_t s;
-        longint unsigned          pc, cause, tval, rd_val, st_addr, st_data, next_pc;
-        int unsigned              insn, frd_val;
-        bit                       trap, intr, rd_we, frd_we, st_we;
-        int                       rd, frd, st_size;
-        logic            [XL-1:0] st_mask;
+        longint unsigned pc, cause, tval, rd_val, st_addr, st_data, next_pc;
+        int unsigned     insn, frd_val;
+        bit              trap, intr, rd_we, frd_we, st_we;
+        int              rd, frd, st_size;
+        logic [XL-1:0]   st_mask;
         string           diff;
 
         spike_step(ext, tmr, sw, sext, 64'(csr_rdata), mtime, pc, insn, trap, intr, cause, tval,
@@ -372,6 +377,10 @@ module commit_checker
             begin
                 if(PrivModeM !== iss.priv)
                     fail($sformatf("privilege mode: DUT %0d ISS %0d", PrivModeM, iss.priv));
+                if(FflagsM !== iss.fflags)
+                    fail($sformatf("fflags: DUT %b ISS %b", FflagsM, iss.fflags));
+                if(MStatusFSM !== iss.mstatus_fs)
+                    fail($sformatf("mstatus.FS: DUT %0d ISS %0d", MStatusFSM, iss.mstatus_fs));
                 check_priv = 0;
             end
 
@@ -425,11 +434,13 @@ module commit_checker
             begin
                 iss_commit_t r;
                 logic [XL-1:0] dut_pc, mask, data;
-                logic          dut_store;
-                int            size;
-                dut_pc = PCPlus4M - XL'(4);
+                logic dut_store;
+                int size;
+                dut_pc = PCPlus4M - (IsCompressedM ? XL'(2) : XL'(4));
                 iss.set_mmio(UcValid, UcWrite, UcAddr, UcRData, UcWData, UcByteEn);
                 r = iss.step(ExternalInterruptM, TimerInterruptM, SoftwareInterruptM, CsrOutM, MTime, SExternalInterruptM);
+                if(trace)
+                    $display("[TRACE] %s", fmt(r));
                 if(spike_on)
                 begin
                     if(SOC)

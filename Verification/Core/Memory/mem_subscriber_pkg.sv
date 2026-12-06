@@ -22,6 +22,9 @@ package mem_subscriber_pkg;
         localparam int MAX_LEVEL = (FINAL_DATA_WIDTH == 64) ? 4 : 1;      // Sv57 leaf / Sv32 megapage
 
         int ml_bins [];        // {SatpMode, level} pairs a translated hit can have
+        int mis_bins [];       // {store, size, offset, class} of a misaligned access at this XLEN
+        mis_kind_t MisCls;     // class of the sampled access address
+        int MisCode;           // {store, size, offset, class} of the sampled access
         int va_bins [];        // {SatpMode, store, VAFault} pairs reachable at this XLEN
 
 
@@ -32,8 +35,8 @@ package mem_subscriber_pkg;
         covergroup cvr_grp();
 
             // Access size and byte lane of the serviced (MEM advancing) access.
-            // LWU/LD/SD exist only on RV64; misaligned lanes are excluded
-            // because trapping accesses are suppressed at M.
+            // LWU/LD/SD exist only on RV64; every lane is legal for every size
+            // (misaligned loads and stores are not trapped: Unpriv §2.6).
             LoadSize_cg: coverpoint load_store_t'(sub_item.funct3M) iff(sub_item.rst && sub_item.MemReadM && !sub_item.StallW && !sub_item.TrapPendingM)
             {
                 bins lb = {B};
@@ -82,6 +85,8 @@ package mem_subscriber_pkg;
             MemWriteM_cg: coverpoint sub_item.MemWriteM iff(sub_item.rst)       { bins lo = {0}; bins hi = {1}; }
             RegWriteM_cg: coverpoint sub_item.RegWriteM iff(sub_item.rst)       { bins lo = {0}; bins hi = {1}; }
             FPURegWriteM_cg: coverpoint sub_item.FPURegWriteM iff(sub_item.rst) { bins lo = {0}; bins hi = {1}; }
+            // FLW in M: the loaded word becomes the FPR result (hi), every other instruction passes FPUOutM (lo)
+            FpLoadM_cg: coverpoint sub_item.FpLoadM iff(sub_item.rst) { bins lo = {0}; bins hi = {1}; }
             RegWriteW_cg: coverpoint sub_item.RegWriteW iff(sub_item.rst)       { bins lo = {0}; bins hi = {1}; }
 
             SelectorM_cg: coverpoint sub_item.SelectorM iff(sub_item.rst)
@@ -106,12 +111,6 @@ package mem_subscriber_pkg;
             }
 
             // FP status flags carried through MEM.
-            OverflowM_cg: coverpoint sub_item.OverflowM iff(sub_item.rst)     { bins lo = {0}; bins hi = {1}; }
-            UnderflowM_cg: coverpoint sub_item.UnderflowM iff(sub_item.rst)   { bins lo = {0}; bins hi = {1}; }
-            NaNM_cg: coverpoint sub_item.NaNM iff(sub_item.rst)               { bins lo = {0}; bins hi = {1}; }
-            InfM_cg: coverpoint sub_item.InfM iff(sub_item.rst)               { bins lo = {0}; bins hi = {1}; }
-            ZeroM_cg: coverpoint sub_item.ZeroM iff(sub_item.rst)             { bins lo = {0}; bins hi = {1}; }
-            InvalidDivM_cg: coverpoint sub_item.InvalidDivM iff(sub_item.rst) { bins lo = {0}; bins hi = {1}; }
 
             // Destination registers (RdM not zero when RegWriteM).
             RdM_cg: coverpoint sub_item.RdM iff(sub_item.rst)
@@ -274,16 +273,64 @@ package mem_subscriber_pkg;
                 bins store_access = {StoreAccessFault};
             }
 
+            // ── Misaligned loads and stores (Unpriv §2.6) ────────────────────
+            // Part of a crossing access in MEM: low, high, store low-part write
+            MisPart_cg: coverpoint sub_item.MisPart iff(sub_item.rst)
+            {
+                bins lo   = {MisLo};
+                bins hi   = {MisHi};
+                bins lo_wr = {MisLoWr};
+            }
+            // A misaligned access that succeeded: {store, size, byte offset in the word, class}. One bin per
+            // reachable combination (mis_bins): a misaligned access of that size and offset stays in its word
+            // (K_IN_WORD) or crosses it and then lies mid-line (K_WORD), crosses a line (K_LINE) or a page (K_PAGE)
+            MisAccess_cg: coverpoint MisCode
+                iff(sub_item.rst && !sub_item.StallW && sub_item.ValidM && (sub_item.MemReadM || sub_item.MemWriteM) && !sub_item.TrapPendingM &&
+                    !sub_item.AmoM && !sub_item.DataExcM && (MisCls != K_ALIGNED))
+            {
+                bins mis[] = mis_bins;
+            }
+            // A crossing access that faulted: {store, fault on the high part, page fault (else access fault)}.
+            // Low-part faults come from the address of the access, high-part ones from the next page (a page fault from a
+            // V = 0 entry, an access fault from a leaf beyond RAM or the I/O page for loads)
+            MisFault_cg: coverpoint {sub_item.MemWriteM, sub_item.MisPart == MisHi, sub_item.DataExcCauseM inside {LoadPageFault, StorePageFault}}
+                iff(sub_item.rst && !sub_item.StallW && sub_item.ValidM && (sub_item.MemReadM || sub_item.MemWriteM) && !sub_item.TrapPendingM &&
+                    !sub_item.AmoM && sub_item.DataExcM && (MisCls inside {K_WORD, K_LINE, K_PAGE}))
+            {
+                bins load_lo_access  = {3'b000};
+                bins load_lo_page    = {3'b001};
+                bins load_hi_access  = {3'b010};
+                bins load_hi_page    = {3'b011};
+                bins store_lo_access = {3'b100};
+                bins store_lo_page   = {3'b101};
+                bins store_hi_access = {3'b110};
+                bins store_hi_page   = {3'b111};
+            }
+            // A misaligned access to I/O is an access fault, never split: {store, class}
+            MisIo_cg: coverpoint {sub_item.MemWriteM, 3'(MisCls)}
+                iff(sub_item.rst && !sub_item.StallW && sub_item.ValidM && (sub_item.MemReadM || sub_item.MemWriteM) && !sub_item.TrapPendingM &&
+                    !sub_item.AmoM && sub_item.DataExcM && sub_item.IoM && !(sub_item.DataExcCauseM inside {LoadPageFault, StorePageFault}) &&
+                    (MisCls != K_ALIGNED))
+            {
+                bins load_in_word  = {{1'b0, 3'(K_IN_WORD)}};
+                bins load_word     = {{1'b0, 3'(K_WORD)}};
+                bins load_line     = {{1'b0, 3'(K_LINE)}};
+                bins load_page     = {{1'b0, 3'(K_PAGE)}};
+                bins store_in_word = {{1'b1, 3'(K_IN_WORD)}};
+                bins store_word    = {{1'b1, 3'(K_WORD)}};
+                bins store_line    = {{1'b1, 3'(K_LINE)}};
+                bins store_page    = {{1'b1, 3'(K_PAGE)}};
+            }
+
             // ── Crosses ──────────────────────────────────────────────────────
             MemWrite_x_CacheHit_cx: cross MemWriteM_cg, CacheHitM_cg;
             Selector_x_RegWrite_cx: cross SelectorM_cg, RegWriteM_cg;
             MemRead_x_CacheHit_cx:  cross MemReadM_cg, CacheHitM_cg;
-            LoadLane_cx:  cross LoadSize_cg, Lane_cg
-            {
-                ignore_bins half = binsof(LoadSize_cg) intersect {HW, HWU} && binsof(Lane_cg) intersect {1, 3, 5, 7};
-                ignore_bins word = binsof(LoadSize_cg) intersect {W, WU}   && binsof(Lane_cg) intersect {[1:3], [5:7]};
-                ignore_bins dbl  = binsof(LoadSize_cg) intersect {D}       && binsof(Lane_cg) intersect {[1:7]};
-            }
+            // FLW through a hit and through a miss refill (the result is the word, not FPUOutM)
+            FpLoadM_x_CacheHit_cx:  cross FpLoadM_cg, CacheHitM_cg;
+            // FLW against a load that traps (TrapPendingM): its FPR result is then undefined and not compared
+            FpLoadM_x_Trap_cx:      cross FpLoadM_cg, TrapPendingM_cg;
+            LoadLane_cx:  cross LoadSize_cg, Lane_cg;
             IoAccess_cx: cross IoKind_cg, IoSize_cg
             {
                 ignore_bins store_unsigned = binsof(IoKind_cg.store) && binsof(IoSize_cg) intersect {BU, HWU, WU};
@@ -293,12 +340,7 @@ package mem_subscriber_pkg;
                 ignore_bins lr_store = binsof(IoAmoOp_cg.lr) && binsof(IoAmoCause_cg.store_access);
                 ignore_bins lr_load  = !binsof(IoAmoOp_cg.lr) && binsof(IoAmoCause_cg.load_access);
             }
-            StoreLane_cx: cross StoreSize_cg, Lane_cg
-            {
-                ignore_bins half = binsof(StoreSize_cg) intersect {HW} && binsof(Lane_cg) intersect {1, 3, 5, 7};
-                ignore_bins word = binsof(StoreSize_cg) intersect {W}  && binsof(Lane_cg) intersect {[1:3], [5:7]};
-                ignore_bins dbl  = binsof(StoreSize_cg) intersect {D}  && binsof(Lane_cg) intersect {[1:7]};
-            }
+            StoreLane_cx: cross StoreSize_cg, Lane_cg;
 
         endgroup:cvr_grp
 
@@ -321,8 +363,34 @@ package mem_subscriber_pkg;
                 end
         endfunction:add_va
 
+        // {store, size, offset, class} bins: a size of 2^sz bytes at an offset that is not a multiple of it. Inside the
+        // word when it fits, else it crosses the word: mid-line, the end of a line, or the end of a page
+        function void add_mis ();
+            for (int st = 0; st < 2; st++)
+                for (int sz = 1; sz <= ((FINAL_DATA_WIDTH == 64) ? 3 : 2); sz++)
+                    for (int off = 0; off < MIS_WORD_BYTES; off++)
+                    begin
+                        if ((off % (1 << sz)) == 0)
+                            continue;
+                        if (off + (1 << sz) <= MIS_WORD_BYTES)
+                            add_mis_bin(st, sz, off, K_IN_WORD);
+                        else
+                        begin
+                            add_mis_bin(st, sz, off, K_WORD);
+                            add_mis_bin(st, sz, off, K_LINE);
+                            add_mis_bin(st, sz, off, K_PAGE);
+                        end
+                    end
+        endfunction:add_mis
+
+        function void add_mis_bin (int st, int sz, int off, mis_kind_t cls);
+            mis_bins = new[mis_bins.size() + 1](mis_bins);
+            mis_bins[mis_bins.size() - 1] = int'({1'(st), 2'(sz), 3'(off), 3'(cls)});
+        endfunction:add_mis_bin
+
         function new (string name = "mem_subscriber", uvm_component parent = null);
             super.new(name,parent);
+            add_mis();
             add_va(Bare, 0);
             if (FINAL_DATA_WIDTH == 64)
             begin
@@ -343,6 +411,8 @@ package mem_subscriber_pkg;
 
         virtual function void write (T t);
             sub_item = t;
+            MisCls   = mis_kind($unsigned(t.ALUOutM), 1 << t.funct3M[1:0]);
+            MisCode  = int'({t.MemWriteM, t.funct3M[1:0], 3'(t.ALUOutM[MIS_BYTE_OFF_W-1:0]), 3'(MisCls)});
             cvr_grp.sample();
         endfunction
 

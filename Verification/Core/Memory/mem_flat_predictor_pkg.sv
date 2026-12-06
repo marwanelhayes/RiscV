@@ -16,6 +16,19 @@
 //   - Loads and stores from the ISA: SB/SH/SW(/SD) write only their bytes,
 //     LB/LH/LW(/LD) sign-extend and LBU/LHU(/LWU) zero-extend the addressed
 //     bytes of the last values written. ReadDataW is compared for loads only.
+//   - Misaligned loads and stores (Unpriv §2.6, Zicclsm): in cacheable memory they succeed, byte-exact, however
+//     they straddle a word, a cache line or a page; the access is checked in two parts, as the spec's per-page split
+//     of an access (Priv §3.7.1.3 PMP over the bytes of each part, Priv §12.3.2 translation of each page): the low
+//     part is the bytes up to the end of the page (the whole access when it stays in one page), the high part the
+//     bytes beyond the low word, which lie in the next page only when the access crosses one. Nothing is written
+//     unless both parts pass. A fault reports its part's address in tval (Priv §3.1.16): the access address for the
+//     low part, the first byte of the next word for the high part. A misaligned access to I/O has side effects
+//     and is never emulated: access fault (Unpriv §2.6). Which part is in MEM this cycle (MisPart, the pipeline's
+//     part sequencer, which depends on cache timing the flat model has no view of) selects the part whose fault
+//     DataExcM shows; the architectural effect and the fault of the whole access never depend on it, and an access that leaves
+//     MEM without a fault must leave from its last part (a load: high, a store: low-part write).
+//   - FLW (FpLoadM) writes the low word of the loaded value into FPUOutW (Unpriv §20.5);
+//     it is compared only when the load itself is defined.
 //   - All other *W outputs are plain MEM/WB pipeline-register passthroughs of
 //     the *M inputs, shadowed with emit-before-update exactly like the DUT.
 //   - StallW (any cache miss freezes the pipeline) holds MEM/WB, and the
@@ -61,6 +74,14 @@ package mem_flat_predictor_pkg;
 
     typedef enum {WALK_LEAF, WALK_PAGE, WALK_ACCESS} walk_t;
 
+    // Result of checking one part of an access: fault, page fault (else access fault), physical address of its first byte
+    typedef struct
+    {
+        bit          exc;
+        bit          page;
+        logic [63:0] pa;
+    } part_t;
+
     class mem_flat_predictor extends base_predictor #(mem_item);
 
         `uvm_component_utils(mem_flat_predictor)
@@ -74,7 +95,7 @@ package mem_flat_predictor_pkg;
         mem_item exp, exp_clone, shadow_inputs;
 
         localparam int DATA_BYTES = FINAL_DATA_WIDTH / 8;
-        localparam int PTE_BYTES  = FINAL_DATA_WIDTH / 8; // 4 B on RV32, 8 B on RV64
+        localparam int PTE_BYTES  = FINAL_DATA_WIDTH / 8;              // 4 B on RV32, 8 B on RV64
         localparam int BYTE_OFF_W = $clog2(DATA_BYTES);
         localparam int DEPTH      = 2**(FINAL_ADDR_WIDTH - BYTE_OFF_W);
         typedef logic [FINAL_DATA_WIDTH-1:0] x_t;
@@ -92,8 +113,8 @@ package mem_flat_predictor_pkg;
         logic prev_rst = 1'b1;
 
         // LR/SC reservation on the PA (cleared by reset, like the DUT)
-        bit          res_valid;
-        logic [63:0] res_addr;
+        bit                          res_valid;
+        logic [63:0]                 res_addr;
 
         // Walker I side: fault held last cycle, and whether last cycle's ITLB miss walks to a fault
         bit                          q_FaultI, q_FaultAccI, q_ifault, q_iacc;
@@ -105,19 +126,14 @@ package mem_flat_predictor_pkg;
         gpr_t                               q_RdW;
         logic                               q_RegWriteW;
         selector_t                          q_SelectorW;
-        logic        [FINAL_DATA_WIDTH-1:0] q_PCPlus4W;
-        logic        [FINAL_DATA_WIDTH-1:0] q_CsrOutW;
+        logic [FINAL_DATA_WIDTH-1:0]        q_PCPlus4W;
+        logic [FINAL_DATA_WIDTH-1:0]        q_CsrOutW;
         logic signed [FINAL_DATA_WIDTH-1:0] q_ALUOutW;
         fpr_t                               q_RdFW;
-        logic                       q_OverflowW;
-        logic                       q_UnderflowW;
-        logic                       q_NaNW;
-        logic                       q_InfW;
-        logic                       q_ZeroW;
-        logic                       q_InvalidDivW;
-        logic [FINAL_FLP_WIDTH-1:0] q_FPUOutW;
+        logic [FINAL_FLP_WIDTH-1:0]         q_FPUOutW;
         move_operation_t                    q_MoveOperationW;
         logic                               q_FPURegWriteW;
+logic                               q_FpLoadW;
 
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
@@ -146,15 +162,10 @@ package mem_flat_predictor_pkg;
             q_PCPlus4W       = '0;
             q_CsrOutW        = '0;
             q_RdFW           = f0;
-            q_OverflowW      = 1'b0;
-            q_UnderflowW     = 1'b0;
-            q_NaNW           = 1'b0;
-            q_InfW           = 1'b0;
-            q_ZeroW          = 1'b0;
-            q_InvalidDivW    = 1'b0;
             q_FPUOutW        = '0;
             q_MoveOperationW = FPUToFPU;
             q_FPURegWriteW   = 1'b0;
+            q_FpLoadW        = 1'b0;
         endfunction:reset_shadow
 
         // Backdoor realign: rebuild the flat image from the DUT's data_memory,
@@ -217,54 +228,114 @@ package mem_flat_predictor_pkg;
             return WALK_PAGE;
         endfunction:walk
 
-        // Fault and PA of the M access (Spike order: canonical VA, walk, leaf check, then PMP/RAM of the PA).
-        // A faulting access touches nothing.
-        function automatic bit data_exc (mem_item t, output bit page, output logic [63:0] pa);
+        // A load / store in MEM that can touch memory
+        function automatic bit mem_access (mem_item t);
+            return t.ValidM && (t.MemReadM || t.MemWriteM) && !t.TrapPendingM;
+        endfunction:mem_access
+
+        // Check of one part of the M access: nbytes bytes from va. Canonical VA, walk, leaf check, then PMP/RAM
+        // of the PA; page fault beats access fault. Misaligned or atomic accesses to I/O fault (Unpriv §2.6, Priv §3.6.3).
+        function automatic part_t check_part (mem_item t, logic [63:0] va, int nbytes);
+            part_t       r;
             logic [63:0] pte;
             int          level;
             walk_t       k;
             logic [MMU_PPN_W-1:0] ppn;
-            page = 0;
-            pa   = $unsigned(t.ALUOutM);
-            if(!(t.ValidM && (t.MemReadM || t.MemWriteM) && !t.TrapPendingM) || t.PTWBusy)
-                return 0;
+            r.exc  = 0;
+            r.page = 0;
+            r.pa   = va;
             if((t.SatpMode != Bare) && (t.DataMode != MachineMode))
             begin
-                if(non_canonical(t, $unsigned(t.ALUOutM)))
+                if(non_canonical(t, va))
                 begin
-                    page = 1;
-                    return 1;
+                    r.exc  = 1;
+                    r.page = 1;
+                    return r;
                 end
-                k = walk(t, $unsigned(t.ALUOutM), pte, level);
+                k = walk(t, va, pte, level);
                 if(k == WALK_ACCESS)
-                    return 1;
-                page = (k == WALK_PAGE) ||
-                       pte_check({pte[7], pte[6], pte[4], pte[3], pte[2], pte[1]}, 0, t.MemWriteM,
-                                 t.DataMode, t.MStatusSUM, t.MStatusMXR);
-                if(page)
-                    return 1;
+                begin
+                    r.exc = 1;
+                    return r;
+                end
+                r.page = (k == WALK_PAGE) ||
+                         pte_check({pte[7], pte[6], pte[4], pte[3], pte[2], pte[1]}, 0, t.MemWriteM,
+                                   t.DataMode, t.MStatusSUM, t.MStatusMXR);
+                if(r.page)
+                begin
+                    r.exc = 1;
+                    return r;
+                end
                 ppn = pte[MMU_PPN_W+9:10];
                 for(int b = 0; b < level * MMU_IDX_W; b++)
-                    ppn[b] = t.ALUOutM[12 + b];
-                pa = {ppn, t.ALUOutM[11:0]};
+                    ppn[b] = va[12 + b];
+                r.pa = {ppn, va[11:0]};
             end
             pmp_ref.pmpcfg  = t.PmpCfg;
             pmp_ref.pmpaddr = t.PmpAddr;
-            return ((pa >> FINAL_ADDR_WIDTH) != 0) || (t.AmoM && in_io(pa)) ||
-                   !pmp_ref.pmp_ok(PMP_PA_W'(pa), 1 << t.funct3M[1:0], int'(t.MemWriteM), t.DataMode);
+            r.exc = ((r.pa >> FINAL_ADDR_WIDTH) != 0) ||
+                    (in_io(r.pa) && (t.AmoM || ((t.ALUOutM % (1 << t.funct3M[1:0])) != 0))) ||
+                    !pmp_ref.pmp_ok(PMP_PA_W'(r.pa), nbytes, int'(t.MemWriteM), t.DataMode);
+            return r;
+        endfunction:check_part
+
+        // Both parts of the M access (hi is meaningful only when cross_word). The low part runs to the end of the page
+        // (the whole access when it stays in one page); the high part is the bytes beyond the low word.
+        function automatic void access_parts (mem_item t, output part_t lo, output part_t hi, output bit cross_word,
+                                              output bit cross_page, output logic [63:0] hi_va, output int lo_bytes);
+            logic [63:0] va;
+            int          size, word_off, page_off;
+            va         = $unsigned(t.ALUOutM);
+            lo         = '{exc: 0, page: 0, pa: va};
+            hi         = '{exc: 0, page: 0, pa: 64'(0)};
+            hi_va      = va;
+            lo_bytes   = 0;
+            cross_word = 0;
+            cross_page = 0;
+            if(!mem_access(t))
+                return;
+            size       = 1 << t.funct3M[1:0];
+            word_off   = int'(va % DATA_BYTES);
+            page_off   = int'(va % 4096);
+            cross_word = !t.AmoM && (word_off + size > DATA_BYTES);
+            cross_page = cross_word && (page_off + size > 4096);
+            hi_va      = 64'(x_t'(va + 64'(DATA_BYTES - word_off)));         // first byte of the next word, wraps at XLEN
+            if(cross_page)
+                lo_bytes = 4096 - page_off;
+            else
+                lo_bytes = size;
+            lo = check_part(t, va, lo_bytes);
+            if(cross_word)
+                hi = check_part(t, hi_va, size - (DATA_BYTES - word_off));
+        endfunction:access_parts
+
+        // Fault, kind and tval shown by the part in MEM this cycle (the walker decides while PTWBusy: nothing yet)
+        function automatic bit data_exc (mem_item t, part_t lo, part_t hi, bit cross_word, logic [63:0] hi_va,
+                                         output bit page, output logic [63:0] tval);
+            page = 0;
+            tval = $unsigned(t.ALUOutM);
+            if(!mem_access(t) || t.PTWBusy)
+                return 0;
+            if(cross_word && (t.MisPart == MisHi))
+            begin
+                page = hi.page;
+                tval = hi_va;
+                return hi.exc;
+            end
+            page = lo.page;
+            return lo.exc;
         endfunction:data_exc
 
         // Architectural load/store (ISA semantics). Called when MEM advances.
         function void flat_predict (mem_item t);
-            logic        [FINAL_ADDR_WIDTH-1:0] byte_addr;
-            int unsigned                        word_addr, off, size;
+            part_t       lo, hi;
+            bit          cross_word, cross_page, exc;
+            logic [63:0] hi_va, bpa;
+            int unsigned word_addr, lane;
+            int          lo_bytes, size;
             x_t v;
-            bit          exc, page;
-            logic [63:0] pa;
-            exc       = data_exc(t, page, pa);
-            byte_addr = pa[FINAL_ADDR_WIDTH-1:0];
-            word_addr = byte_addr >> BYTE_OFF_W;
-            off       = byte_addr % DATA_BYTES;
+            access_parts(t, lo, hi, cross_word, cross_page, hi_va, lo_bytes);
+            exc       = lo.exc || (cross_word && hi.exc);
             size      = 1 << t.funct3M[1:0];
             q_LoadW   = t.MemReadM && !t.TrapPendingM && !exc;
             q_ReadDataW = '0;
@@ -272,15 +343,26 @@ package mem_flat_predictor_pkg;
                 return;
             if(t.AmoM)
             begin
-                atomic_predict(t, pa, word_addr, off, size);
+                word_addr = lo.pa[FINAL_ADDR_WIDTH-1:0] >> BYTE_OFF_W;
+                atomic_predict(t, lo.pa, word_addr, int'(lo.pa[FINAL_ADDR_WIDTH-1:0] % DATA_BYTES), size);
                 return;
             end
-            if(t.MemWriteM)
-                for(int i = 0; i < size; i++)
-                    mem_ref[word_addr][8*(off+i) +: 8] = t.WriteDataM[8*i +: 8];
+            v = '0;
+            for(int i = 0; i < size; i++)
+            begin
+                if(cross_page && (i >= lo_bytes))
+                    bpa = hi.pa + 64'(i - lo_bytes);      // the next page
+                else
+                    bpa = lo.pa + 64'(i);
+                word_addr = bpa[FINAL_ADDR_WIDTH-1:0] >> BYTE_OFF_W;
+                lane      = bpa[FINAL_ADDR_WIDTH-1:0] % DATA_BYTES;
+                if(t.MemWriteM)
+                    mem_ref[word_addr][8*lane +: 8] = t.WriteDataM[8*i +: 8];
+                if(t.MemReadM)
+                    v[8*i +: 8] = mem_ref[word_addr][8*lane +: 8];
+            end
             if(t.MemReadM)
             begin
-                v = x_t'(mem_ref[word_addr]) >> (8*off);
                 case(load_store_t'(t.funct3M))
                     B:       q_ReadDataW = x_t'(signed'(v[7:0]));
                     HW:      q_ReadDataW = x_t'(signed'(v[15:0]));
@@ -347,21 +429,21 @@ package mem_flat_predictor_pkg;
             q_CsrOutW        = t.CsrOutM;
             q_PCPlus4W       = t.PCPlus4M;
             q_RdFW           = t.RdFM;
-            q_OverflowW      = t.OverflowM;
-            q_UnderflowW     = t.UnderflowM;
-            q_NaNW           = t.NaNM;
-            q_InfW           = t.InfM;
-            q_ZeroW          = t.ZeroM;
-            q_InvalidDivW    = t.InvalidDivM;
-            q_FPUOutW        = t.FPUOutM;
+            q_FpLoadW        = t.FpLoadM;
+            if(t.FpLoadM)
+                q_FPUOutW    = q_ReadDataW[FINAL_FLP_WIDTH-1:0];   // FLW: the low word of the load (Unpriv §20.5)
+            else
+                q_FPUOutW    = t.FPUOutM;
             q_MoveOperationW = t.MoveOperationM;
             q_FPURegWriteW   = t.FPURegWriteM;
         endfunction:update_shadow
 
         // ── Emit-before-update reference model ───────────────────────────────
         virtual function void write (mem_item t);
-            bit          exc, page;
-            logic [63:0] pa;
+            bit          exc, page, cross_word, cross_page;
+            logic [63:0] tval, hi_va;
+            int          lo_bytes;
+            part_t       lo, hi;
             logic [63:0] ipte;
             int          ilevel;
             walk_t       ik;
@@ -380,10 +462,19 @@ package mem_flat_predictor_pkg;
             // Emit the *W shadow built last cycle (= what the DUT registered at
             // the most recent posedge and the monitor sampled this cycle).
             exp.ValidW         = q_ValidW;
-            exc = data_exc(t, page, pa);
+            access_parts(t, lo, hi, cross_word, cross_page, hi_va, lo_bytes);
+            exc = data_exc(t, lo, hi, cross_word, hi_va, page, tval);
             exp.DataExcM       = exc;                    // combinational in the inputs, rst included
             exp.DataExcCauseM  = t.MemWriteM ? (page ? StorePageFault : StoreAccessFault)
                                              : (page ? LoadPageFault : LoadAccessFault);
+            exp.DataTvalM      = tval[FINAL_DATA_WIDTH-1:0];
+            // An access that crosses a word and leaves MEM without a fault ran every part: it leaves from the last one
+            // (a load: the high word read; a store: the low-part write)
+            exp.chk_part       = t.rst && !t.StallW && mem_access(t) && cross_word && !lo.exc && !hi.exc;
+            if(t.MemWriteM)
+                exp.LastPart   = MisLoWr;
+            else
+                exp.LastPart   = MisHi;
 
             // Walker I side (refill and fault are combinational / held in the DUT)
             ik = walk(t, $unsigned(t.VAddrI), ipte, ilevel);
@@ -392,8 +483,8 @@ package mem_flat_predictor_pkg;
             exp.RefillVPN      = t.VAddrI[MMU_VPN_W+11:12];
             exp.RefillPPN      = ipte[MMU_PPN_W+9:10];
             exp.RefillLevel    = 3'(ilevel);
-            exp.RefillFlags    = {ipte[5], ipte[7], ipte[6], ipte[4], ipte[3], ipte[2], ipte[1]}; // {G, D, A, U, X, W, R}
-            exp.RefillAsid     = t.SatpAsid;                                                      // held for the whole walk (the driver keeps satp while StallW)
+            exp.RefillFlags    = {ipte[5], ipte[7], ipte[6], ipte[4], ipte[3], ipte[2], ipte[1]};     // {G, D, A, U, X, W, R}
+            exp.RefillAsid     = t.SatpAsid;                   // held for the whole walk (the driver keeps satp while StallW)
             exp.FaultI         = t.rst && (q_FaultI || (t.FaultI && q_ifault));
             exp.FaultAccI      = q_FaultI ? q_FaultAccI : q_iacc;
             q_FaultI           = t.rst && t.FaultI && !t.FaultClearI;
@@ -409,13 +500,8 @@ package mem_flat_predictor_pkg;
             exp.CsrOutW        = q_CsrOutW;
             exp.ALUOutW        = q_ALUOutW;
             exp.RdFW           = q_RdFW;
-            exp.OverflowW      = q_OverflowW;
-            exp.UnderflowW     = q_UnderflowW;
-            exp.NaNW           = q_NaNW;
-            exp.InfW           = q_InfW;
-            exp.ZeroW          = q_ZeroW;
-            exp.InvalidDivW    = q_InvalidDivW;
             exp.FPUOutW        = q_FPUOutW;
+            exp.chk_fpuout     = !q_FpLoadW || q_LoadW;
             exp.MoveOperationW = q_MoveOperationW;
             exp.FPURegWriteW   = q_FPURegWriteW;
 

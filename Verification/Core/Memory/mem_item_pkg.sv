@@ -13,15 +13,41 @@ package mem_item_pkg;
     // the top of RAM below the I/O window, which no store reaches. RV32: Sv32 root (level 1) + leaf table. RV64: levels
     // 4..0, so the root of Sv57 / Sv48 / Sv39 is the table of level 4 / 3 / 2 and entry 0 of every
     // table points one level down: a VA whose upper segments are 0 gets the same walk in every mode.
-    localparam int          TABLE_LEVELS = (FINAL_DATA_WIDTH == 64) ? 5 : 2;
+    localparam int TABLE_LEVELS = (FINAL_DATA_WIDTH == 64) ? 5 : 2;
     // The top 4 KiB of RAM is the I/O window of mem_top (PMA): uncached, no AMO / LR / SC, not a
     // place for page tables (PTE reads from I/O fault), so the tables sit one page below it.
-    localparam int          IO_PAGES     = 1;
-    localparam logic [63:0] IO_LIMIT     = 64'd1 << FINAL_ADDR_WIDTH;
-    localparam logic [63:0] IO_BASE      = IO_LIMIT - 64'(IO_PAGES * 4096);
-    localparam logic [33:0] TABLE_PA     = (34'd1 << FINAL_ADDR_WIDTH) - 34'((TABLE_LEVELS + IO_PAGES) * 4096);
-    localparam int          PTE_BYTES    = FINAL_DATA_WIDTH / 8;
-    localparam int          CASES        = (FINAL_DATA_WIDTH == 64) ? 10 : 7; // special entries 1..CASES of a table (mem_test)
+    localparam int IO_PAGES = 1;
+    localparam logic [63:0] IO_LIMIT = 64'd1 << FINAL_ADDR_WIDTH;
+    localparam logic [63:0] IO_BASE  = IO_LIMIT - 64'(IO_PAGES * 4096);
+    localparam logic [33:0] TABLE_PA = (34'd1 << FINAL_ADDR_WIDTH) - 34'((TABLE_LEVELS + IO_PAGES) * 4096);
+    localparam int PTE_BYTES = FINAL_DATA_WIDTH / 8;
+    localparam int CASES = (FINAL_DATA_WIDTH == 64) ? 10 : 7;      // special entries 1..CASES of a table (mem_test)
+
+    // Misaligned access geometry (Unpriv §2.6): a load / store is natural, misaligned inside one cache word, or crosses
+    // a cache word, a cache line or a 4 KiB page (a page crossing is the last word of a page: also a word and line crossing)
+    typedef enum {K_ALIGNED, K_IN_WORD, K_WORD, K_LINE, K_PAGE} mis_kind_t;
+    localparam int MIS_WORD_BYTES = FINAL_DATA_WIDTH / 8;
+    localparam int MIS_LINE_BYTES = CACHE_LINE_WORDS * MIS_WORD_BYTES;
+    localparam int MIS_PAGE_BYTES = 4096;
+    localparam int MIS_BYTE_OFF_W = $clog2(MIS_WORD_BYTES);
+    localparam int MIS_LINE_OFF_W = $clog2(MIS_LINE_BYTES);
+
+    // Class of an access of size bytes at va, from the address alone
+    function automatic mis_kind_t mis_kind (logic [63:0] va, int size);
+        int word_off, line_off, page_off;
+        word_off = int'(va % MIS_WORD_BYTES);
+        line_off = int'(va % MIS_LINE_BYTES);
+        page_off = int'(va % MIS_PAGE_BYTES);
+        if ((va % size) == 0)
+            return K_ALIGNED;
+        if (word_off + size <= MIS_WORD_BYTES)
+            return K_IN_WORD;
+        if (page_off + size > MIS_PAGE_BYTES)
+            return K_PAGE;
+        if (line_off + size > MIS_LINE_BYTES)
+            return K_LINE;
+        return K_WORD;
+    endfunction:mis_kind
 
     // Physical page number of the table of a level (0 = leaf table)
     function automatic logic [MMU_PPN_W-1:0] table_ppn (int level);
@@ -49,6 +75,8 @@ package mem_item_pkg;
         // Cleared by risc_top: its DUT runs at BENCH_MAP, which has no I/O window
         static bit dut_has_io = 1;
         rand bit IoWindow;               // untranslated access into the I/O window (uncached; AMO / LR / SC fault)
+        rand mis_kind_t MisKind;         // alignment class of a load / store address
+        rand bit HiEdge;                 // K_PAGE: starts on the page before a page whose entry faults (fault on the high part)
         rand logic signed [FINAL_DATA_WIDTH-1:0] ALUOutM;
         rand logic signed [FINAL_DATA_WIDTH-1:0] WriteDataM;
         rand logic [FINAL_DATA_WIDTH-1:0] PCPlus4M;
@@ -59,15 +87,10 @@ package mem_item_pkg;
         rand selector_t SelectorM;
         rand logic MemWriteM;
         rand fpr_t RdFM;
-        rand logic OverflowM;
-        rand logic UnderflowM;
-        rand logic NaNM;
-        rand logic InfM;
-        rand logic ZeroM;
-        rand logic InvalidDivM;
         rand logic [FINAL_FLP_WIDTH-1:0] FPUOutM;
         rand move_operation_t MoveOperationM;
         rand logic FPURegWriteM;
+        rand logic FpLoadM;              // FLW: the loaded word is the FPR result
         rand logic AmoM;                 // A extension instruction
         rand amo_op_t AmoOpM;            // its operation
         rand bit reuse_lr_addr;          // SC targets the last LR address
@@ -92,49 +115,45 @@ package mem_item_pkg;
         // Cache hit response (DUT output). 0 = cache miss, pipeline stalls and
         // the *M inputs are held until the refill completes (CacheHitM == 1).
         logic CacheHitM;
-        logic DataExcM; // PMP or RAM access fault (output of the memory stage)
+        logic DataExcM;                  // PMP or RAM access fault (output of the memory stage)
         exc_cause_t DataExcCauseM;
+        logic [FINAL_DATA_WIDTH-1:0] DataTvalM;   // faulting address of the part that faulted (Priv §3.1.16)
+        mis_state_t MisPart;             // part of a crossing access in MEM (tied by mem_top / memory_wr, as DTLBHit)
         logic StallW;
         logic FlushW;
         logic FenceIM;
 
         // ITLB side of the walker: request (driven by the mem_top ITLB stand-in) and answer
-        logic                        ITLBMissF;
+        logic ITLBMissF;
         logic [FINAL_DATA_WIDTH-1:0] VAddrI;
-        logic                        FaultClearI;
-        logic                        PTWBusy;
+        logic FaultClearI;
+        logic PTWBusy;
         // Coverage view of the DTLB / walker (tied by mem_top, never compared)
-        logic                        DTLBHit;
-        logic                        DTLBVAFault;
-        logic                        PtePmpFault;            // PTE read denied by PMP
-        logic                        IoM, UncachedM, UcDone; // M access in I/O; goes to the uncached port; port Done
-        logic [2:0]                  HitLevel;
-        logic [2:0]                  HitClass;               // 0 none, 1 G page other ASID, 2 G page same ASID, 3 ASID match, 4 VPN only (ASID miss)
-        logic                        ITLBWaitF;
-        logic                        RefillI;
-        logic [MMU_VPN_W-1:0]        RefillVPN;
-        logic [MMU_PPN_W-1:0]        RefillPPN;
-        logic [2:0]                  RefillLevel;
-        logic [6:0]                  RefillFlags;            // {G, D, A, U, X, W, R}
-        logic [MMU_ASID_W-1:0]       RefillAsid;
-        logic                        FaultI;
-        logic                        FaultAccI;
+        logic DTLBHit;
+        logic DTLBVAFault;
+        logic PtePmpFault;               // PTE read denied by PMP
+        logic IoM, UncachedM, UcDone;    // M access in I/O; goes to the uncached port; port Done
+        logic [2:0] HitLevel;
+        logic [2:0] HitClass;            // 0 none, 1 G page other ASID, 2 G page same ASID, 3 ASID match, 4 VPN only (ASID miss)
+        logic ITLBWaitF;
+        logic RefillI;
+        logic [MMU_VPN_W-1:0] RefillVPN;
+        logic [MMU_PPN_W-1:0] RefillPPN;
+        logic [2:0] RefillLevel;
+        logic [6:0] RefillFlags;         // {G, D, A, U, X, W, R}
+        logic [MMU_ASID_W-1:0] RefillAsid;
+        logic FaultI;
+        logic FaultAccI;
 
-        logic                               ValidW;
+        logic ValidW;
         logic signed [FINAL_DATA_WIDTH-1:0] ReadDataW;
         gpr_t RdW;
         logic RegWriteW;
         selector_t SelectorW;
-        logic        [FINAL_DATA_WIDTH-1:0] PCPlus4W;
-        logic        [FINAL_DATA_WIDTH-1:0] CsrOutW;
+        logic [FINAL_DATA_WIDTH-1:0] PCPlus4W;
+        logic [FINAL_DATA_WIDTH-1:0] CsrOutW;
         logic signed [FINAL_DATA_WIDTH-1:0] ALUOutW;
         fpr_t RdFW;
-        logic                       OverflowW;
-        logic                       UnderflowW;
-        logic                       NaNW;
-        logic                       InfW;
-        logic                       ZeroW;
-        logic                       InvalidDivW;
         logic [FINAL_FLP_WIDTH-1:0] FPUOutW;
         move_operation_t MoveOperationW;
         logic FPURegWriteW;
@@ -142,6 +161,11 @@ package mem_item_pkg;
         // Compare mask set by the predictor: ReadDataW is only architectural
         // for a load (for any other instruction it is a don't-care).
         bit chk_readdata = 1;
+        // FPUOutW of an FLW is the loaded word, defined only when the load is (no trap, no fault)
+        bit chk_fpuout = 1;
+        // A crossing access that leaves MEM without a fault has run all its parts: LastPart is the one it leaves from
+        bit chk_part = 0;
+        mis_state_t LastPart;
 
 
         // Entry 0 covers all of memory; Na4Pmp instead puts a 4-byte NA4 region (no permission, R, or R + W) on one
@@ -252,6 +276,14 @@ package mem_item_pkg;
             (MemReadM && MemWriteM) -> AmoM;
         }
 
+        // FLW as decode emits it: a valid word load that writes an FPR (no GPR), through the load path
+        constraint FpLoadShape
+        {
+            FpLoadM dist {0:=90, 1:=10};
+            FpLoadM -> (ValidM && MemReadM && !MemWriteM && !AmoM && FPURegWriteM && !RegWriteM &&
+                        (SelectorM == MemToReg) && (load_store_t'(funct3M) == W));
+        }
+
         // Atomics as decode emits them: result through the load path, LR only
         // reads, SC only writes, AMO* read and write; .W, and .D on RV64.
         // An SC mostly targets the last LR address so it can succeed.
@@ -274,8 +306,7 @@ package mem_item_pkg;
                 last_lr_addr = ALUOutM;
         endfunction:post_randomize
 
-        // Legal access sizes for the XLEN (LWU/LD/SD are RV64 only), and
-        // natural alignment for accesses that can reach the cache.
+        // Legal access sizes for the XLEN (LWU/LD/SD are RV64 only).
         constraint LegalAccess
         {
             if(FINAL_DATA_WIDTH == 64)
@@ -288,19 +319,57 @@ package mem_item_pkg;
                 MemReadM  -> load_store_t'(funct3M) inside {B, HW, W, BU, HWU};
                 MemWriteM -> load_store_t'(funct3M) inside {B, HW, W};
             }
-            !TrapPendingM && (MemReadM || MemWriteM) && (funct3M[1:0] == 2'd1) -> ALUOutM[0]   == 1'b0;
-            !TrapPendingM && (MemReadM || MemWriteM) && (funct3M[1:0] == 2'd2) -> ALUOutM[1:0] == 2'b00;
-            !TrapPendingM && (MemReadM || MemWriteM) && (funct3M[1:0] == 2'd3) -> ALUOutM[2:0] == 3'b000;
             MemReadM dist {0:=1, 1:=1};
+        }
+
+        // Alignment of a load / store (Unpriv §2.6: misaligned accesses in main memory succeed; in I/O they fault):
+        // natural, misaligned inside a word, or crossing a word, a cache line or a page. LR / SC / AMO* are never
+        // misaligned (they trap in EX) and a byte has no misaligned form. Size = 1 << funct3M[1:0] bytes.
+        constraint Alignment
+        {
+            MisKind dist {K_ALIGNED:=40, K_IN_WORD:=15, K_WORD:=20, K_LINE:=12, K_PAGE:=13};
+            (!(MemReadM || MemWriteM) || AmoM || (funct3M[1:0] == 2'd0)) -> (MisKind == K_ALIGNED);
+            ((MemReadM || MemWriteM) && (MisKind == K_ALIGNED)) -> ((int'(ALUOutM[2:0]) & ((1 << funct3M[1:0]) - 1)) == 0);
+            (MisKind == K_IN_WORD) -> (((int'(ALUOutM[2:0]) & ((1 << funct3M[1:0]) - 1)) != 0) &&
+                                       (int'(ALUOutM[MIS_BYTE_OFF_W-1:0]) + (1 << funct3M[1:0]) <= MIS_WORD_BYTES));
+            (MisKind == K_WORD) -> ((int'(ALUOutM[MIS_BYTE_OFF_W-1:0]) + (1 << funct3M[1:0]) > MIS_WORD_BYTES) &&
+                                    (int'(ALUOutM[MIS_LINE_OFF_W-1:0]) + (1 << funct3M[1:0]) <= MIS_LINE_BYTES));
+            (MisKind == K_LINE) -> ((int'(ALUOutM[MIS_BYTE_OFF_W-1:0]) + (1 << funct3M[1:0]) > MIS_WORD_BYTES) &&
+                                    (int'(ALUOutM[MIS_LINE_OFF_W-1:0]) + (1 << funct3M[1:0]) > MIS_LINE_BYTES) &&
+                                    (int'(ALUOutM[11:0]) + (1 << funct3M[1:0]) <= MIS_PAGE_BYTES));
+            (MisKind == K_PAGE) -> (int'(ALUOutM[11:0]) + (1 << funct3M[1:0]) > MIS_PAGE_BYTES);
+            // A store never reaches a table page, high part included
+            ((MemWriteM && !IoWindow && (MisKind == K_PAGE))) -> !((ALUOutM[12 +: MMU_IDX_W] + 1) inside {[TABLE_PA[16:12]:31]});
+        }
+
+        // High-part faults need a page whose entry faults right after a valid one (mem_test: leaf table entry 21 valid,
+        // 22 leaf beyond RAM, 23 valid, 24 V = 0) or, untranslated, the page below the I/O window (a misaligned
+        // access to I/O faults). Stores skip the second: they never reach the pages above the data pages.
+        constraint PageEdge
+        {
+            HiEdge dist {0:=3, 1:=1};
+            HiEdge -> (MisKind == K_PAGE);
+            (HiEdge && (SatpMode != Bare) && (DataMode != MachineMode)) ->
+            {
+                !NonCanon;
+                addr_region == 1;
+                CaseIdx == 0;
+                ALUOutM[12 +: 5] inside {21, 23};
+            }
+            (HiEdge && !((SatpMode != Bare) && (DataMode != MachineMode))) ->
+            {
+                addr_region == 1;
+                ALUOutM[12 +: 5] == 30;
+            }
         }
 
         
 
         virtual function string convert2str();
             return $sformatf({"Inputs: rst=%0d valid=%0d hit=%0d trap=%0d flush=%0d addr=%0h read=%0d write=%0d f3=%0d data=%0h satp=%s asid=%0h priv=%s ptw=%0d ",
-                              "Outputs: valid=%0d read=%0h rd=%s reg_write=%0d"},
+                              "Outputs: valid=%0d read=%0h rd=%s reg_write=%0d exc=%0d tval=%0h part=%s"},
                 rst, ValidM, CacheHitM, TrapPendingM, FlushW, ALUOutM, MemReadM, MemWriteM, funct3M, WriteDataM, SatpMode.name(), SatpAsid, DataMode.name(), PTWBusy,
-                ValidW, ReadDataW, RdW.name(), RegWriteW);
+                ValidW, ReadDataW, RdW.name(), RegWriteW, DataExcM, DataTvalM, MisPart.name());
         endfunction: convert2str
 
         virtual function bit do_compare(uvm_object rhs, uvm_comparer comparer);
@@ -319,6 +388,8 @@ package mem_item_pkg;
                 && (this.ValidW       === other.ValidW)
                 && (this.DataExcM     === other.DataExcM)
                 && (!other.DataExcM   || (this.DataExcCauseM === other.DataExcCauseM))
+                && (!other.DataExcM   || (this.DataTvalM === other.DataTvalM))
+                && (!other.chk_part   || (this.MisPart === other.LastPart))
                 && (this.ITLBWaitF    === other.ITLBWaitF)
                 && (this.RefillI      === other.RefillI)
                 && (!other.RefillI    || ({this.RefillVPN, this.RefillPPN, this.RefillLevel, this.RefillFlags, this.RefillAsid} ===
@@ -333,19 +404,17 @@ package mem_item_pkg;
                 && (this.CsrOutW      === other.CsrOutW)
                 && (this.ALUOutW      === other.ALUOutW)
                 && (this.RdFW         === other.RdFW)
-                && (this.OverflowW    === other.OverflowW)
-                && (this.UnderflowW   === other.UnderflowW)
-                && (this.NaNW         === other.NaNW)
-                && (this.InfW         === other.InfW)
-                && (this.ZeroW        === other.ZeroW)
-                && (this.InvalidDivW  === other.InvalidDivW)
-                && (this.FPUOutW      === other.FPUOutW)
+                && (!other.chk_fpuout || (this.FPUOutW === other.FPUOutW))
                 && (this.MoveOperationW === other.MoveOperationW)
                 && (this.FPURegWriteW === other.FPURegWriteW);
             if(this.DataExcM !== other.DataExcM)
                 `uvm_info(get_type_name(), {"DataExcM mismatch: ", $sformatf("Expected: %0d Actual: %0d", other.DataExcM, this.DataExcM)}, UVM_LOW)
             if(other.DataExcM && (this.DataExcCauseM !== other.DataExcCauseM))
                 `uvm_info(get_type_name(), {"DataExcCauseM mismatch: ", $sformatf("Expected: %s Actual: %s", other.DataExcCauseM.name(), this.DataExcCauseM.name())}, UVM_LOW)
+            if(other.DataExcM && (this.DataTvalM !== other.DataTvalM))
+                `uvm_info(get_type_name(), {"DataTvalM mismatch: ", $sformatf("Expected: %0h Actual: %0h", other.DataTvalM, this.DataTvalM)}, UVM_LOW)
+            if(other.chk_part && (this.MisPart !== other.LastPart))
+                `uvm_info(get_type_name(), {"Crossing access left MEM from the wrong part: ", $sformatf("Expected: %s Actual: %s", other.LastPart.name(), this.MisPart.name())}, UVM_LOW)
             if(this.ITLBWaitF !== other.ITLBWaitF)
                 `uvm_info(get_type_name(), {"ITLBWaitF mismatch: ", $sformatf("Expected: %0d Actual: %0d", other.ITLBWaitF, this.ITLBWaitF)}, UVM_LOW)
             if((this.RefillI !== other.RefillI) || (other.RefillI && ({this.RefillVPN, this.RefillPPN, this.RefillLevel, this.RefillFlags, this.RefillAsid} !==
@@ -373,19 +442,7 @@ package mem_item_pkg;
                 `uvm_info(get_type_name(), {"ALUOutW mismatch: ", $sformatf("Expected: %0h Actual: %0h", other.ALUOutW, this.ALUOutW)}, UVM_LOW)
             if(this.RdFW !== other.RdFW)
                 `uvm_info(get_type_name(), {"RdFW mismatch: ", $sformatf("Expected: %s Actual: %s", other.RdFW.name(), this.RdFW.name())}, UVM_LOW)
-            if(this.OverflowW !== other.OverflowW)
-                `uvm_info(get_type_name(), {"OverflowW mismatch: ", $sformatf("Expected: %0d Actual: %0d", other.OverflowW, this.OverflowW)}, UVM_LOW)
-            if(this.UnderflowW !== other.UnderflowW)
-                `uvm_info(get_type_name(), {"UnderflowW mismatch: ", $sformatf("Expected: %0d Actual: %0d", other.UnderflowW, this.UnderflowW)}, UVM_LOW)
-            if(this.NaNW !== other.NaNW)
-                `uvm_info(get_type_name(), {"NaNW mismatch: ", $sformatf("Expected: %0d Actual: %0d", other.NaNW, this.NaNW)}, UVM_LOW)
-            if(this.InfW !== other.InfW)
-                `uvm_info(get_type_name(), {"InfW mismatch: ", $sformatf("Expected: %0d Actual: %0d", other.InfW, this.InfW)}, UVM_LOW)
-            if(this.ZeroW !== other.ZeroW)
-                `uvm_info(get_type_name(), {"ZeroW mismatch: ", $sformatf("Expected: %0d Actual: %0d", other.ZeroW, this.ZeroW)}, UVM_LOW)
-            if(this.InvalidDivW !== other.InvalidDivW)
-                `uvm_info(get_type_name(), {"InvalidDivW mismatch: ", $sformatf("Expected: %0d Actual: %0d", other.InvalidDivW, this.InvalidDivW)}, UVM_LOW)
-            if(this.FPUOutW !== other.FPUOutW)
+            if(other.chk_fpuout && (this.FPUOutW !== other.FPUOutW))
                 `uvm_info(get_type_name(), {"FPUOutW mismatch: ", $sformatf("Expected: %0h Actual: %0h", other.FPUOutW, this.FPUOutW)}, UVM_LOW)
             if(this.MoveOperationW !== other.MoveOperationW)
                 `uvm_info(get_type_name(), {"MoveOperationW mismatch: ", $sformatf("Expected: %s Actual: %s", other.MoveOperationW.name(), this.MoveOperationW.name())}, UVM_LOW)
@@ -418,6 +475,10 @@ package mem_item_pkg;
             this.CacheHitM      = other.CacheHitM;
             this.DataExcM       = other.DataExcM;
             this.DataExcCauseM  = other.DataExcCauseM;
+            this.DataTvalM      = other.DataTvalM;
+            this.MisPart        = other.MisPart;
+            this.chk_part       = other.chk_part;
+            this.LastPart       = other.LastPart;
             this.ALUOutM        = other.ALUOutM;
             this.WriteDataM     = other.WriteDataM;
             this.PCPlus4M       = other.PCPlus4M;
@@ -428,15 +489,10 @@ package mem_item_pkg;
             this.SelectorM      = other.SelectorM;
             this.MemWriteM      = other.MemWriteM;
             this.RdFM           = other.RdFM;
-            this.OverflowM      = other.OverflowM;
-            this.UnderflowM     = other.UnderflowM;
-            this.NaNM           = other.NaNM;
-            this.InfM           = other.InfM;
-            this.ZeroM          = other.ZeroM;
-            this.InvalidDivM    = other.InvalidDivM;
             this.FPUOutM        = other.FPUOutM;
             this.MoveOperationM = other.MoveOperationM;
             this.FPURegWriteM   = other.FPURegWriteM;
+            this.FpLoadM        = other.FpLoadM;
             this.AmoM           = other.AmoM;
             this.AmoOpM         = other.AmoOpM;
             this.SatpMode       = other.SatpMode;
@@ -465,13 +521,8 @@ package mem_item_pkg;
             this.CsrOutW        = other.CsrOutW;
             this.ALUOutW        = other.ALUOutW;
             this.RdFW           = other.RdFW;
-            this.OverflowW      = other.OverflowW;
-            this.UnderflowW     = other.UnderflowW;
-            this.NaNW           = other.NaNW;
-            this.InfW           = other.InfW;
-            this.ZeroW          = other.ZeroW;
-            this.InvalidDivW    = other.InvalidDivW;
             this.FPUOutW        = other.FPUOutW;
+            this.chk_fpuout     = other.chk_fpuout;
             this.MoveOperationW = other.MoveOperationW;
             this.FPURegWriteW   = other.FPURegWriteW;
             this.ITLBWaitF      = other.ITLBWaitF;
@@ -522,15 +573,10 @@ package mem_item_pkg;
             this.SelectorM      = other.SelectorM;
             this.MemWriteM      = other.MemWriteM;
             this.RdFM           = other.RdFM;
-            this.OverflowM      = other.OverflowM;
-            this.UnderflowM     = other.UnderflowM;
-            this.NaNM           = other.NaNM;
-            this.InfM           = other.InfM;
-            this.ZeroM          = other.ZeroM;
-            this.InvalidDivM    = other.InvalidDivM;
             this.FPUOutM        = other.FPUOutM;
             this.MoveOperationM = other.MoveOperationM;
             this.FPURegWriteM   = other.FPURegWriteM;
+            this.FpLoadM        = other.FpLoadM;
             this.AmoM           = other.AmoM;
             this.AmoOpM         = other.AmoOpM;
             this.SatpMode       = other.SatpMode;

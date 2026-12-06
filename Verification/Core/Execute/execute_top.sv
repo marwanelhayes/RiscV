@@ -11,8 +11,8 @@ module execute_top;
     import execute_test_pkg::*;
     import shared_pkg::*;
 
-    bit   clk;
-    logic DivWaitE; // Divide in EX, result not ready (DUT output)
+    bit clk;
+    logic DivWaitE;                   // Divide in EX, result not ready (DUT output)
 
     execute_interface intf (clk);
 
@@ -25,8 +25,11 @@ module execute_top;
         .ValidE(intf.ValidE),
         .FetchExcE(intf.FetchExcE),
         .FetchExcCauseE(intf.FetchExcCauseE),
+        .FetchExcHiE(intf.FetchExcHiE),
+        .IsCompressedE(intf.IsCompressedE),
         .DataExcM(intf.DataExcM),
         .DataExcCauseM(intf.DataExcCauseM),
+        .DataTvalM(intf.DataTvalM),
         .RD1E(intf.RD1E),
         .RD2E(intf.RD2E),
         .SignImmE(intf.SignImmE),
@@ -71,6 +74,10 @@ module execute_top;
         .MoveOperationE(intf.MoveOperationE),
         .ForwardFloatingAE(intf.ForwardFloatingAE),
         .ForwardFloatingBE(intf.ForwardFloatingBE),
+        .ForwardFloatingCE(intf.ForwardFloatingCE),
+        .RD3FE(intf.RD3FE),
+        .FpLoadE(intf.FpLoadE),
+        .FpStoreE(intf.FpStoreE),
         .Rs1FE(intf.Rs1FE),
         .Rs2FE(intf.Rs2FE),
         .ResultW(intf.ResultW),
@@ -93,6 +100,7 @@ module execute_top;
         .PCTargetE(intf.PCTargetE),
         .RegWriteM(intf.RegWriteM),
         .PCPlus4M(intf.PCPlus4M),
+        .IsCompressedM(intf.IsCompressedM),
         .SelectorM(intf.SelectorM),
         .funct3M(intf.funct3M),
         .CsrOutM(intf.CsrOutM),
@@ -106,12 +114,10 @@ module execute_top;
         .SerializeM(intf.SerializeM),
         .CsrOutPC(intf.CsrOutPC),
         .RdFM(intf.RdFM),
-        .OverflowM(intf.OverflowM),
-        .UnderflowM(intf.UnderflowM),
-        .NaNM(intf.NaNM),
-        .InfM(intf.InfM),
-        .ZeroM(intf.ZeroM),
-        .InvalidDivM(intf.InvalidDivM),
+        .FpFlagsM(intf.FpFlagsM),
+        .FpLoadM(intf.FpLoadM),
+        .FsOff(intf.FsOff),
+        .Frm(intf.Frm),
         .FPUOutM(intf.FPUOutM),
         .FPURegWriteM(intf.FPURegWriteM),
         .MoveOperationM(intf.MoveOperationM),

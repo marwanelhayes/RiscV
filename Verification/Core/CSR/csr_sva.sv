@@ -16,31 +16,32 @@ import uvm_pkg::*;
 import shared_pkg::*;
 
 module csr_sva (
-    input logic                              clk, rst,
-    input logic                              Commit, TrapTaken, MretTaken, SretTaken, ToS, TrapIsSet, Retire, CounterWrite, CsrAccess, CsrWrite, mret,
-    input csr_index_t                        CsrIndex,
-    input logic       [FINAL_DATA_WIDTH-1:0] PC, Address, CsrWriteData, CsrOutPC, Mtvec, Mscratch, Mepc, Mcause, Mtval, Sepc, Scause, Stval, Stvec,
-    input logic       [FINAL_DATA_WIDTH-1:0] ExceptionCause, InterruptCause,
-    input logic                              InterruptPending, IrqToS, CsrIllegal,
-    input logic       [2:0]                  Mideleg,
-    input logic       [1:0]                  MStatusFS,
-    input logic                              FpOp, FpRegWrite,
-    input logic       [FINAL_DATA_WIDTH-1:0] MipValue, MieValue,
-    input logic                              MStatusSIE, MStatusSPIE, MStatusSPP, MStatusMIE, MStatusMPIE, MieMEIE, MieMTIE, MieMSIE,
-    input priv_mode_t                        PrivMode, MStatusMPP,
-    input logic                              MStatusMPRV, MStatusTW, Wfi, WfiWait, WfiStall,
-    input logic       [2:0]                  Mcounteren,
-    input logic                              MenvcfgStce, MipStip, // Sstc
-    input logic       [63:0]                 Stimecmp, MTime,
-    input logic       [63:0]                 Mcycle, Minstret,
-    input logic       [4:0]                  Fflags,
-    input logic       [2:0]                  Frm,
+    input logic clk, rst,
+    input logic Commit, TrapTaken, MretTaken, SretTaken, ToS, TrapIsSet, Retire, CounterWrite, CsrAccess, CsrWrite, mret,
+    input csr_index_t CsrIndex,
+    input logic [FINAL_DATA_WIDTH-1:0] PC, Address, CsrWriteData, CsrOutPC, Mtvec, Mscratch, Mepc, Mcause, Mtval, Sepc, Scause, Stval, Stvec,
+    input logic [FINAL_DATA_WIDTH-1:0] ExceptionCause, InterruptCause,
+    input logic InterruptPending, IrqToS, CsrIllegal,
+    input logic [2:0] Mideleg,
+    input logic [1:0] MStatusFS,
+    input logic FpRegWrite, FsOff,
+    input fflags_t FpFlags,
+    input logic [FINAL_DATA_WIDTH-1:0] MipValue, MieValue,
+    input logic MStatusSIE, MStatusSPIE, MStatusSPP, MStatusMIE, MStatusMPIE, MieMEIE, MieMTIE, MieMSIE,
+    input priv_mode_t PrivMode, MStatusMPP,
+    input logic MStatusMPRV, MStatusTW, Wfi, WfiWait, WfiStall,
+    input logic [2:0] Mcounteren,
+    input logic MenvcfgStce, MipStip,        // Sstc
+    input logic [63:0] Stimecmp, MTime,
+    input logic [63:0] Mcycle, Minstret,
+    input logic [4:0]  Fflags,
+    input logic [2:0]  Frm,
     // B5.4 satp / SFENCE.VMA
-    input vm_mode_t                          SatpMode,
-    input logic       [MMU_ASID_W-1:0]       SatpAsid, SfenceAsid,
-    input logic       [MMU_PPN_W-1:0]        SatpPpn,
-    input logic                              SfenceVma, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid,
-    input logic       [FINAL_DATA_WIDTH-1:0] CsrIn
+    input vm_mode_t SatpMode,
+    input logic [MMU_ASID_W-1:0] SatpAsid, SfenceAsid,
+    input logic [MMU_PPN_W-1:0] SatpPpn,
+    input logic SfenceVma, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid,
+    input logic [FINAL_DATA_WIDTH-1:0] CsrIn
 );
     default clocking @(posedge clk);
     endclocking
@@ -59,10 +60,10 @@ module csr_sva (
     a_no_commit_hold_cover: cover property (!Commit |=> $stable({MStatusMIE, MStatusMPIE, MieMEIE, MieMTIE, MieMSIE,
                                                             Mtvec, Mscratch, Mepc, Mcause, Mtval, Fflags, Frm, Minstret,
                                                             PrivMode, MStatusMPP, MStatusMPRV, MStatusTW, Mcounteren}));
-    a_trap_entry: assert property (TrapTaken && !ToS |=> Mepc == {$past(PC[FINAL_DATA_WIDTH-1:2]), 2'b00} &&
+    a_trap_entry: assert property (TrapTaken && !ToS |=> Mepc == {$past(PC[FINAL_DATA_WIDTH-1:1]), 1'b0} &&
                                    !MStatusMIE && MStatusMPIE == $past(MStatusMIE))
         else uvm_report_error("SVA_CSR", "trap entry did not update mepc/mstatus the next cycle");
-    a_trap_entry_cover: cover property (TrapTaken && !ToS |=> Mepc == {$past(PC[FINAL_DATA_WIDTH-1:2]), 2'b00} &&
+    a_trap_entry_cover: cover property (TrapTaken && !ToS |=> Mepc == {$past(PC[FINAL_DATA_WIDTH-1:1]), 1'b0} &&
                                    !MStatusMIE && MStatusMPIE == $past(MStatusMIE));
     a_mret: assert property (MretTaken |=> MStatusMIE == $past(MStatusMPIE) && MStatusMPIE)
         else uvm_report_error("SVA_CSR", "MRET did not restore mstatus the next cycle");
@@ -78,9 +79,15 @@ module csr_sva (
     a_minstret: assert property (!(CounterWrite && CsrIndex inside {minstret, minstreth}) |=> Minstret == $past(Minstret + 64'(Retire)))
         else uvm_report_error("SVA_CSR", "minstret did not follow Retire");
     a_minstret_cover: cover property (!(CounterWrite && CsrIndex inside {minstret, minstreth}) |=> Minstret == $past(Minstret + 64'(Retire)));
-    a_target_aligned: assert property (TrapIsSet |-> CsrOutPC[1:0] == 2'b00)
-        else uvm_report_error("SVA_CSR", "redirect target not 4-byte aligned");
-    a_target_aligned_cover: cover property (TrapIsSet |-> CsrOutPC[1:0] == 2'b00);
+    // Redirect targets: mepc/sepc only guarantee bit 0 (IALIGN = 16, Priv §3.1.14);
+    // trap vectors are 4-byte aligned (mtvec/stvec BASE, Priv §3.1.7).
+    a_target_aligned: assert property (TrapIsSet |-> CsrOutPC[0] == 1'b0)
+        else uvm_report_error("SVA_CSR", "redirect target is not halfword aligned");
+    a_target_aligned_cover: cover property (TrapIsSet |-> CsrOutPC[0] == 1'b0);
+    a_trap_vector_aligned: assert property (TrapTaken |-> CsrOutPC[1:0] == 2'b00)
+        else uvm_report_error("SVA_CSR", "trap vector is not 4-byte aligned");
+    a_trap_vector_aligned_cover: cover property (TrapTaken |-> CsrOutPC[1:0] == 2'b00);
+    c_redirect_halfword: cover property (TrapIsSet && CsrOutPC[1]);
     a_known: assert property (!$isunknown({TrapIsSet, TrapTaken, PrivMode, WfiStall}))
         else uvm_report_error("SVA_CSR", "X on TrapIsSet/TrapTaken/PrivMode/WfiStall");
     a_known_cover: cover property (!$isunknown({TrapIsSet, TrapTaken, PrivMode, WfiStall}));
@@ -90,7 +97,7 @@ module csr_sva (
         else uvm_report_error("SVA_CSR", "trap entry did not enter M with MPP = previous mode");
     a_trap_mode_s: assert property (TrapTaken && ToS |=> PrivMode == SupervisorMode && !MStatusSIE &&
                                     MStatusSPIE == $past(MStatusSIE) && MStatusSPP == ($past(PrivMode) == SupervisorMode) &&
-                                    Sepc == {$past(PC[FINAL_DATA_WIDTH-1:2]), 2'b00})
+                                    Sepc == {$past(PC[FINAL_DATA_WIDTH-1:1]), 1'b0})
         else uvm_report_error("SVA_CSR", "delegated trap entry did not enter S with the SPP/SPIE/sepc update");
     a_trap_mode_s_cover: cover property (TrapTaken && ToS ##1 PrivMode == SupervisorMode);
     a_sret: assert property (SretTaken |=> PrivMode == ($past(MStatusSPP) ? SupervisorMode : UserMode) && !MStatusSPP &&
@@ -146,7 +153,7 @@ module csr_sva (
     a_trap_s: assert property (TrapTaken && ToS |-> CsrOutPC == ({Stvec[FINAL_DATA_WIDTH-1:2], 2'b00} +
                                                                ((InterruptPending && Stvec[0]) ? (InterruptCause << 2) : '0)))
         else uvm_report_error("SVA_CSR", "delegated trap did not redirect to stvec");
-    a_trap_s_state: assert property (TrapTaken && ToS |=> Sepc == {$past(PC[FINAL_DATA_WIDTH-1:2]), 2'b00} &&
+    a_trap_s_state: assert property (TrapTaken && ToS |=> Sepc == {$past(PC[FINAL_DATA_WIDTH-1:1]), 1'b0} &&
                                      Scause == $past(InterruptPending ? {1'b1, InterruptCause[FINAL_DATA_WIDTH-2:0]} : ExceptionCause) &&
                                      Stval == $past((InterruptPending || CsrIllegal) ? '0 : Address) &&
                                      MStatusSPP == ($past(PrivMode) == SupervisorMode) && MStatusSPIE == $past(MStatusSIE) && !MStatusSIE &&
@@ -157,15 +164,26 @@ module csr_sva (
     a_trap_s_cover_exc: cover property (TrapTaken && ToS && !InterruptPending ##1 PrivMode == SupervisorMode);
 
     // ── mstatus.FS (B4): an FP register or fcsr write dirties it, nothing else changes it ──
-    a_fs_dirty: assert property (Commit && !TrapTaken && FpOp && FpRegWrite |=> MStatusFS == 2'b11)
-        else uvm_report_error("SVA_CSR", "FP register write did not set FS = Dirty");
-    a_fs_dirty_cover: cover property (Commit && !TrapTaken && FpOp && FpRegWrite && MStatusFS != 2'b11 ##1 MStatusFS == 2'b11);
+    a_fs_dirty: assert property (Commit && !TrapTaken && (FpRegWrite || (|FpFlags)) |=> MStatusFS == 2'b11)
+        else uvm_report_error("SVA_CSR", "FPR write or raised flag did not set FS = Dirty");
+    a_fs_dirty_cover: cover property (Commit && !TrapTaken && (FpRegWrite || (|FpFlags)) && MStatusFS != 2'b11 ##1 MStatusFS == 2'b11);
     a_fs_hold: assert property (!(Commit && CsrAccess && CsrWrite && CsrIndex inside {mstatus, sstatus, fflags, frm, fcsr}) &&
-                                !(Commit && !TrapTaken && FpOp && FpRegWrite) |=> $stable(MStatusFS))
-        else uvm_report_error("SVA_CSR", "FS changed without an mstatus write, FPR write or fcsr write");
-    a_fs_off_trap: assert property (Commit && FpOp && MStatusFS == 2'b00 |-> TrapTaken && CsrIllegal)
-        else uvm_report_error("SVA_CSR", "FP instruction with FS = Off did not raise illegal instruction");
-    a_fs_off_trap_cover: cover property (Commit && FpOp && MStatusFS == 2'b00 && TrapTaken);
+                                !(Commit && !TrapTaken && (FpRegWrite || (|FpFlags))) |=> $stable(MStatusFS))
+        else uvm_report_error("SVA_CSR", "FS changed without an mstatus write, FPR write, raised flag or fcsr write");
+    // FS Off traps fcsr accesses here; an F opcode with FS Off is flagged illegal by decode
+    a_fs_off_trap: assert property (Commit && CsrAccess && CsrIndex inside {fflags, frm, fcsr} && MStatusFS == 2'b00 |-> TrapTaken && CsrIllegal)
+        else uvm_report_error("SVA_CSR", "fcsr access with FS = Off did not raise illegal instruction");
+    a_fs_off_trap_cover: cover property (Commit && CsrAccess && CsrIndex inside {fflags, frm, fcsr} && MStatusFS == 2'b00 && TrapTaken);
+    a_fs_off_out: assert property (FsOff == (MStatusFS == 2'b00))
+        else uvm_report_error("SVA_CSR", "FsOff does not follow mstatus.FS");
+    a_fs_off_out_cover: cover property (FsOff == (MStatusFS == 2'b00));
+    // fflags accrue (OR) when the FP instruction commits without a trap (an fcsr CSR write replaces it, and
+    // an instruction is never both)
+    a_fflags_accrue: assert property (Commit && !TrapTaken && (|FpFlags) && !(CsrAccess && CsrWrite && CsrIndex inside {fflags, fcsr})
+                                      |=> Fflags == ($past(Fflags) | 5'($past(FpFlags))))
+        else uvm_report_error("SVA_CSR", "fflags did not accrue the instruction flags");
+    a_fflags_accrue_cover: cover property (Commit && !TrapTaken && (|FpFlags) && !(CsrAccess && CsrWrite && CsrIndex inside {fflags, fcsr})
+                                      ##1 Fflags == ($past(Fflags) | 5'($past(FpFlags))));
 
     // ── WFI wait / wake (B3.4) ──────────────────────────────────────────────
     a_wfi_stall: assert property (WfiStall == (WfiWait && !(|(MipValue & MieValue))))

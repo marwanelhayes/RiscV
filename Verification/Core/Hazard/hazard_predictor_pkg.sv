@@ -37,7 +37,7 @@ package hazard_predictor_pkg;
 
         hazard_item exp_clone , exp;
 
-        logic LWStall, ExWait, MemoryStall, FlushYounger;
+        logic LWStall, FpLoadStall, ExWait, MemoryStall, FlushYounger;
 
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
@@ -51,13 +51,18 @@ package hazard_predictor_pkg;
         //   - A cache miss or FENCE.I maintenance freezes every stage (F..W).
         //   - An FP instruction holds F/D/E until the FPU is done; M gets a bubble.
         //   - A load-use hazard holds F/D; E gets a bubble (only if E advances).
+        //   - FLW is a load too, so its rd is compared with the integer sources
+        //     (a spurious one-cycle bubble, accepted); in addition an FP consumer
+        //     (FpReadsD) of the FLW destination holds F/D one cycle, then forwards
+        //     from W (Unpriv F: FLW writes f[rd], f0 included).
         //   - M redirects squash younger instructions. Trap entry also squashes M.
         //   - FENCE.I issue and restart flush D and E.
         //   - WFI wait (WfiStallE) holds F/D/E like an FP wait; M gets a bubble.
         //   - A page-table walk (PTWBusy) freezes every stage like a cache miss.
         //   - An I-walk waiting for the port (ITLBWaitF) holds F/D like a load-use hazard.
         virtual function void compute(hazard_item t);
-            LWStall    = (t.SelectorE == MemToReg) && (t.RdE != zero) && ((t.RdE == t.Rs1D) || (t.RdE == t.Rs2D));
+            FpLoadStall = t.FpLoadE && t.FpReadsD && ((t.RdFE == t.Rs1FD) || (t.RdFE == t.Rs2FD) || (t.RdFE == t.Rs3FD));
+            LWStall    = ((t.SelectorE == MemToReg) && (t.RdE != zero) && ((t.RdE == t.Rs1D) || (t.RdE == t.Rs2D))) || FpLoadStall;
             ExWait     = (t.FPUValidE && !t.FPUDoneE) || t.WfiStallE;   // EX held, M bubbled
             MemoryStall  = !t.ICacheHit || !t.DCacheHit || t.FenceIBusyM || t.PTWBusy;
             FlushYounger = t.PCSrcE || t.TrapIsSet || t.SerializeM || t.FenceIFlush;
@@ -66,6 +71,7 @@ package hazard_predictor_pkg;
             exp.ForwardBE = gpr_forward(t, t.Rs2E);
             exp.ForwardFloatingAE = fpr_forward(t, t.Rs1FE);
             exp.ForwardFloatingBE = fpr_forward(t, t.Rs2FE);
+            exp.ForwardFloatingCE = fpr_forward(t, t.Rs3FE);
 
             exp.StallF = MemoryStall || ExWait || LWStall || t.ITLBWaitF;
             exp.StallD = MemoryStall || ExWait || LWStall || t.ITLBWaitF;

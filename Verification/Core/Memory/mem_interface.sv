@@ -31,85 +31,76 @@ interface mem_interface
     // ─── DUT input signals (*M) ──────────────────────────────────────────────
     logic rst;
     priv_mode_t DataMode;
-    logic        [7:0]                  PmpCfg       [PMP_ENTRIES];
-    logic        [PMP_ADDR_W-1:0]       PmpAddr      [PMP_ENTRIES];
-    logic                               ValidM;
-    logic                               TrapPendingM;
-    logic                               MemReadM;
+    logic [7:0] PmpCfg [PMP_ENTRIES];
+    logic [PMP_ADDR_W-1:0] PmpAddr [PMP_ENTRIES];
+    logic ValidM;
+    logic TrapPendingM;
+    logic MemReadM;
     logic signed [FINAL_DATA_WIDTH-1:0] ALUOutM;
     logic signed [FINAL_DATA_WIDTH-1:0] WriteDataM;
-    logic        [FINAL_DATA_WIDTH-1:0] PCPlus4M;
+    logic [FINAL_DATA_WIDTH-1:0] PCPlus4M;
     gpr_t RdM;
-    logic [2:0]                  funct3M;
-    logic                        RegWriteM;
+    logic [2:0] funct3M;
+    logic RegWriteM;
     logic [FINAL_DATA_WIDTH-1:0] CsrOutM;
     selector_t SelectorM;
     logic MemWriteM;
     fpr_t RdFM;
-    logic                       OverflowM;
-    logic                       UnderflowM;
-    logic                       NaNM;
-    logic                       InfM;
-    logic                       ZeroM;
-    logic                       InvalidDivM;
     logic [FINAL_FLP_WIDTH-1:0] FPUOutM;
     move_operation_t MoveOperationM;
     logic FPURegWriteM;
+    logic FpLoadM;
     logic AmoM;
     amo_op_t AmoOpM;
     vm_mode_t SatpMode;
-    logic [MMU_ASID_W-1:0]       SatpAsid;
-    logic [MMU_PPN_W-1:0]        SatpPpn;
-    logic                        MStatusSUM;
-    logic                        MStatusMXR;
-    logic                        TLBFlush;
-    logic                        TLBFlushAnyVA, TLBFlushAnyAsid;
-    logic [MMU_VPN_W-1:0]        TLBFlushVPN;
-    logic [MMU_ASID_W-1:0]       TLBFlushAsid;
-    logic                        FenceIM;   // driven by mem_top
-    logic                        ITLBMissF; // ITLB stand-in (mem_top)
+    logic [MMU_ASID_W-1:0] SatpAsid;
+    logic [MMU_PPN_W-1:0] SatpPpn;
+    logic MStatusSUM;
+    logic MStatusMXR;
+    logic TLBFlush;
+    logic TLBFlushAnyVA, TLBFlushAnyAsid;
+    logic [MMU_VPN_W-1:0] TLBFlushVPN;
+    logic [MMU_ASID_W-1:0] TLBFlushAsid;
+    logic FenceIM;                   // driven by mem_top
+    logic ITLBMissF;                 // ITLB stand-in (mem_top)
     logic [FINAL_DATA_WIDTH-1:0] VAddrI;
-    logic                        FaultClearI;
+    logic FaultClearI;
 
     // ─── Walker outputs (DUT) ────────────────────────────────────────────────
-    logic                  PTWBusy;
+    logic PTWBusy;
     // Coverage view of the DTLB / walker (tied by mem_top, never compared)
-    logic                  DTLBHit, DTLBVAFault, PtePmpFault;
-    logic                  IoM, UncachedM, UcDone; // coverage taps: M access targets I/O, goes to the uncached port, port Done
-    logic [2:0]            HitLevel, HitClass;
-    logic                  ITLBWaitF;
-    logic                  RefillI;
-    logic [MMU_VPN_W-1:0]  RefillVPN;
-    logic [MMU_PPN_W-1:0]  RefillPPN;
-    logic [2:0]            RefillLevel;
-    logic [6:0]            RefillFlags;            // {G, D, A, U, X, W, R}
+    logic DTLBHit, DTLBVAFault, PtePmpFault;
+    logic IoM, UncachedM, UcDone;     // coverage taps: M access targets I/O, goes to the uncached port, port Done
+    logic [2:0] HitLevel, HitClass;
+    logic ITLBWaitF;
+    logic RefillI;
+    logic [MMU_VPN_W-1:0] RefillVPN;
+    logic [MMU_PPN_W-1:0] RefillPPN;
+    logic [2:0] RefillLevel;
+    logic [6:0] RefillFlags;          // {G, D, A, U, X, W, R}
     logic [MMU_ASID_W-1:0] RefillAsid;
-    logic                  FaultI;
-    logic                  FaultAccI;
+    logic FaultI;
+    logic FaultAccI;
 
     // ─── Cache hit response (DUT output) and the stall it causes ────────────
     logic CacheHitM;
-    logic DataExcM; // PMP or RAM access fault (DUT output)
+    logic DataExcM;                  // PMP or RAM access fault (DUT output)
     exc_cause_t DataExcCauseM;
+    logic [FINAL_DATA_WIDTH-1:0] DataTvalM;   // faulting address of the part that faulted
+    mis_state_t MisPart;             // coverage / predictor tap: part of a crossing access in MEM
     logic FlushW;
-    logic StallW; // hazard-unit contract, driven by mem_top
+    logic StallW;                    // hazard-unit contract, driven by mem_top
 
     // ─── DUT output signals (*W) ─────────────────────────────────────────────
-    logic                               ValidW;
+    logic ValidW;
     logic signed [FINAL_DATA_WIDTH-1:0] ReadDataW;
     gpr_t RdW;
     logic RegWriteW;
     selector_t SelectorW;
-    logic        [FINAL_DATA_WIDTH-1:0] PCPlus4W;
-    logic        [FINAL_DATA_WIDTH-1:0] CsrOutW;
+    logic [FINAL_DATA_WIDTH-1:0] PCPlus4W;
+    logic [FINAL_DATA_WIDTH-1:0] CsrOutW;
     logic signed [FINAL_DATA_WIDTH-1:0] ALUOutW;
     fpr_t RdFW;
-    logic                       OverflowW;
-    logic                       UnderflowW;
-    logic                       NaNW;
-    logic                       InfW;
-    logic                       ZeroW;
-    logic                       InvalidDivW;
     logic [FINAL_FLP_WIDTH-1:0] FPUOutW;
     move_operation_t MoveOperationW;
     logic FPURegWriteW;
@@ -133,15 +124,10 @@ interface mem_interface
         output SelectorM;
         output MemWriteM;
         output RdFM;
-        output OverflowM;
-        output UnderflowM;
-        output NaNM;
-        output InfM;
-        output ZeroM;
-        output InvalidDivM;
         output FPUOutM;
         output MoveOperationM;
         output FPURegWriteM;
+        output FpLoadM;
         output AmoM;
         output AmoOpM;
         output SatpMode, SatpAsid, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid, TLBFlushVPN, TLBFlushAsid;
@@ -158,12 +144,6 @@ interface mem_interface
         input CsrOutW;
         input ALUOutW;
         input RdFW;
-        input OverflowW;
-        input UnderflowW;
-        input NaNW;
-        input InfW;
-        input ZeroW;
-        input InvalidDivW;
         input FPUOutW;
         input MoveOperationW;
         input FPURegWriteW;
@@ -189,15 +169,10 @@ interface mem_interface
         input SelectorM;
         input MemWriteM;
         input RdFM;
-        input OverflowM;
-        input UnderflowM;
-        input NaNM;
-        input InfM;
-        input ZeroM;
-        input InvalidDivM;
         input FPUOutM;
         input MoveOperationM;
         input FPURegWriteM;
+        input FpLoadM;
         input AmoM;
         input AmoOpM;
         input SatpMode, SatpAsid, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid, TLBFlushVPN, TLBFlushAsid, FenceIM;
@@ -207,6 +182,7 @@ interface mem_interface
         input CacheHitM;
         input DataExcM;
         input DataExcCauseM;
+        input DataTvalM, MisPart;
         input ValidW;
         input ReadDataW;
         input RdW;
@@ -216,12 +192,6 @@ interface mem_interface
         input CsrOutW;
         input ALUOutW;
         input RdFW;
-        input OverflowW;
-        input UnderflowW;
-        input NaNW;
-        input InfW;
-        input ZeroW;
-        input InvalidDivW;
         input FPUOutW;
         input MoveOperationW;
         input FPURegWriteW;
@@ -246,15 +216,10 @@ interface mem_interface
         SelectorM <= ALUToReg;
         MemWriteM <= 0;
         RdFM <= f0;
-        OverflowM <= 0;
-        UnderflowM <= 0;
-        NaNM <= 0;
-        InfM <= 0;
-        ZeroM <= 0;
-        InvalidDivM <= 0;
         FPUOutM <= 0;
         MoveOperationM <= FPUToFPU;
         FPURegWriteM <= 0;
+        FpLoadM <= 0;
         AmoM <= 0;
         AmoOpM <= AMO_ADD;
         SatpMode <= Bare;
@@ -307,15 +272,10 @@ interface mem_interface
             mck.SelectorM <= drv.SelectorM;
             mck.MemWriteM <= drv.MemWriteM;
             mck.RdFM <= drv.RdFM;
-            mck.OverflowM <= drv.OverflowM;
-            mck.UnderflowM <= drv.UnderflowM;
-            mck.NaNM <= drv.NaNM;
-            mck.InfM <= drv.InfM;
-            mck.ZeroM <= drv.ZeroM;
-            mck.InvalidDivM <= drv.InvalidDivM;
             mck.FPUOutM <= drv.FPUOutM;
             mck.MoveOperationM <= drv.MoveOperationM;
             mck.FPURegWriteM <= drv.FPURegWriteM;
+            mck.FpLoadM <= drv.FpLoadM;
             mck.AmoM <= drv.AmoM;
             mck.AmoOpM <= drv.AmoOpM;
             mck.SatpAsid <= drv.SatpAsid;
@@ -355,15 +315,10 @@ interface mem_interface
         mon.SelectorM = pck.SelectorM;
         mon.MemWriteM = pck.MemWriteM;
         mon.RdFM = pck.RdFM;
-        mon.OverflowM = pck.OverflowM;
-        mon.UnderflowM = pck.UnderflowM;
-        mon.NaNM = pck.NaNM;
-        mon.InfM = pck.InfM;
-        mon.ZeroM = pck.ZeroM;
-        mon.InvalidDivM = pck.InvalidDivM;
         mon.FPUOutM = pck.FPUOutM;
         mon.MoveOperationM = pck.MoveOperationM;
         mon.FPURegWriteM = pck.FPURegWriteM;
+        mon.FpLoadM = pck.FpLoadM;
         mon.AmoM = pck.AmoM;
         mon.AmoOpM = pck.AmoOpM;
         mon.SatpMode = pck.SatpMode;
@@ -402,6 +357,8 @@ interface mem_interface
         mon.CacheHitM = pck.CacheHitM;
         mon.DataExcM = pck.DataExcM;
         mon.DataExcCauseM = pck.DataExcCauseM;
+        mon.DataTvalM = pck.DataTvalM;
+        mon.MisPart = pck.MisPart;
         mon.ValidW = pck.ValidW;
         mon.ReadDataW = pck.ReadDataW;
         mon.RdW = pck.RdW;
@@ -411,12 +368,6 @@ interface mem_interface
         mon.CsrOutW = pck.CsrOutW;
         mon.ALUOutW = pck.ALUOutW;
         mon.RdFW = pck.RdFW;
-        mon.OverflowW = pck.OverflowW;
-        mon.UnderflowW = pck.UnderflowW;
-        mon.NaNW = pck.NaNW;
-        mon.InfW = pck.InfW;
-        mon.ZeroW = pck.ZeroW;
-        mon.InvalidDivW = pck.InvalidDivW;
         mon.FPUOutW = pck.FPUOutW;
         mon.MoveOperationW = pck.MoveOperationW;
         mon.FPURegWriteW = pck.FPURegWriteW;

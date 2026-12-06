@@ -8,7 +8,8 @@
 // model:
 //   - Unprivileged: RV32I / RV64I (incl. the RV64-only W/LD/SD/LWU forms),
 //     M, A (Zalrsc + Zaamo, .W and RV64 .D), Zicsr, the F subset the FPU
-//     implements, FENCE and Zifencei
+//     implements, C (§27, parcel-by-parcel fetch, IALIGN = 16; C.FLW/C.FSW on
+//     RV32, C.LD/C.SD on RV64, no D), FENCE and Zifencei
 //   - Privileged: M, S and U modes - mstatus/mie/mip/mtvec/mepc/
 //     mcause/mtval, mcounteren, menvcfg(h), the S CSRs (sstatus/sie/sip are
 //     views), medeleg/mideleg trap delegation, MRET, SRET, WFI (NOP), ECALL
@@ -23,23 +24,24 @@
 //
 // Implementation choices the specs leave open are modelled the way the core
 // documents them (physical addresses outside the PMA map fault (pma_ok, Priv §3.6): fetch 1,
-// load/LR 5, store/SC/AMO 7, mtval = the address; misaligned load/store traps, mtval = 0 except for address faults, WARL legalisation of
+// load/LR 5, store/SC/AMO 7, mtval = the address; misaligned load/store succeed in main memory (Unpriv §2.6, Zicclsm), split per 4 KiB page, WARL legalisation of
 // mtvec/mepc, mstatus.MPP holds U, S or M (10 -> U) and resets to U,
-// mstatus.FS real (resets Off, FP register or fcsr write sets Dirty), no mcountinhibit,
+// mstatus.FS real (resets Off, an FP register write, nonzero flags or an fcsr write set Dirty), no mcountinhibit,
 // menvcfg/senvcfg hold FIOM (no effect), menvcfg also STCE (Sstc, Priv ch. 19; stimecmp resets to 0), no scontext,
 // the documented CSR set). 16 PMP entries, 4-byte granularity, entry 0
 // resets to NAPOT RWX.
 // A extension choices: the reservation set is the exact LR physical address, every SC
 // clears it, traps and MRET do not (Spike's policy); a misaligned LR raises
-// a load-address-misaligned, a misaligned SC/AMO a store/AMO-address-
-// misaligned exception (both allowed by Zalrsc/Zaamo; Spike does the same).
+// a load access fault, a misaligned SC/AMO a store/AMO access fault (Unpriv §13.2, §13.4 allow either
+// exception); a misaligned access to I/O is an access fault too (§2.6).
 //
 // Non-deterministic state (mcycle and its aliases) is not predicted: the
 // checker hands the DUT's read value to step(), which uses it. time/timeh
 // read the TB's mtime, also an input of step().
 //
-// Known core gaps are modelled as gaps so they do
-// not hide other errors: FP operations do not accrue fflags.
+// F extension (Unpriv ch. 20): every FP operation ORs its flags into fflags; mstatus.FS goes
+// Dirty when an FP register is written or the flags are nonzero (Priv §3.1.6.7); with FS = Off
+// every F opcode (FLW and FSW included) is illegal and makes no memory access.
 //
 // SoC map: the I/O window holds the devices of
 // SOC_DEV_*; an I/O address outside them is a hole and an access fault (the bridge
@@ -51,23 +53,24 @@ package riscv_iss_pkg;
 
     import shared_pkg::*;
     import flp_ref_pkg::*;
+    import rvc_ref_pkg::*;
 
-    localparam int          XLEN            = FINAL_DATA_WIDTH;
-    localparam bit          IS_RV64         = (XLEN == 64);
+    localparam int  XLEN    = FINAL_DATA_WIDTH;
+    localparam bit  IS_RV64 = (XLEN == 64);
     localparam logic [31:0] MVENDORID_VALUE = 32'h48_41_4E_4F;
     localparam logic [63:0] MSTATUS_UXL64   = 64'h2_0000_0000;  // UXL = 2 (RV64 only)
     localparam logic [63:0] MSTATUS_SXL64   = 64'h8_0000_0000;  // SXL = 2 (RV64 only)
     localparam logic [63:0] SSTATUS_MASK64  = IS_RV64 ? 64'h8000_0002_000C_6122 : 64'h800C_6122;
 
     // Result of translate()
-    localparam int TR_OK     = 0;
-    localparam int TR_PAGE   = 1;                               // page fault
-    localparam int TR_ACCESS = 2;                               // access fault (PTE read or final PA)
+    localparam int  TR_OK     = 0;
+    localparam int  TR_PAGE   = 1;                              // page fault
+    localparam int  TR_ACCESS = 2;                              // access fault (PTE read or final PA)
 
     typedef logic [XLEN-1:0] xlen_t;
 
     // SoC devices in the I/O window (shared_pkg SOC_*; the bridge decodes the same list)
-    localparam int          SOC_DEVS     = 4;
+    localparam int          SOC_DEVS = 4;
     localparam logic [31:0] SOC_DEV_BASE [SOC_DEVS] = '{SOC_FINISHER_BASE, SOC_CLINT_BASE, SOC_PLIC_BASE, SOC_UART_BASE};
     localparam int          SOC_DEV_LOG2 [SOC_DEVS] = '{SOC_FINISHER_LOG2, SOC_CLINT_LOG2, SOC_PLIC_LOG2, SOC_UART_LOG2};
 
@@ -78,14 +81,14 @@ package riscv_iss_pkg;
     // ── Result of one step (one committed instruction or one taken trap) ─────
     typedef struct {
         xlen_t       pc;            // PC of the instruction
-        logic [31:0] insn;          // Instruction bits
+        logic [31:0] insn;          // Instruction bits (the parcel, zero-extended, for a 16-bit instruction)
         bit          trap;          // Exception or interrupt taken instead
         bit          to_s;          // The trap was taken in S-mode (delegated)
         bit          interrupt;     // The trap is an interrupt
         xlen_t       cause;         // mcause written
         xlen_t       tval;          // mtval written
-        bit rd_we;                  // Integer register written
-        int rd;                     // Integer destination
+        bit          rd_we;         // Integer register written
+        int          rd;            // Integer destination
         xlen_t       rd_val;        // Integer result
         bit          frd_we;        // FP register written
         int          frd;           // FP destination
@@ -106,7 +109,7 @@ package riscv_iss_pkg;
         // ── Architectural state ──────────────────────────────────────────────
         xlen_t       pc;
         xlen_t       x [32];
-        logic [31:0] f            [32];
+        logic [31:0] f [32];
         logic [1:0]  priv;          // current privilege mode (0 = U, 1 = S, 3 = M)
         bit          mstatus_mie, mstatus_mpie;
         logic [1:0]  mstatus_mpp;   // U (00), S (01) or M (11)
@@ -114,32 +117,32 @@ package riscv_iss_pkg;
         bit          mstatus_sie, mstatus_spie, mstatus_spp, mstatus_tsr;
         bit          mstatus_sum, mstatus_mxr, mstatus_tvm;
         vm_mode_t    satp_mode;                 // satp.MODE
-        logic [MMU_ASID_W-1:0] satp_asid;                       // satp.ASID
-        logic [MMU_PPN_W-1:0]  satp_ppn;                        // satp.PPN
-        bit                    menvcfg_fiom, senvcfg_fiom;      // writable, no effect
-        bit                    menvcfg_stce;                    // Sstc enable
-        logic [63:0]           stimecmp;                        // Sstc (+ stimecmph on RV32)
-        logic [2:0]            mcounteren;                      // IR, TM, CY
-        logic [2:0]            scounteren;                      // IR, TM, CY
-        bit                    mie_meie, mie_mtie, mie_msie, mie_seie, mie_stie, mie_ssie;
-        bit                    mip_ssip, mip_stip, mip_seip_sw; // software-writable mip bits
-        logic [2:0]            mideleg;                         // SEI, STI, SSI
-        logic [19:0]           medeleg;
+        logic [MMU_ASID_W-1:0] satp_asid;       // satp.ASID
+        logic [MMU_PPN_W-1:0]  satp_ppn;        // satp.PPN
+        bit          menvcfg_fiom, senvcfg_fiom;                // writable, no effect
+        bit          menvcfg_stce;              // Sstc enable
+        logic [63:0] stimecmp;                  // Sstc (+ stimecmph on RV32)
+        logic [2:0]  mcounteren;    // IR, TM, CY
+        logic [2:0]  scounteren;    // IR, TM, CY
+        bit          mie_meie, mie_mtie, mie_msie, mie_seie, mie_stie, mie_ssie;
+        bit          mip_ssip, mip_stip, mip_seip_sw;   // software-writable mip bits
+        logic [2:0]  mideleg;       // SEI, STI, SSI
+        logic [19:0] medeleg;
         xlen_t       mtvec, mscratch, mepc, mcause, mtval;
         xlen_t       stvec, sscratch, sepc, scause, stval;
-        bit                    last_trap_to_s; // the last take_trap went to S
-        logic [63:0]           minstret;
-        bit   [1:0]            mstatus_fs;     // 0 Off, 1 Initial, 2 Clean, 3 Dirty
-        logic [4:0]            fflags;
-        logic [2:0]            frm;
-        logic [7:0]            pmpcfg         [PMP_ENTRIES];
-        logic [PMP_ADDR_W-1:0] pmpaddr        [PMP_ENTRIES];
-        bit                    res_valid;      // LR/SC reservation
-        logic [63:0]           res_addr;       // physical address
+        bit          last_trap_to_s;     // the last take_trap went to S
+        logic [63:0] minstret;
+        bit [1:0]    mstatus_fs;    // 0 Off, 1 Initial, 2 Clean, 3 Dirty
+        logic [4:0]  fflags;
+        logic [2:0]  frm;
+        logic [7:0]  pmpcfg [PMP_ENTRIES];
+        logic [PMP_ADDR_W-1:0] pmpaddr [PMP_ENTRIES];
+        bit          res_valid;     // LR/SC reservation
+        logic [63:0] res_addr;      // physical address
 
         // Unified instruction and data memory.
-        logic [7:0] dmem      [int]; // byte address -> byte (absent = 0)
-        logic [7:0] dmem_init [int]; // data image restored on every reset (load_data)
+        logic [7:0]  dmem [int];    // byte address -> byte (absent = 0)
+        logic [7:0]  dmem_init [int]; // data image restored on every reset (load_data)
 
         // ── Inputs of the current step ──────────────────────────────────────
         bit          irq_ext, irq_tmr, irq_sw, irq_sext;
@@ -151,7 +154,7 @@ package riscv_iss_pkg;
         logic [63:0] uc_addr;
         xlen_t       uc_rdata, uc_wdata;    // bus byte lanes
         logic [XLEN/8-1:0] uc_be;
-        bit                uc_used; // this step accessed an I/O device
+        bit          uc_used;                // this step accessed an I/O device
         string       uc_err;                 // this step's I/O access disagrees with the feed
 
         function new();
@@ -383,7 +386,7 @@ package riscv_iss_pkg;
         function automatic int translate(xlen_t va, int size, int kind, logic [1:0] mode,
                                          output logic [63:0] pa, input bit amo = 1'b0);
             localparam int PTE_BYTES = 1 << MMU_PTE_OFF_W;
-            logic        [63:0] base, pte_pa, pte, ppn, idx, low;
+            logic [63:0] base, pte_pa, pte, ppn, idx, low;
             logic signed [63:0] top;
             pa = 64'(va);
             if(satp_mode != Bare && (mode != 2'b11))
@@ -425,6 +428,50 @@ package riscv_iss_pkg;
             return TR_OK;
         endfunction
 
+        // Data access of 1..8 bytes at any alignment (Unpriv §2.6 Zicclsm; Priv §3.1.16). Splits at the 4 KiB
+        // page end and translates + PMA + PMP checks each part in turn, low part first, so a high-part
+        // fault reports the page start. Within a page one check covers every byte (Priv §3.7.1.3). A
+        // misaligned access to I/O is an access fault (§2.6: not emulated). tv = the faulting part's first
+        // byte; lo_size = bytes in the low part (the rest, at pa_hi, is the high part).
+        function automatic int translate_data(xlen_t va, int size, int kind, logic [1:0] mode,
+                                              output logic [63:0] pa_lo, output logic [63:0] pa_hi,
+                                              output int lo_size, output xlen_t tv);
+            int  tr;
+            bit  misaligned;
+            misaligned = (va & xlen_t'(size - 1)) != 0;
+            lo_size = size;
+            if(int'(va[11:0]) + size > 4096)
+                lo_size = 4096 - int'(va[11:0]);
+            pa_hi = '0;
+            tv = va;
+            tr = translate(va, lo_size, kind, mode, pa_lo);
+            if(tr == TR_OK && misaligned && in_io(pa_lo))
+                tr = TR_ACCESS;
+            if(tr == TR_OK && lo_size != size)
+            begin
+                tv = va + xlen_t'(lo_size);
+                tr = translate(tv, size - lo_size, kind, mode, pa_hi);
+                if(tr == TR_OK && in_io(pa_hi))
+                    tr = TR_ACCESS;
+            end
+            return tr;
+        endfunction
+
+        // Byte-exact load / store over the parts translate_data() produced
+        function automatic xlen_t load_parts(logic [63:0] pa_lo, logic [63:0] pa_hi, int lo_size, int size);
+            xlen_t v;
+            v = load(pa_lo, lo_size);
+            if(lo_size != size)
+                v = v | (load(pa_hi, size - lo_size) << (8 * lo_size));
+            return v;
+        endfunction
+
+        function automatic void store_parts(logic [63:0] pa_lo, logic [63:0] pa_hi, int lo_size, int size, xlen_t v);
+            store(pa_lo, lo_size, v);
+            if(lo_size != size)
+                store(pa_hi, size - lo_size, v >> (8 * lo_size));
+        endfunction
+
         function automatic xlen_t load(logic [63:0] a, int size);
             xlen_t v = '0;
             if(in_io(a))
@@ -437,8 +484,9 @@ package riscv_iss_pkg;
             return v;
         endfunction
 
-        function automatic logic [31:0] fetch(logic [63:0] a);
-            return 32'(load(a, 4));
+        // One 16-bit instruction parcel (Unpriv §27: fetch is parcel by parcel)
+        function automatic logic [15:0] fetch(logic [63:0] a);
+            return 16'(load(a, 2));
         endfunction
 
         function automatic void store(logic [63:0] a, int size, xlen_t v);
@@ -464,9 +512,9 @@ package riscv_iss_pkg;
 
         // I/O store: the DUT must write this address, these byte lanes and this data
         function automatic void mmio_store(logic [63:0] a, int size, xlen_t v);
-            logic [XLEN/8-1:0] be      = '0;
-            bit                data_ok = 1;
-            int                lane;
+            logic [XLEN/8-1:0] be = '0;
+            bit data_ok = 1;
+            int lane;
             uc_used = 1;
             for(int i = 0; i < size; i++)
             begin
@@ -576,7 +624,8 @@ package riscv_iss_pkg;
                 12'h300: v = mstatus_value();
                 12'h301: v = {(IS_RV64 ? 2'd2 : 2'd1), {(XLEN-2){1'b0}}} |
                              (xlen_t'(1) << 8) | (xlen_t'(1) << 12) | (xlen_t'(1) << 5) |  // I, M, F
-                             (xlen_t'(1) << 18) | (xlen_t'(1) << 20) | xlen_t'(1);         // S, U, A
+                             (xlen_t'(1) << 18) | (xlen_t'(1) << 20) | xlen_t'(1) |        // S, U, A
+                             (xlen_t'(1) << 2);                                           // C (read-only)
                 12'h302: v = xlen_t'(medeleg);
                 12'h303: v = deleg_mask();
                 12'h304: v = mie_value();
@@ -585,7 +634,7 @@ package riscv_iss_pkg;
                 12'h105: v = stvec;
                 12'h106: v = xlen_t'(scounteren);
                 12'h10A: v = xlen_t'(senvcfg_fiom);                                         // senvcfg
-                12'h180: v = IS_RV64 ? xlen_t'({satp_mode, satp_asid, satp_ppn})            // satp
+                12'h180: v = IS_RV64 ? xlen_t'({satp_mode, satp_asid, satp_ppn})                 // satp
                                      : xlen_t'({satp_mode == Sv32, satp_asid, satp_ppn});
                 12'h140: v = sscratch;
                 12'h141: v = sepc;
@@ -602,14 +651,14 @@ package riscv_iss_pkg;
                 12'h30A: begin
                              v = xlen_t'(menvcfg_fiom);
                              if(IS_RV64)
-                                 v[XLEN-1] = menvcfg_stce; // menvcfg[63]
-                         end                               // menvcfg
+                                 v[XLEN-1] = menvcfg_stce;                           // menvcfg[63]
+                         end   // menvcfg
                 12'h31A: begin
                              if(IS_RV64)
                                  return 0;
                              v = '0;
-                             v[XLEN-1] = menvcfg_stce; // menvcfgh[31]
-                         end                           // menvcfgh
+                             v[XLEN-1] = menvcfg_stce;                               // menvcfgh[31]
+                         end   // menvcfgh
                 12'h14D: v = stimecmp[XLEN-1:0];
                 12'h15D: begin
                              if(IS_RV64)
@@ -625,20 +674,20 @@ package riscv_iss_pkg;
                              if(IS_RV64)
                                  return 0;
                              v = '0;
-                         end                         // mstatush
-                12'hB00, 12'hC00: v = dut_csr_rdata; // mcycle / cycle
+                         end   // mstatush
+                12'hB00, 12'hC00: v = dut_csr_rdata;                                        // mcycle / cycle
                 12'hB80, 12'hC80: begin
                                       if(IS_RV64)
                                           return 0;
                                       v = dut_csr_rdata;
-                                  end         // mcycleh / cycleh
-                12'hC01: v = mtime[XLEN-1:0]; // time
+                                  end   // mcycleh / cycleh
+                12'hC01: v = mtime[XLEN-1:0];                                               // time
                 12'hC81: begin
                              if(IS_RV64)
                                  return 0;
                              v = xlen_t'(mtime[63:32]);
-                         end                              // timeh
-                12'hB02, 12'hC02: v = minstret[XLEN-1:0]; // minstret / instret
+                         end   // timeh
+                12'hB02, 12'hC02: v = minstret[XLEN-1:0];                                   // minstret / instret
                 12'hB82, 12'hC82: begin
                                       if(IS_RV64)
                                           return 0;
@@ -710,7 +759,7 @@ package riscv_iss_pkg;
                     mstatus_sum = v[18];
                     mstatus_mxr = v[19];
                 end
-                12'h302: medeleg = v[19:0] & 20'h8_B3FF;                                // 0-9, 12, 13, 15, 19
+                12'h302: medeleg = v[19:0] & 20'h8_B3FE;                                // 1-9, 12, 13, 15, 19 (Priv §3.1.8)
                 12'h180: begin
                     logic [63:0] w;
                     vm_mode_t m;
@@ -760,13 +809,13 @@ package riscv_iss_pkg;
                 12'h105: stvec = {v[XLEN-1:2], 1'b0, v[0]};
                 12'h106: scounteren = v[2:0];
                 12'h140: sscratch = v;
-                12'h141: sepc = {v[XLEN-1:2], 2'b00};
+                12'h141: sepc = {v[XLEN-1:1], 1'b0};                  // IALIGN = 16 (Priv §3.1.14)
                 12'h142: scause = v;
                 12'h143: stval = v;
                 12'h305: mtvec = {v[XLEN-1:2], 1'b0, v[0]};      // WARL: modes 0/1 only
                 12'h306: mcounteren = v[2:0];
                 12'h340: mscratch = v;
-                12'h341: mepc = {v[XLEN-1:2], 2'b00};            // IALIGN = 32
+                12'h341: mepc = {v[XLEN-1:1], 1'b0};                  // IALIGN = 16 (Priv §3.1.14)
                 12'h342: mcause = v;
                 12'h343: mtval = v;
                 12'hB02: begin
@@ -824,7 +873,7 @@ package riscv_iss_pkg;
             last_trap_to_s = r.to_s;
             if(r.to_s)
             begin
-                sepc = {pc[XLEN-1:2], 2'b00};
+                sepc = {pc[XLEN-1:1], 1'b0};
                 scause = r.cause;
                 stval = r.tval;
                 mstatus_spie = mstatus_sie;
@@ -838,7 +887,7 @@ package riscv_iss_pkg;
             end
             else
             begin
-                mepc = {pc[XLEN-1:2], 2'b00};
+                mepc = {pc[XLEN-1:1], 1'b0};
                 mcause = r.cause;
                 mtval = r.tval;
                 mstatus_mpie = mstatus_mie;
@@ -915,15 +964,6 @@ package riscv_iss_pkg;
             mstatus_mpp = 2'b00;
         endfunction
 
-        // ── FP helper ───────────────────────────────────────────────────────
-        function automatic logic [31:0] fp_op(fpu_operation_t op, round_mode_t rm,
-                                              logic [31:0] a, logic [31:0] b);
-            logic        ov, un, nan, inf, zr, inv;
-            logic [31:0] res;
-            flp_ref_compute(op, rm, a, b, ov, un, nan, inf, zr, inv, res);
-            return res;
-        endfunction
-
         // ── Execute one instruction (or take a pending interrupt) ────────────
         function automatic iss_commit_t step(bit ext, bit tmr, bit sw, xlen_t csr_rdata, logic [63:0] mtime, bit sline = 0);
             iss_commit_t r;
@@ -933,8 +973,12 @@ package riscv_iss_pkg;
             int          rd, rs1, rs2;
             xlen_t       a, b, immI, immS, immB, immU, immJ, res, addr, t, old;
             bit          illegal, minstret_written, write_csr, csr_ok;
-            int          shamt, size, irq, fetch_res, tr;
-            logic [63:0] pa;
+            int          shamt, size, irq, fetch_res, tr, len;
+            logic [63:0] pa, pa_hi;
+            int          lo_size;
+            xlen_t       tv;
+            logic [15:0] parcel, parcel_hi;
+            xlen_t       fault_va;
             logic [11:0] csr;
 
             irq_ext = ext;
@@ -947,10 +991,36 @@ package riscv_iss_pkg;
 
             r = '{default:0};
             r.pc = pc;
-            fetch_res = translate(pc, 4, 2, priv, pa);
-            in = (fetch_res == TR_OK) ? fetch(pa) : 32'h0;
-            r.insn = in;
-            r.next_pc = pc + 4;
+            // Unpriv §27: fetch the first parcel; bits [1:0] == 2'b11 make it a 32-bit instruction
+            // and the second parcel is fetched on its own (Priv §3.1.16: tval is the faulting parcel)
+            fault_va = pc;
+            len = 2;
+            parcel = 16'h0;
+            parcel_hi = 16'h0;
+            fetch_res = translate(pc, 2, 2, priv, pa);
+            if(fetch_res == TR_OK)
+            begin
+                parcel = fetch(pa);
+                if(parcel[1:0] == 2'b11)
+                begin
+                    len = 4;
+                    fault_va = pc + 2;
+                    fetch_res = translate(fault_va, 2, 2, priv, pa);
+                    if(fetch_res == TR_OK)
+                        parcel_hi = fetch(pa);
+                end
+            end
+            if(len == 4)
+                in = {parcel_hi, parcel};
+            else
+                in = rvc_expand(parcel, XLEN);
+            if(fetch_res != TR_OK)
+                r.insn = 32'h0;                     // a faulting fetch carries no instruction
+            else if(len == 4)
+                r.insn = in;
+            else
+                r.insn = 32'(parcel);
+            r.next_pc = pc + xlen_t'(len);
             minstret_written = 0;
 
             // ── Interrupts are taken before the instruction executes ─────────
@@ -962,7 +1032,14 @@ package riscv_iss_pkg;
             end
             if(fetch_res != TR_OK)
             begin
-                take_trap(r, 0, (fetch_res == TR_PAGE) ? 12 : 1, pc);
+                take_trap(r, 0, (fetch_res == TR_PAGE) ? 12 : 1, fault_va);
+                return r;
+            end
+
+            // An all-zero expansion is an illegal 16-bit encoding (Unpriv §27.8)
+            if(in == 32'h0)
+            begin
+                take_trap(r, 0, 2, '0);
                 return r;
             end
 
@@ -991,15 +1068,10 @@ package riscv_iss_pkg;
                                 r.rd_we = 1;
                                 res = pc + immU;
                             end   // AUIPC
-                7'b1101111: begin // JAL
+                7'b1101111: begin                                                   // JAL
                     t = pc + immJ;
-                    if(t[1])
-                    begin
-                        take_trap(r, 0, 0, t);
-                        return r;
-                    end
                     r.rd_we = 1;
-                    res = pc + 4;
+                    res = pc + xlen_t'(len);
                     r.next_pc = t;
                 end
                 7'b1100111: begin                                                   // JALR
@@ -1007,13 +1079,8 @@ package riscv_iss_pkg;
                         illegal = 1;
                     else begin
                         t = (a + immI) & ~xlen_t'(1);
-                        if(t[1])
-                        begin
-                            take_trap(r, 0, 0, t);
-                            return r;
-                        end
                         r.rd_we = 1;
-                        res = pc + 4;
+                        res = pc + xlen_t'(len);
                         r.next_pc = t;
                     end
                 end
@@ -1032,11 +1099,6 @@ package riscv_iss_pkg;
                     if(!illegal && taken)
                     begin
                         t = pc + immB;
-                        if(t[1])
-                        begin
-                            take_trap(r, 0, 0, t);
-                            return r;
-                        end
                         r.next_pc = t;
                     end
                 end
@@ -1061,18 +1123,13 @@ package riscv_iss_pkg;
                     endcase
                     if(!illegal)
                     begin
-                        if((addr & xlen_t'(size - 1)) != 0)
-                        begin
-                            take_trap(r, 0, 4, addr);
-                            return r;
-                        end
-                        tr = translate(addr, size, 0, data_mode(), pa);
+                        tr = translate_data(addr, size, 0, data_mode(), pa, pa_hi, lo_size, tv);
                         if(tr != TR_OK)
                         begin
-                            take_trap(r, 0, (tr == TR_PAGE) ? 13 : 5, addr);
+                            take_trap(r, 0, (tr == TR_PAGE) ? 13 : 5, tv);
                             return r;
                         end
-                        res = load(pa, size);
+                        res = load_parts(pa, pa_hi, lo_size, size);
                         if(f3 == 3'b000)
                             res = sext(res, 8);
                         else if(f3 == 3'b001)
@@ -1098,22 +1155,17 @@ package riscv_iss_pkg;
                     endcase
                     if(!illegal)
                     begin
-                        if((addr & xlen_t'(size - 1)) != 0)
-                        begin
-                            take_trap(r, 0, 6, addr);
-                            return r;
-                        end
-                        tr = translate(addr, size, 1, data_mode(), pa);
+                        tr = translate_data(addr, size, 1, data_mode(), pa, pa_hi, lo_size, tv);
                         if(tr != TR_OK)
                         begin
-                            take_trap(r, 0, (tr == TR_PAGE) ? 15 : 7, addr);
+                            take_trap(r, 0, (tr == TR_PAGE) ? 15 : 7, tv);
                             return r;
                         end
                         r.st_we = 1;
                         r.st_addr = addr;
                         r.st_size = size;
                         r.st_data = (size == XLEN/8) ? b : (b & ((xlen_t'(1) << (8*size)) - 1));
-                        store(pa, size, b);
+                        store_parts(pa, pa_hi, lo_size, size, b);
                     end
                 end
                 7'b0010011: begin                                                   // OP-IMM
@@ -1295,7 +1347,43 @@ package riscv_iss_pkg;
                         end
                     end
                 end
-                7'b1010011: begin                                                 // OP-FP (single)
+                7'b0000111: begin                                                   // FLW
+                    illegal = (mstatus_fs == 2'b00) || (f3 != 3'b010);   // FS Off (Priv §3.1.6.7); FLD needs D
+                    if(!illegal)
+                    begin
+                        addr = a + immI;
+                        tr = translate_data(addr, 4, 0, data_mode(), pa, pa_hi, lo_size, tv);
+                        if(tr != TR_OK)
+                        begin
+                            take_trap(r, 0, (tr == TR_PAGE) ? 13 : 5, tv);
+                            return r;
+                        end
+                        f[rd] = load_parts(pa, pa_hi, lo_size, 4);
+                        r.frd_we = 1;
+                        r.frd = rd;
+                        r.frd_val = f[rd];
+                        mstatus_fs = 2'b11;
+                    end
+                end
+                7'b0100111: begin                                                   // FSW
+                    illegal = (mstatus_fs == 2'b00) || (f3 != 3'b010);
+                    if(!illegal)
+                    begin
+                        addr = a + immS;
+                        tr = translate_data(addr, 4, 1, data_mode(), pa, pa_hi, lo_size, tv);
+                        if(tr != TR_OK)
+                        begin
+                            take_trap(r, 0, (tr == TR_PAGE) ? 15 : 7, tv);
+                            return r;
+                        end
+                        r.st_we = 1;
+                        r.st_addr = addr;
+                        r.st_size = 4;
+                        r.st_data = xlen_t'(f[rs2]);
+                        store_parts(pa, pa_hi, lo_size, 4, xlen_t'(f[rs2]));
+                    end
+                end
+                7'b1010011, 7'b1000011, 7'b1000111, 7'b1001011, 7'b1001111: begin   // OP-FP, FMADD..FNMADD (single)
                     illegal = (mstatus_fs == 2'b00) || !fp_execute(in, r, res);   // FS Off
                 end
                 default: illegal = 1;
@@ -1323,11 +1411,11 @@ package riscv_iss_pkg;
         endfunction
 
         // ── A extension: LR / SC / AMO*. Returns 0 for an illegal encoding;
-        //    a misaligned address takes the trap in r (r.trap = 1) ───────────
+        //    a misaligned address takes the access-fault trap in r (r.trap = 1) ───────────
         function automatic bit amo_execute(logic [31:0] in, ref iss_commit_t r, ref xlen_t res);
-            logic [4:0] f5;
-            logic [2:0] f3;
-            int         rs1, rs2, size, tr;
+            logic [4:0]  f5;
+            logic [2:0]  f3;
+            int          rs1, rs2, size, tr;
             xlen_t       addr, src, mval, wval;
             logic [63:0] pa;
 
@@ -1350,7 +1438,7 @@ package riscv_iss_pkg;
             addr = x[rs1];
             if((addr & xlen_t'(size - 1)) != 0)
             begin
-                take_trap(r, 0, (f5 == 5'b00010) ? 4 : 6, addr);       // LR: load, SC/AMO: store
+                take_trap(r, 0, (f5 == 5'b00010) ? 5 : 7, addr);       // LR: load, SC/AMO: store access fault (Unpriv §13.2, §13.4)
                 return 1;
             end
             tr = translate(addr, size, int'(f5 != 5'b00010), data_mode(), pa, 1'b1);
@@ -1391,13 +1479,13 @@ package riscv_iss_pkg;
                     res_valid = 0;
                     return 1;
                 end
-                5'b00001: wval = src;                                         // AMOSWAP
-                5'b00000: wval = mval + src;                                  // AMOADD
-                5'b00100: wval = mval ^ src;                                  // AMOXOR
-                5'b01100: wval = mval & src;                                  // AMOAND
-                5'b01000: wval = mval | src;                                  // AMOOR
-                5'b10000: wval = ($signed(mval) < $signed(src)) ? mval : src; // AMOMIN
-                5'b10100: wval = ($signed(mval) > $signed(src)) ? mval : src; // AMOMAX
+                5'b00001: wval = src;                                 // AMOSWAP
+                5'b00000: wval = mval + src;                          // AMOADD
+                5'b00100: wval = mval ^ src;                          // AMOXOR
+                5'b01100: wval = mval & src;                          // AMOAND
+                5'b01000: wval = mval | src;                          // AMOOR
+                5'b10000: wval = ($signed(mval) < $signed(src)) ? mval : src;   // AMOMIN
+                5'b10100: wval = ($signed(mval) > $signed(src)) ? mval : src;   // AMOMAX
                 5'b11000: wval = (size == 4) ? ((mval[31:0] < src[31:0]) ? mval : src)
                                              : ((mval < src) ? mval : src);    // AMOMINU
                 default:  wval = (size == 4) ? ((mval[31:0] > src[31:0]) ? mval : src)
@@ -1478,9 +1566,11 @@ package riscv_iss_pkg;
             logic [6:0]  f7;
             logic [2:0]  f3;
             int          rd, rs1, rs2;
-            logic [31:0] fa, fb, v;
+            logic [31:0] fa, fb, fc, v;
+            logic [63:0] ires;
+            fflags_t     ff;
             round_mode_t rm;
-            bit          uses_rm, to_fp;
+            bit          uses_rm, to_fp, fma;
             fpu_operation_t fop;
 
             f7 = in[31:25];
@@ -1490,9 +1580,25 @@ package riscv_iss_pkg;
             rs2 = in[24:20];
             fa = f[rs1];
             fb = f[rs2];
+            fc = f[in[31:27]];
             uses_rm = 0;
             to_fp = 0;
+            fma = (in[6:4] == 3'b100);                  // FMADD, FMSUB, FNMSUB, FNMADD
             fop = NOOPERATION;
+            if(fma)
+            begin
+                if(in[26:25] != 2'b00)
+                    return 0;                           // fmt S only
+                uses_rm = 1;
+                to_fp = 1;
+                case(in[3:2])
+                    2'b00:   fop = FMADD_S;
+                    2'b01:   fop = FMSUB_S;
+                    2'b10:   fop = FNMSUB_S;
+                    default: fop = FNMADD_S;
+                endcase
+            end
+            else
             case(f7)
                 7'b0000000: begin
                                 fop = FADD_S;
@@ -1540,6 +1646,8 @@ package riscv_iss_pkg;
                     uses_rm = 1;
                     case(rs2) 0: fop = FCVT_W_S;
                     1: fop = FCVT_WU_S;
+                    2: fop = FCVT_L_S;
+                    3: fop = FCVT_LU_S;
                     default: return 0;
                     endcase
                 end
@@ -1563,42 +1671,52 @@ package riscv_iss_pkg;
                     to_fp = 1;
                     case(rs2) 0: fop = FCVT_S_W;
                     1: fop = FCVT_S_WU;
+                    2: fop = FCVT_S_L;
+                    3: fop = FCVT_S_LU;
                     default: return 0;
                     endcase
-                    fa = x[rs1][31:0];
                 end
                 7'b1111000: begin
                     if(rs2 != 0 || f3 != 0)
                         return 0;
                     to_fp = 1;
                     fop = FMV_S_X;
-                    fa = x[rs1][31:0];
                 end
                 default: return 0;
             endcase
+
+            // RV64-only conversions (Unpriv §20.7)
+            if(!IS_RV64 && fop inside {FCVT_L_S, FCVT_LU_S, FCVT_S_L, FCVT_S_LU})
+                return 0;
 
             rm = round_mode_t'(f3);
             if(uses_rm)
             begin
                 if(f3 == 3'b101 || f3 == 3'b110)
-                    return 0;   // reserved rm
+                    return 0;   // reserved static rm (Unpriv §20.2)
                 if(f3 == 3'b111)
+                begin
+                    if(frm > 3'b100)
+                        return 0;   // reserved dynamic rm (Unpriv §20.2)
                     rm = round_mode_t'(frm);   // DYN
+                end
             end
-            v = fp_op(fop, rm, fa, fb);
+            flp_ref_compute(fop, rm, fa, fb, fc, 64'(x[rs1]), ff, v, ires);
+            fflags = fflags | 5'(ff);                   // Unpriv §20.2 accrual
             if(to_fp)
             begin
                 r.frd_we = 1;
                 r.frd = rd;
                 r.frd_val = v;
                 f[rd] = v;
-                mstatus_fs = 2'b11;
             end
             else
             begin
                 r.rd_we = 1;
-                res = sext32(v);
+                res = xlen_t'(ires);
             end
+            if(to_fp || (ff != '0))
+                mstatus_fs = 2'b11;                     // Priv §3.1.6.7
             return 1;
         endfunction
 

@@ -24,164 +24,170 @@ import shared_pkg::*;
 
 module execute_stage
 #(
-    parameter int   DATA_WIDTH            = 32,     // XLEN
-    parameter int   ADDR_WIDTH            = 32,     // Physical address width
-    parameter int   ALU_SUB_CONTROL_WIDTH = 2,
-    parameter int   STAGES                = 4,
-    parameter flp_t PRECISION             = SINGLE, // FPU precision
-    parameter int   PMP_COUNT             = 16,     // PMP entries
-    parameter int   PMPADDR_W             = 32,     // pmpaddr width: 32 / 54
-    parameter int   ASID_W                = 9,      // ASIDMAX: 9 / 16
-    parameter int   PPN_W                 = 22,     // satp.PPN bits: 22 / 44
-    parameter int   VPN_W                 = 20      // widest VPN: 20 / 45
+    parameter int DATA_WIDTH = 32,   // XLEN
+    parameter int ADDR_WIDTH = 32,   // Physical address width
+    parameter int ALU_SUB_CONTROL_WIDTH = 2,
+    parameter int STAGES = 4,
+    parameter flp_t PRECISION = SINGLE,   // FPU precision
+    parameter int PMP_COUNT = 16,   // PMP entries
+    parameter int PMPADDR_W = 32,   // pmpaddr width: 32 / 54
+    parameter int ASID_W    = 9,   // ASIDMAX: 9 / 16
+    parameter int PPN_W     = 22,   // satp.PPN bits: 22 / 44
+    parameter int VPN_W     = 20    // widest VPN: 20 / 45
 )
 (
     // ─── Clock and reset ───────────────────────────────────────────────────────
-    input                                                         clk,
-    input                                                         rst,
+    input clk,
+    input rst,
 
     // ── EX/MEM register inputs ────────────────────────────────────────────────
-    input                                                         ValidE,               // ID/EX holds a real instruction
-    input                                                         FetchExcE,            // ID/EX holds a fetch access fault
-    input  exc_cause_t                                            FetchExcCauseE,       // Cause of that fault
-    input                                                         DataExcM,             // M instruction takes a data access fault
-    input  exc_cause_t                                            DataExcCauseM,        // Cause of that fault
-    input  signed           [DATA_WIDTH-1:0]                      RD1E,                 // GPR rs1 value
-    input  signed           [DATA_WIDTH-1:0]                      RD2E,                 // GPR rs2 value
-    input  signed           [DATA_WIDTH-1:0]                      SignImmE,             // Sign-extended immediate
-    input                   [DATA_WIDTH-1:0]                      PCPlus4E,             // PC+4 from decode
-    input                   [DATA_WIDTH-1:0]                      PCBranchE,            // PC + immediate from decode
-    input  alu_operation_t                                        ALUControlE,          // ALU operation select
-    input  logic            [2:0]                                 funct3E,              // funct3 field
-    input                                                         BranchE,              // Branch instruction flag
-    input                                                         JumpE,                // Jump instruction flag
-    input                                                         JalrE,                // Jump target from rs1 (JALR)
-    input                                                         AuipcE,               // ALU operand A is the PC
-    input                                                         WordOpE,              // RV64 32-bit operation
-    input                                                         AmoE,                 // A extension instruction
-    input  amo_op_t                                               AmoOpE,               // A extension operation
+    input ValidE,                              // ID/EX holds a real instruction
+    input FetchExcE,                           // ID/EX holds a fetch access fault
+    input exc_cause_t FetchExcCauseE,          // Cause of that fault
+    input FetchExcHiE,                         // ... on the second parcel (tval = PC + 2)
+    input IsCompressedE,                       // The EX instruction is 16 bits long
+    input DataExcM,                            // M instruction takes a data access fault
+    input exc_cause_t DataExcCauseM,           // Cause of that fault
+    input [DATA_WIDTH-1:0] DataTvalM,          // Its faulting address
+    input signed [DATA_WIDTH-1:0] RD1E,        // GPR rs1 value
+    input signed [DATA_WIDTH-1:0] RD2E,        // GPR rs2 value
+    input signed [DATA_WIDTH-1:0] SignImmE,    // Sign-extended immediate
+    input [DATA_WIDTH-1:0] PCPlus4E,           // Next sequential PC from decode
+    input [DATA_WIDTH-1:0] PCBranchE,          // PC + immediate from decode
+    input alu_operation_t ALUControlE,         // ALU operation select
+    input logic [2:0] funct3E,                 // funct3 field
+    input BranchE,                             // Branch instruction flag
+    input JumpE,                               // Jump instruction flag
+    input JalrE,                               // Jump target from rs1 (JALR)
+    input AuipcE,                              // ALU operand A is the PC
+    input WordOpE,                             // RV64 32-bit operation
+    input AmoE,                                // A extension instruction
+    input amo_op_t AmoOpE,                     // A extension operation
 
     // ── Forwarding inputs ─────────────────────────────────────────────────────
-    input                   [2:0]                                 ForwardAE,            // Forward select for operand A
-    input                   [2:0]                                 ForwardBE,            // Forward select for operand B
-    input  signed           [DATA_WIDTH-1:0]                      ResultW,              // Write-back result
+    input [2:0] ForwardAE,                     // Forward select for operand A
+    input [2:0] ForwardBE,                     // Forward select for operand B
+    input signed [DATA_WIDTH-1:0] ResultW,     // Write-back result
 
     // ── Register file interface ───────────────────────────────────────────────
-    input  gpr_t                                                  Rs1E,                 // Source register 1 index
-    input  gpr_t                                                  RdE,                  // Destination register index
-    input                                                         RegWriteE,            // Register write enable
+    input gpr_t Rs1E,                          // Source register 1 index
+    input gpr_t RdE,                           // Destination register index
+    input RegWriteE,                          // Register write enable
 
     // ── CSR interface ─────────────────────────────────────────────────────────
-    input                                                         CsrAccessE,           // CSR access enable
-    input  csr_t                                                  CsrOperationE,        // CSR operation type
-    input  csr_index_t                                            CsrIndexE,            // CSR register address
-    input                                                         TimerInterrupt,       // Timer interrupt pending
-    input                                                         ExternalInterrupt,    // External interrupt pending
-    input                                                         SoftwareInterrupt,    // Software interrupt pending
-    input                                                         SExternalInterrupt,   // Supervisor external interrupt pending
-    input                   [63:0]                                MTime,                // Machine timer (time/timeh)
+    input CsrAccessE,                          // CSR access enable
+    input csr_t CsrOperationE,                 // CSR operation type
+    input csr_index_t CsrIndexE,              // CSR register address
+    input TimerInterrupt,                     // Timer interrupt pending
+    input ExternalInterrupt,                   // External interrupt pending
+    input SoftwareInterrupt,                  // Software interrupt pending
+    input SExternalInterrupt,                 // Supervisor external interrupt pending
+    input [63:0] MTime,                       // Machine timer (time/timeh)
 
     // ── Control signals ───────────────────────────────────────────────────────
-    input  selector_t                                             SelectorE,            // Write-back data select
-    input                                                         ALUSrcE,              // ALU operand B select
-    input                                                         MemWriteE,            // Memory write enable
-    input                                                         MemReadE,             // Memory read enable
+    input selector_t SelectorE,                // Write-back data select
+    input ALUSrcE,                            // ALU operand B select
+    input MemWriteE,                          // Memory write enable
+    input MemReadE,                           // Memory read enable
 
     // ── Pipeline control from hazard unit ────────────────────────────────────
-    input                                                         StallE,               // EX holds its instruction
-    input                                                         StallM,               // Hold EX/MEM
-    input                                                         FlushM,               // Load a bubble into EX/MEM
+    input StallE,                             // EX holds its instruction
+    input StallM,                             // Hold EX/MEM
+    input FlushM,                             // Load a bubble into EX/MEM
 
     // ── Special instructions ─────────────────────────────────────────────────
-    input                                                         MRetE,                // MRET instruction flag
-    input                                                         SRetE,                // SRET instruction flag
-    input                                                         FenceIE,              // Instruction-fetch fence in EX
-    input                                                         EcallE,               // ECALL instruction flag
-    input                                                         EbreakE,              // EBREAK instruction flag
-    input                                                         WfiE,                 // WFI instruction flag
-    input                                                         SFenceVmaE,           // SFENCE.VMA instruction flag
-    input                                                         IllegaleInstructionE, // Illegal instruction flag
+    input MRetE,                               // MRET instruction flag
+    input SRetE,                               // SRET instruction flag
+    input FenceIE,                             // Instruction-fetch fence in EX
+    input EcallE,                              // ECALL instruction flag
+    input EbreakE,                             // EBREAK instruction flag
+    input WfiE,                                // WFI instruction flag
+    input SFenceVmaE,                          // SFENCE.VMA instruction flag
+    input IllegaleInstructionE,                // Illegal instruction flag
 
     // ── FPR inputs from decode stage ─────────────────────────────────────────
-    input  fpr_t                                                  RdFE,                 // FPR destination index
-    input                   [(PRECISION == SINGLE ? 32 : 64)-1:0] RD1FE,                // FPR rs1 value
-    input                   [(PRECISION == SINGLE ? 32 : 64)-1:0] RD2FE,                // FPR rs2 value
-    input  fpu_operation_t                                        FPUControlE,          // FPU operation type
-    input  round_mode_t                                           RoundModeE,           // Rounding mode
-    input                                                         FPURegWriteE,         // FPR write enable
-    input                                                         FPUValidE,            // Valid FPU operation
-    input  move_operation_t                                       MoveOperationE,       // FPU move operation type
-    input  fpr_t                                                  Rs1FE,                // FPR source register 1 index
-    input  fpr_t                                                  Rs2FE,                // FPR source register 2 index
+    input fpr_t RdFE,                          // FPR destination index
+    input [(PRECISION == SINGLE ? 32 : 64)-1:0] RD1FE,              // FPR rs1 value
+    input [(PRECISION == SINGLE ? 32 : 64)-1:0] RD2FE,              // FPR rs2 value
+    input [(PRECISION == SINGLE ? 32 : 64)-1:0] RD3FE,              // FPR rs3 value
+    input FpLoadE,                             // FLW
+    input FpStoreE,                            // FSW
+    input fpu_operation_t FPUControlE,         // FPU operation type
+    input round_mode_t RoundModeE,             // Rounding mode
+    input FPURegWriteE,                        // FPR write enable
+    input FPUValidE,                          // Valid FPU operation
+    input move_operation_t MoveOperationE,    // FPU move operation type
+    input fpr_t Rs1FE,                         // FPR source register 1 index
+    input fpr_t Rs2FE,                         // FPR source register 2 index
 
     // ── FPU forwarding inputs ────────────────────────────────────────────────
-    input  logic            [(PRECISION == SINGLE ? 32 : 64)-1:0] FPUOutW,              // FPU write-back result
-    input  logic            [1:0]                                 ForwardFloatingAE,    // FPU forward select A
-    input  logic            [1:0]                                 ForwardFloatingBE,    // FPU forward select B
+    input logic [(PRECISION == SINGLE ? 32 : 64)-1:0] FPUOutW,       // FPU write-back result
+    input logic [1:0] ForwardFloatingAE,      // FPU forward select A
+    input logic [1:0] ForwardFloatingBE,      // FPU forward select B
+    input logic [1:0] ForwardFloatingCE,      // FPU forward select C (rs3)
 
     // ── Outputs to memory stage ─────────────────────────────────────────────
-    output logic                                                  ValidM,               // EX/MEM holds a real instruction
-    output logic                                                  FenceIM,              // Instruction-fetch fence in MEM
-    output logic                                                  FenceIStartE,         // Accepted fence squashes younger instructions
-    output logic signed     [DATA_WIDTH-1:0]                      ALUOutM,              // ALU result
-    output logic signed     [DATA_WIDTH-1:0]                      WriteDataM,           // Data to store
-    output gpr_t                                                  RdM,                  // Destination register
-    output logic                                                  PCSrcE,               // Taken branch/jump redirect
-    output logic            [DATA_WIDTH-1:0]                      PCTargetE,            // Branch/jump target
-    output logic                                                  RegWriteM,            // Register write enable
-    output logic            [DATA_WIDTH-1:0]                      PCPlus4M,             // PC+4 to next stage
-    output selector_t                                             SelectorM,            // Write-back select
-    output logic            [2:0]                                 funct3M,              // funct3 to memory
-    output logic            [DATA_WIDTH-1:0]                      CsrOutM,              // CSR read data
-    output logic                                                  MemWriteM,            // Memory write enable
-    output logic                                                  MemReadM,             // Memory read enable
-    output logic                                                  AmoM,                 // A extension instruction
-    output amo_op_t                                               AmoOpM,               // A extension operation
+    output logic ValidM,                              // EX/MEM holds a real instruction
+    output logic FenceIM,                             // Instruction-fetch fence in MEM
+    output logic FenceIStartE,                        // Accepted fence squashes younger instructions
+    output logic signed [DATA_WIDTH-1:0] ALUOutM,      // ALU result
+    output logic signed [DATA_WIDTH-1:0] WriteDataM,   // Data to store
+    output gpr_t RdM,                                 // Destination register
+    output logic PCSrcE,                              // Taken branch/jump redirect
+    output logic [DATA_WIDTH-1:0] PCTargetE,          // Branch/jump target
+    output logic RegWriteM,                          // Register write enable
+    output logic [DATA_WIDTH-1:0] PCPlus4M,          // Next sequential PC to next stage
+    output logic IsCompressedM,                      // The M instruction is 16 bits long
+    output selector_t SelectorM,                     // Write-back select
+    output logic [2:0] funct3M,                      // funct3 to memory
+    output logic [DATA_WIDTH-1:0] CsrOutM,           // CSR read data
+    output logic MemWriteM,                          // Memory write enable
+    output logic MemReadM,                           // Memory read enable
+    output logic AmoM,                               // A extension instruction
+    output amo_op_t AmoOpM,                          // A extension operation
 
     // ── Trap and CSR outputs ────────────────────────────────────────────────
-    output logic                                                  TrapIsSet,            // Trap/MRET redirect this cycle
-    output logic                                                  TrapTakenM,           // Squash the trapping M instruction
-    output logic                                                  TrapPendingM,         // Suppress its memory side effects before commit
-    output logic                                                  SerializeM,           // Refetch after a committed CSR instruction, WFI or SFENCE.VMA
-    output logic            [DATA_WIDTH-1:0]                      CsrOutPC,             // Trap vector or mepc
+    output logic TrapIsSet,                         // Trap/MRET redirect this cycle
+    output logic TrapTakenM,                        // Squash the trapping M instruction
+    output logic TrapPendingM,                      // Suppress its memory side effects before commit
+    output logic SerializeM,                         // Refetch after a committed CSR instruction, WFI or SFENCE.VMA
+    output logic [DATA_WIDTH-1:0] CsrOutPC,          // Trap vector or mepc
 
     // ── FPU outputs to memory stage ─────────────────────────────────────────
-    output fpr_t                                                  RdFM,                 // FPR destination
-    output logic                                                  OverflowM,            // Floating-point overflow
-    output logic                                                  UnderflowM,           // Floating-point underflow
-    output logic                                                  NaNM,                 // Not-a-Number flag
-    output logic                                                  InfM,                 // Infinity flag
-    output logic                                                  ZeroM,                // Zero result flag
-    output logic                                                  InvalidDivM,          // Invalid division flag
-    output logic            [(PRECISION == SINGLE ? 32 : 64)-1:0] FPUOutM,              // FPU result
-    output logic                                                  FPURegWriteM,         // FPR write enable
-    output move_operation_t                                       MoveOperationM,       // FPU move operation
-    output logic                                                  FPUBusyE,             // FPU busy flag
-    output logic                                                  FPUDoneE,             // FPU result valid this cycle
-    output logic                                                  DivWaitE,             // Divide in EX, result not ready
-    output priv_mode_t                                            PrivMode,
-    output priv_mode_t                                            DataMode,
-    output logic            [7:0]                                 PmpCfg               [PMP_COUNT],
-    output logic            [PMPADDR_W-1:0]                       PmpAddr              [PMP_COUNT],
-    output vm_mode_t                                              SatpMode,             // satp.MODE
-    output logic            [ASID_W-1:0]                          SatpAsid,             // satp.ASID
-    output logic            [PPN_W-1:0]                           SatpPpn,              // satp.PPN
-    output logic                                                  MStatusSUM,           // mstatus.SUM
-    output logic                                                  MStatusMXR,           // mstatus.MXR
-    output logic                                                  TLBFlush,             // Flush both TLBs (SFENCE.VMA or satp MODE change)
-    output logic                                                  TLBFlushAnyVA,        // ... every address
-    output logic                                                  TLBFlushAnyAsid,      // ... every ASID, global pages too
-    output logic            [VPN_W-1:0]                           TLBFlushVPN,          // ... else this page (SFENCE.VMA rs1 >> 12)
-    output logic            [ASID_W-1:0]                          TLBFlushAsid,         // ... else this ASID (SFENCE.VMA rs2)
-    output logic                                                  WfiStallE             // Hold EX after WFI until an interrupt is pending
+    output fpr_t RdFM,                              // FPR destination
+    output fflags_t FpFlagsM,                       // Exception flags of the FP instruction in MEM
+    output logic FpLoadM,                           // FLW in MEM
+    output logic [(PRECISION == SINGLE ? 32 : 64)-1:0] FPUOutM,           // FPU result
+    output logic FPURegWriteM,                     // FPR write enable
+    output move_operation_t MoveOperationM,         // FPU move operation
+    output logic FPUBusyE,                          // FPU busy flag
+    output logic FPUDoneE,                          // FPU result valid this cycle
+    output logic DivWaitE,                          // Divide in EX, result not ready
+    output priv_mode_t PrivMode,
+    output priv_mode_t DataMode,
+    output logic [7:0] PmpCfg [PMP_COUNT],
+    output logic [PMPADDR_W-1:0] PmpAddr [PMP_COUNT],
+    output vm_mode_t SatpMode,                      // satp.MODE
+    output logic [ASID_W-1:0] SatpAsid,         // satp.ASID
+    output logic [PPN_W-1:0] SatpPpn,           // satp.PPN
+    output logic MStatusSUM,                        // mstatus.SUM
+    output logic MStatusMXR,                        // mstatus.MXR
+    output logic TLBFlush,                          // Flush both TLBs (SFENCE.VMA or satp MODE change)
+    output logic TLBFlushAnyVA,                     // ... every address
+    output logic TLBFlushAnyAsid,                   // ... every ASID, global pages too
+    output logic [VPN_W-1:0] TLBFlushVPN,       // ... else this page (SFENCE.VMA rs1 >> 12)
+    output logic [ASID_W-1:0] TLBFlushAsid,     // ... else this ASID (SFENCE.VMA rs2)
+    output logic WfiStallE,                         // Hold EX after WFI until an interrupt is pending
+    output logic FsOff,                             // mstatus.FS = Off
+    output logic [2:0] Frm                          // fcsr.frm, for the decoder's reserved-rounding-mode check
 );
 
 
-    localparam int FLP_WIDTH = (PRECISION == SINGLE) ? 32 : 64; // FLEN
-    localparam bit IS_RV64   = (DATA_WIDTH == 64);
+    localparam int FLP_WIDTH = (PRECISION == SINGLE) ? 32 : 64;   // FLEN
+    localparam bit IS_RV64 = (DATA_WIDTH == 64);
     localparam int LOG_WIDTH = $clog2(DATA_WIDTH);
 
-    logic signed [DATA_WIDTH:0]   ALUOutE;
+    logic signed [DATA_WIDTH:0] ALUOutE;
     logic signed [DATA_WIDTH-1:0] SrcAE;              // Forwarded rs1
     logic signed [DATA_WIDTH-1:0] SrcAALUE;           // ALU operand A (rs1, PC or word-conditioned)
     logic signed [DATA_WIDTH-1:0] SrcBE;              // Selected operand B
@@ -189,33 +195,36 @@ module execute_stage
     logic signed [DATA_WIDTH-1:0] WriteDataE;         // Forwarded rs2
     logic signed [DATA_WIDTH-1:0] ResultE;            // Integer result of the instruction
     logic signed [DATA_WIDTH-1:0] ResultM;            // Value the M instruction will write
-    logic                         branch_true;
-    logic                         TakenE;             // Branch/jump is taken
-    logic                         AdvanceE;           // EX instruction advances this cycle
-    logic                         ExcValidE, ExcValidM;
+    logic branch_true;
+    logic TakenE;                                     // Branch/jump is taken
+    logic AdvanceE;                                   // EX instruction advances this cycle
+    logic ExcValidE, ExcValidM;
     exc_cause_t ExcCauseE, ExcCauseM;
     logic [DATA_WIDTH-1:0] ExcTvalE, ExcTvalM;
-    logic                  CsrAccessM, MRetM, SRetM, WfiM, SFenceVmaM, FpOpM;
+    logic CsrAccessM, MRetM, SRetM, WfiM, SFenceVmaM;
     csr_t CsrOperationM;
     csr_index_t CsrIndexM;
     gpr_t Rs1M;
     logic [DATA_WIDTH-1:0] CsrInM;
-    logic                  ExternalInterruptM, TimerInterruptM, SoftwareInterruptM, SExternalInterruptM;
-    logic                  IrqPendingM;
-    logic [63:0]           MTimeM;                    // MTime latched with the interrupt lines
-    logic [FLP_WIDTH-1:0]  FPUInAE,FPUInBE, FPUInAETemp;
-    logic [FLP_WIDTH-1:0]  FPUResultE;
-    logic                  FPUOverflowE, FPUUnderflowE, FPUNaNE, FPUInfE, FPUZeroE, FPUInvalidDivE;
-    logic [FLP_WIDTH-1:0]  HeldFPUOutW;
-    logic                  UseHeldFpAE, UseHeldFpBE;
+    logic ExternalInterruptM, TimerInterruptM, SoftwareInterruptM, SExternalInterruptM;
+    logic IrqPendingM;
+    logic [63:0] MTimeM;                      // MTime latched with the interrupt lines
+    logic [FLP_WIDTH-1:0] FPUInAE,FPUInBE, FPUInAETemp, FPUInCE;
+    logic [FLP_WIDTH-1:0] FPUResultE;
+    logic [DATA_WIDTH-1:0] FPUIntResultE;             // GPR result of the FP instruction
+    fflags_t FPUFlagsE;
+    logic [FLP_WIDTH-1:0] HeldFPUOutW;
+    logic UseHeldFpAE, UseHeldFpBE, UseHeldFpCE;
     logic [DATA_WIDTH-1:0] PCE;
+    logic [DATA_WIDTH-1:0] PCM;                      // PC of the M instruction (CSR trap PC)
     logic [DATA_WIDTH-1:0] AddressE;                  // Load/store address
-    logic                  DivE;                      // Valid divide/remainder in EX
-    logic                  DivDoneE;                  // Divider result valid
+    logic DivE;                                       // Valid divide/remainder in EX
+    logic DivDoneE;                                   // Divider result valid
     logic [DATA_WIDTH-1:0] QuotientE, RemainderE;     // Divider results
     round_mode_t DynRoundMode,ActualRoundMode;
 
     logic [FLP_WIDTH-1:0] FPUInBSelE;                 // FPU operand B after held-result select
+    logic [FLP_WIDTH-1:0] FPUInCSelE;                 // FPU operand C after held-result select
 
     always_comb
     begin
@@ -223,6 +232,10 @@ module execute_stage
             FPUInBSelE = HeldFPUOutW;
         else
             FPUInBSelE = FPUInBE;
+        if(UseHeldFpCE)
+            FPUInCSelE = HeldFPUOutW;
+        else
+            FPUInCSelE = FPUInCE;
     end
 
     risc_alu #(.DATA_WIDTH(DATA_WIDTH)) ALU
@@ -237,7 +250,7 @@ module execute_stage
 
     // The FPU is a blocking EX-stage unit: an FP instruction stays in EX
     // (the hazard unit stalls it) until done, then moves on with its result.
-    risc_fpu #(.PRECISION(PRECISION),.STAGES(STAGES)) FPU
+    risc_fpu #(.PRECISION(PRECISION),.STAGES(STAGES),.DATA_WIDTH(DATA_WIDTH)) FPU
     (
         .clk(clk),
         .rst(rst),
@@ -245,23 +258,15 @@ module execute_stage
         .hold(StallE),                // A freeze in the done cycle keeps the result
         .InA(FPUInAE),
         .InB(FPUInBSelE),
+        .InC(FPUInCSelE),
+        .IntA(SrcAE),
         .round_mode(ActualRoundMode),
         .operation(FPUControlE),
-        .Overflow(FPUOverflowE),
-        .Underflow(FPUUnderflowE),
-        .RdF(RdFE),
-        .NaN(FPUNaNE),
-        .Inf(FPUInfE),
-        .Zero(FPUZeroE),
-        .InvalidDiv(FPUInvalidDivE),
-        .Result(FPUResultE),
         .busy(FPUBusyE),
         .done(FPUDoneE),
-        .RdFOut(),
-        .RegWriteOut(),
-        .RegWrite(FPURegWriteE),
-        .MoveOperation(MoveOperationE),
-        .MoveOperationOut()
+        .Fflags(FPUFlagsE),
+        .Result(FPUResultE),
+        .IntResult(FPUIntResultE)
     );
 
     // The divider is a blocking EX-stage unit like the FPU: a divide stays in
@@ -329,6 +334,16 @@ module execute_stage
         .Y(FPUInAETemp)
     );
 
+    risc_mux3 #(.DATA_WIDTH(FLP_WIDTH)) F3
+    (
+        .IN_1(RD3FE),
+        .IN_2(FPUOutW),
+        .IN_3(FPUOutM),
+        .IN_4('0),
+        .sel(ForwardFloatingCE),
+        .Y(FPUInCE)
+    );
+
     risc_mux3 #(.DATA_WIDTH(FLP_WIDTH)) F2
     (
         .IN_1(RD2FE),
@@ -353,7 +368,7 @@ module execute_stage
         else
         begin
             CsrExcCauseM = DataExcCauseM;
-            CsrAddressM = ALUOutM;
+            CsrAddressM = DataTvalM;
         end
     end
 
@@ -370,10 +385,10 @@ module execute_stage
         .Wfi(WfiM),
         .SfenceVma(SFenceVmaM),
         .SfenceAsid(TLBFlushAsid),
-        .FpOp(FpOpM),
-        .FpRegWrite(FpOpM && FPURegWriteM),
+        .FpRegWrite(FPURegWriteM),
+        .FpFlags(FpFlagsM),
         .MTime(MTimeM),
-        .PC(PCPlus4M - DATA_WIDTH'(4)),
+        .PC(PCM),
         .Address(CsrAddressM),
         .CsrAccess(CsrAccessM),
         .Commit(ValidM && !StallM),
@@ -401,7 +416,8 @@ module execute_stage
         .TLBFlush(TLBFlush),
         .TLBFlushAnyVA(TLBFlushAnyVA),
         .TLBFlushAnyAsid(TLBFlushAnyAsid),
-        .WfiStall(WfiStallE)
+        .WfiStall(WfiStallE),
+        .FsOff(FsOff)
     );
 
     always_comb
@@ -436,16 +452,19 @@ module execute_stage
         begin
             UseHeldFpAE <= 1'b0;
             UseHeldFpBE <= 1'b0;
+            UseHeldFpCE <= 1'b0;
             HeldFPUOutW <= '0;
         end
         else
         begin
             UseHeldFpAE <= 1'b0;
             UseHeldFpBE <= 1'b0;
+            UseHeldFpCE <= 1'b0;
             if (ValidM && !StallM && ValidE && FPUValidE && !FPUDoneE && !TrapIsSet && !SerializeM)
             begin
                 UseHeldFpAE <= (ForwardFloatingAE == 2'b01);
                 UseHeldFpBE <= (ForwardFloatingBE == 2'b01);
+                UseHeldFpCE <= (ForwardFloatingCE == 2'b01);
                 HeldFPUOutW <= FPUOutW;
             end
         end
@@ -468,6 +487,7 @@ module execute_stage
             RdM <= zero;
             funct3M <= 0;
             PCPlus4M <= 0;
+            IsCompressedM <= 0;
             ExcValidM <= 0;
             ExcCauseM <= InstrAddrMisaligned;
             ExcTvalM <= '0;
@@ -480,17 +500,12 @@ module execute_stage
             SRetM <= 0;
             WfiM <= 0;
             SFenceVmaM <= 0;
-            FpOpM <= 0;
+            FpLoadM <= 0;
+            FpFlagsM <= '0;
             RdFM <= f0;
             FPUOutM <= 0;
             FPURegWriteM <= 0;
             MoveOperationM <= FPUToFPU;
-            OverflowM <= 0;
-            UnderflowM <= 0;
-            NaNM <= 0;
-            InfM <= 0;
-            ZeroM <= 0;
-            InvalidDivM <= 0;
         end
         else if (FlushM)
         begin
@@ -507,6 +522,7 @@ module execute_stage
             RdM <= zero;
             funct3M <= 0;
             PCPlus4M <= 0;
+            IsCompressedM <= 0;
             ExcValidM <= 0;
             ExcCauseM <= InstrAddrMisaligned;
             ExcTvalM <= '0;
@@ -519,17 +535,12 @@ module execute_stage
             SRetM <= 0;
             WfiM <= 0;
             SFenceVmaM <= 0;
-            FpOpM <= 0;
+            FpLoadM <= 0;
+            FpFlagsM <= '0;
             RdFM <= f0;
             FPUOutM <= 0;
             FPURegWriteM <= 0;
             MoveOperationM <= FPUToFPU;
-            OverflowM <= 0;
-            UnderflowM <= 0;
-            NaNM <= 0;
-            InfM <= 0;
-            ZeroM <= 0;
-            InvalidDivM <= 0;
         end
         else if (!StallM)
         begin
@@ -542,10 +553,14 @@ module execute_stage
             AmoM <= AmoE;
             AmoOpM <= AmoOpE;
             ALUOutM <= ResultE;
-            WriteDataM <= WriteDataE;
+            if(FpStoreE)
+                WriteDataM <= DATA_WIDTH'(FPUInBE);   // FSW data is the forwarded FPR rs2
+            else
+                WriteDataM <= WriteDataE;
             RdM <= RdE;
             funct3M <= funct3E;
             PCPlus4M <= PCPlus4E;
+            IsCompressedM <= IsCompressedE;
             ExcValidM <= ExcValidE;
             ExcCauseM <= ExcCauseE;
             ExcTvalM <= ExcTvalE;
@@ -558,17 +573,14 @@ module execute_stage
             SRetM <= SRetE;
             WfiM <= WfiE;
             SFenceVmaM <= SFenceVmaE;
-            FpOpM <= FPUValidE;
+            FpLoadM <= FpLoadE;
+            FpFlagsM <= '0;
+            if(FPUValidE)
+                FpFlagsM <= FPUFlagsE;
             RdFM <= RdFE;
             FPUOutM <= FPUResultE;
             FPURegWriteM <= FPURegWriteE;
             MoveOperationM <= MoveOperationE;
-            OverflowM <= FPUOverflowE;
-            UnderflowM <= FPUUnderflowE;
-            NaNM <= FPUNaNE;
-            InfM <= FPUInfE;
-            ZeroM <= FPUZeroE;
-            InvalidDivM <= FPUInvalidDivE;
         end
     end
 
@@ -620,7 +632,7 @@ module execute_stage
         if(IS_RV64 && WordOpE)
             ResultE = DATA_WIDTH'(signed'(ResultE[31:0]));
         if(MoveOperationE == FPUToReg)
-            ResultE = DATA_WIDTH'(signed'(FPUResultE[31:0]));
+            ResultE = FPUIntResultE;
         AddressE = ALUOutE[DATA_WIDTH-1:0];
     end
 
@@ -637,7 +649,22 @@ module execute_stage
     // ─── Control flow ─────────────────────────────────────────────────────────
     always_comb
     begin
-        PCE = PCPlus4E - DATA_WIDTH'(4);
+        if (IsCompressedE)
+        begin
+            PCE = PCPlus4E - DATA_WIDTH'(2);
+        end
+        else
+        begin
+            PCE = PCPlus4E - DATA_WIDTH'(4);
+        end
+        if (IsCompressedM)
+        begin
+            PCM = PCPlus4M - DATA_WIDTH'(2);
+        end
+        else
+        begin
+            PCM = PCPlus4M - DATA_WIDTH'(4);
+        end
         if(JalrE)
             PCTargetE = {AddressE[DATA_WIDTH-1:1], 1'b0};
         else
@@ -658,12 +685,14 @@ module execute_stage
         if(FetchExcE)
         begin
             ExcCauseE = FetchExcCauseE;
-            ExcTvalE = PCE;
+            // Priv §3.1.16: the faulting portion of the instruction
+            if(FetchExcHiE)
+                ExcTvalE = PCE + DATA_WIDTH'(2);
+            else
+                ExcTvalE = PCE;
         end
         else if(IllegaleInstructionE)
             ExcCauseE = IllegalInstr;
-        else if(TakenE && PCTargetE[1])
-            ExcTvalE = PCTargetE;
         else if(EbreakE)
             ExcCauseE = Breakpoint;
         else if(EcallE)
@@ -674,19 +703,18 @@ module execute_stage
                 default:        ExcCauseE = EcallM;
             endcase
         end
-        else if(MemReadE || MemWriteE)
+        else if(AmoE)
         begin
-            // AMOs read and write, so a misaligned AMO takes the store exception.
+            // A misaligned LR/SC/AMO takes an access fault (Unpriv §13.2, §13.4: it cannot be
+            // emulated). SC and AMO* write, so they take the store exception; plain loads and
+            // stores succeed misaligned in main memory (Unpriv §2.6).
             if(MemWriteE)
-                ExcCauseE = StoreAddrMisaligned;
+                ExcCauseE = StoreAccessFault;
             else
-                ExcCauseE = LoadAddrMisaligned;
+                ExcCauseE = LoadAccessFault;
             ExcTvalE = AddressE;
             case(load_store_t'(funct3E))
-                HW:      ExcValidE = AddressE[0];
-                HWU:     ExcValidE = !MemWriteE && AddressE[0];
                 W:       ExcValidE = |AddressE[1:0];
-                WU:      ExcValidE = !MemWriteE && (|AddressE[1:0]);
                 D:       ExcValidE = |AddressE[2:0];
                 default: ExcValidE = 1'b0;
             endcase
@@ -701,12 +729,11 @@ module execute_stage
             FPUInAE = HeldFPUOutW;
         else
             FPUInAE = FPUInAETemp;
-        if(MoveOperationE == RegToFPU)
-            FPUInAE = SrcAE[FLP_WIDTH-1:0];
     end
 
     always_comb
     begin
+        Frm = 3'(DynRoundMode);
         ActualRoundMode = RoundModeE;
         if(RoundModeE == DYN)
         begin

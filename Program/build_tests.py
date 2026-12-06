@@ -17,7 +17,7 @@
 #
 # Usage:
 #   python3 build_tests.py --xlen 32 --out <dir> [--riscv-tests <path>]
-#                          [--suites ui um ua uf mi si | --fence-i | --soc [DIR]]
+#                          [--suites ui um ua uf uc mi si | --fence-i | --soc [DIR]]
 # Prints one line per test: "<name> <dir>" when built, "SKIP <name> <reason>"
 # when it does not link (too large for the memories).
 # =============================================================================
@@ -44,10 +44,13 @@ def suite_tests(isa_dir, suite):
     return m.group(1).split() if m else []
 
 
-def build(isa_dir, env_dir, name, source, xlen, out_dir, virt=False):
+def build(isa_dir, env_dir, name, source, xlen, out_dir, virt=False, rvc=False):
     """Compile one test; return (dir, None) or (None, reason).
-    virt: a -v test (virtual-memory env, linked with link_v.ld); env_dir is then the env tree copy."""
-    arch = ["-march=rv32g", "-mabi=ilp32"] if xlen == 32 else ["-march=rv64g", "-mabi=lp64d"]
+    virt: a -v test (virtual-memory env, linked with link_v.ld); env_dir is then the env tree copy.
+    rvc: enable the C extension (the uc suite and c_fetch.S); every other test stays rv{32,64}g."""
+    ext = "c" if rvc else ""
+    abi = "ilp32" if xlen == 32 else "lp64d"
+    arch = [f"-march=rv{xlen}g{ext}", f"-mabi={abi}"]
     tdir = os.path.join(out_dir, name)
     os.makedirs(tdir, exist_ok=True)
     elf = os.path.join(tdir, name)
@@ -124,7 +127,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--riscv-tests", default=os.path.join(REPO, "ThirdParty", "riscv-tests"))
     selection = ap.add_mutually_exclusive_group()
-    selection.add_argument("--suites", nargs="+", default=["ui", "um", "ua", "uf", "mi", "si"])
+    selection.add_argument("--suites", nargs="+", default=["ui", "um", "ua", "uf", "uc", "mi", "si"])
     selection.add_argument("--fence-i", action="store_true", help="build only the two FENCE.I tests")
     selection.add_argument("--soc", nargs="?", const=SOC_TESTS, help="build the SoC directed tests (*.S in DIR)")
     args = ap.parse_args()
@@ -157,10 +160,12 @@ def main():
         suite = f"rv{args.xlen}{s}"
         names = ["fence_i"] if args.fence_i else suite_tests(isa_dir, suite)
         tests.extend((f"{suite}-p-{name}", os.path.join(isa_dir, suite, name + ".S")) for name in names)
-        if virt and s in ("ui", "um", "ua"):
+        if virt and s in ("ui", "um", "ua", "uf", "uc"):
             tests.extend((f"{suite}-v-{name}", os.path.join(isa_dir, suite, name + ".S")) for name in names)
         if s == "ui":
             tests.append((f"{suite}-p-fence_i_smc", os.path.join(COMPLIANCE, "fence_i_smc.S")))
+            tests.append((f"{suite}-p-c_fetch", os.path.join(COMPLIANCE, "c_fetch.S")))
+            tests.append((f"{suite}-p-ma_split", os.path.join(COMPLIANCE, "ma_split.S")))
         if s == "mi":
             tests.append((f"{suite}-p-priv_u_mode", os.path.join(COMPLIANCE, "priv_u_mode.S")))
             tests.append((f"{suite}-p-priv_s_mode", os.path.join(COMPLIANCE, "priv_s_mode.S")))
@@ -168,10 +173,12 @@ def main():
             tests.append((f"{suite}-p-priv_pmp", os.path.join(COMPLIANCE, "priv_pmp.S")))
             tests.append((f"{suite}-p-priv_vm", os.path.join(COMPLIANCE, "priv_vm.S")))
             tests.append((f"{suite}-p-priv_sstc", os.path.join(COMPLIANCE, "priv_sstc.S")))
+            tests.append((f"{suite}-p-f_state", os.path.join(COMPLIANCE, "f_state.S")))
 
     for name, source in tests:
         is_v = "-v-" in name
-        tdir, why = build(isa_dir, envs if is_v else env_dir, name, source, args.xlen, args.out, is_v)
+        is_c = name.startswith(f"rv{args.xlen}uc-") or name.endswith("-p-c_fetch")
+        tdir, why = build(isa_dir, envs if is_v else env_dir, name, source, args.xlen, args.out, is_v, is_c)
         if not tdir and name.endswith(("-p-fence_i", "-p-fence_i_smc")):
             sys.exit(f"{name}: {why}")
         print(f"{name} {tdir}" if tdir else f"SKIP {name} {why}")

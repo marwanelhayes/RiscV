@@ -4,7 +4,7 @@
 // Floating-Point Register (FPR) File for RISC-V processor.
 //
 // Responsibilities:
-//   - Provide dual-ported read access for FPU operands
+//   - Provide triple-ported read access for FPU operands
 //   - Provide single-ported write access for FPU results
 //   - Store 32 floating-point registers (f0-f31)
 //   - f0 is an ordinary register (only x0 is hardwired to zero)
@@ -18,19 +18,21 @@ module fp_reg_file
 )
 (
     // ─── Clock and reset ───────────────────────────────────────────────────────
-    input                         clk,
-    input                         rst,
+    input clk,
+    input rst,
 
     // ─── Read/Write interface ─────────────────────────────────────────────────
-    input  fpr_t                  Rs1,   // Source register 1 index
-    input  fpr_t                  Rs2,   // Source register 2 index
-    input  fpr_t                  Rd,    // Destination register index
-    input        [DATA_WIDTH-1:0] WData, // Write data
-    input                         WE,    // Write enable
+    input fpr_t Rs1,             // Source register 1 index
+    input fpr_t Rs2,             // Source register 2 index
+    input fpr_t Rs3,             // Source register 3 index (fused multiply-add addend)
+    input fpr_t Rd,              // Destination register index
+    input [DATA_WIDTH-1:0] WData,    // Write data
+    input WE,                    // Write enable
 
     // ─── Read data outputs ───────────────────────────────────────────────────
     output logic [DATA_WIDTH-1:0] RD1,   // Read data port 1
-    output logic [DATA_WIDTH-1:0] RD2    // Read data port 2
+    output logic [DATA_WIDTH-1:0] RD2,   // Read data port 2
+    output logic [DATA_WIDTH-1:0] RD3    // Read data port 3
 );
 
     localparam int DEPTH = 2**ADDR_WIDTH;
@@ -44,6 +46,7 @@ module fp_reg_file
     begin
         RD1 = mem[Rs1];    // Read source 1
         RD2 = mem[Rs2];    // Read source 2
+        RD3 = mem[Rs3];    // Read source 3
     end
 
     // ─── Synchronous write on negative edge ─────────────────────────────────

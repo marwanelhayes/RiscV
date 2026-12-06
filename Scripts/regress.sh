@@ -46,7 +46,7 @@ JOBS=${JOBS:-12}
 NSEEDS=3
 SEEDS=""
 XLENS="32 64"
-TOPS="risc_top fetch_top decode_top execute_top mem_top writeback_top hazard_top csr_top flp_top tlb_top ptw_top pmp_top clint_top plic_top uart_top bus_top"
+TOPS="risc_top fetch_top decode_top execute_top mem_top writeback_top hazard_top csr_top flp_top tlb_top ptw_top pmp_top rvc_top clint_top plic_top uart_top bus_top"
 COMPLIANCE=0
 FENCE_I=0
 SOC=0
@@ -67,7 +67,6 @@ if [ -z "$SEEDS" ]; then
     for _ in $(seq "$NSEEDS"); do SEEDS="$SEEDS $(( (RANDOM << 15 | RANDOM) % 1000000 ))"; done
 fi
 
-DPI_DIR=$REPO/Verification/Reference/fpu_dpi
 SPIKE_LIB=$REPO/Verification/Reference/spike/libspike_dpi   # built by Verification/Reference/spike/Makefile
 ROWS=()        # result rows in print order: a row text, or @<file> a job writes
 COVERAGE=()
@@ -75,6 +74,7 @@ FAILED=0
 NOSPIKE=""     # " NOSPIKE" on a row that wanted Spike lock-step but ran ISS-only
 SPIKE_WARN="WARN: $SPIKE_LIB.so missing: rows marked NOSPIKE ran ISS-only (build: make -C Verification/Reference/spike)"
 [ -f "$SPIKE_LIB.so" ] || echo "$SPIKE_WARN"
+[ -f "$SPIKE_LIB.so" ] && { make -s -C "$(dirname "$SPIKE_LIB")" || exit 1; }   # rebuild a stale reference
 
 # run_one <xlen> <seed> <top> <name> [vsim args...]: one simulation of the
 # optimised <top>_opt in jobs/<name>/ (own transcript), result row in logs/<name>.row
@@ -148,10 +148,6 @@ for xlen in $XLENS; do
                     risc_top)  extra=(-gPROGRAM_DIR="$prog")
                                if [ -f "$SPIKE_LIB.so" ]; then extra+=(-sv_lib "$SPIKE_LIB" +SPIKE)   # Spike lock-step next to the ISS
                                else NOSPIKE=" NOSPIKE"; fi ;;
-                    flp_top)   if [ -f "$DPI_DIR/libfpu_ref.so" ]; then
-                                   export FLP_DPI_DIR=$REPO/Program
-                                   extra=(-sv_lib "$DPI_DIR/libfpu_ref" +FLP_DPI)
-                               fi ;;
                 esac
                 echo "[XLEN=$xlen seed=$seed] $top"
                 launch "$xlen" "$seed" "$top" "$top.s$seed" "${extra[@]}"

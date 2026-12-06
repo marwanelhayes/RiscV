@@ -35,6 +35,13 @@ package hazard_item_pkg;
         rand fpr_t RdFW;
         rand fpr_t Rs1FE;
         rand fpr_t Rs2FE;
+        rand fpr_t Rs3FE;
+        rand fpr_t RdFE;
+        rand fpr_t Rs1FD;
+        rand fpr_t Rs2FD;
+        rand fpr_t Rs3FD;
+        rand logic FpLoadE;
+        rand logic FpReadsD;
         rand logic FPURegWriteM;
         rand logic FPURegWriteW;
         rand logic FPUValidE;
@@ -50,17 +57,18 @@ package hazard_item_pkg;
 
         logic [2:0] ForwardAE;
         logic [2:0] ForwardBE;
-        logic       StallD;
-        logic       StallF;
-        logic       FlushE;
-        logic       FlushD;
-        logic       StallE;
-        logic       StallM;
-        logic       StallW;
-        logic       FlushM;
-        logic       FlushW;
+        logic StallD;
+        logic StallF;
+        logic FlushE;
+        logic FlushD;
+        logic StallE;
+        logic StallM;
+        logic StallW;
+        logic FlushM;
+        logic FlushW;
         logic [1:0] ForwardFloatingAE;
         logic [1:0] ForwardFloatingBE;
+        logic [1:0] ForwardFloatingCE;
 
 
         // EX and M redirects each require their own stage to advance.
@@ -76,14 +84,15 @@ package hazard_item_pkg;
             SerializeM -> !TrapIsSet;
         }
         constraint WfiStallProb { WfiStallE dist {0:=85, 1:=15}; }
+        constraint FpLoadProb   { FpLoadE dist {0:=70, 1:=30}; FpReadsD dist {0:=30, 1:=70}; }
         constraint PtwProb      { PTWBusy dist {0:=90, 1:=10}; ITLBWaitF dist {0:=85, 1:=15}; }
 
         virtual function string convert2str();
-            return $sformatf("Inputs: Rs1E = %s | Rs2E = %s | RdE = %s | Rs1D = %s | Rs2D = %s | RdM = %s | RdW = %s | RegWriteM = %0d | RegWriteW = %0d | SelectorE = %s | PCSrcE = %0d | TrapIsSet = %0d | TrapTakenM = %0d | SerializeM = %0d | RdFM = %s | RdFW = %s | Rs1FE = %s | Rs2FE = %s | FPURegWriteM = %0d | FPURegWriteW = %0d | FPUValidE = %0d | FPUDoneE = %0d | ICacheHit = %0b | DCacheHit = %0b | FenceIBusyM = %0b | FenceIFlush = %0b | WfiStallE = %0b | PTWBusy = %0b | ITLBWaitF = %0b
-            Outputs: ForwardAE = %0b | ForwardBE = %0b | StallD = %0d | StallF = %0d | StallE = %0d | StallM = %0d | StallW = %0d | FlushE = %0d | FlushD = %0d | FlushM = %0d | FlushW = %0d | ForwardFloatingAE = %0b | ForwardFloatingBE = %0b",
-            Rs1E.name(),Rs2E.name(),RdE.name(),Rs1D.name(),Rs2D.name(),RdM.name(),RdW.name(),RegWriteM,RegWriteW,SelectorE.name(),PCSrcE,TrapIsSet,TrapTakenM,SerializeM,RdFM.name(),RdFW.name(),Rs1FE.name(),Rs2FE.name(),FPURegWriteM,FPURegWriteW,FPUValidE,FPUDoneE,
+            return $sformatf("Inputs: Rs1E = %s | Rs2E = %s | RdE = %s | Rs1D = %s | Rs2D = %s | RdM = %s | RdW = %s | RegWriteM = %0d | RegWriteW = %0d | SelectorE = %s | PCSrcE = %0d | TrapIsSet = %0d | TrapTakenM = %0d | SerializeM = %0d | RdFM = %s | RdFW = %s | Rs1FE = %s | Rs2FE = %s | Rs3FE = %s | RdFE = %s | Rs1FD = %s | Rs2FD = %s | Rs3FD = %s | FpLoadE = %0b | FpReadsD = %0b | FPURegWriteM = %0d | FPURegWriteW = %0d | FPUValidE = %0d | FPUDoneE = %0d | ICacheHit = %0b | DCacheHit = %0b | FenceIBusyM = %0b | FenceIFlush = %0b | WfiStallE = %0b | PTWBusy = %0b | ITLBWaitF = %0b
+            Outputs: ForwardAE = %0b | ForwardBE = %0b | StallD = %0d | StallF = %0d | StallE = %0d | StallM = %0d | StallW = %0d | FlushE = %0d | FlushD = %0d | FlushM = %0d | FlushW = %0d | ForwardFloatingAE = %0b | ForwardFloatingBE = %0b | ForwardFloatingCE = %0b",
+            Rs1E.name(),Rs2E.name(),RdE.name(),Rs1D.name(),Rs2D.name(),RdM.name(),RdW.name(),RegWriteM,RegWriteW,SelectorE.name(),PCSrcE,TrapIsSet,TrapTakenM,SerializeM,RdFM.name(),RdFW.name(),Rs1FE.name(),Rs2FE.name(),Rs3FE.name(),RdFE.name(),Rs1FD.name(),Rs2FD.name(),Rs3FD.name(),FpLoadE,FpReadsD,FPURegWriteM,FPURegWriteW,FPUValidE,FPUDoneE,
             ICacheHit,DCacheHit,FenceIBusyM,FenceIFlush,WfiStallE,PTWBusy,ITLBWaitF,
-            ForwardAE,ForwardBE,StallD,StallF,StallE,StallM,StallW,FlushE,FlushD,FlushM,FlushW,ForwardFloatingAE,ForwardFloatingBE);
+            ForwardAE,ForwardBE,StallD,StallF,StallE,StallM,StallW,FlushE,FlushD,FlushM,FlushW,ForwardFloatingAE,ForwardFloatingBE,ForwardFloatingCE);
         endfunction: convert2str
 
         // ── UVM do_compare ───────────────────────────────────────────────
@@ -106,6 +115,7 @@ package hazard_item_pkg;
                 && (this.ForwardBE         === other.ForwardBE)
                 && (this.ForwardFloatingAE === other.ForwardFloatingAE)
                 && (this.ForwardFloatingBE === other.ForwardFloatingBE)
+                && (this.ForwardFloatingCE === other.ForwardFloatingCE)
                 && (this.StallD            === other.StallD)
                 && (this.StallF            === other.StallF)
                 && (this.StallE            === other.StallE)
@@ -123,6 +133,8 @@ package hazard_item_pkg;
                 `uvm_info(get_type_name(), {"ForwardFloatingAE mismatch: ", $sformatf("Expected: %0h, Actual: %0h", other.ForwardFloatingAE, this.ForwardFloatingAE)}, UVM_LOW)
             if(this.ForwardFloatingBE !== other.ForwardFloatingBE)
                 `uvm_info(get_type_name(), {"ForwardFloatingBE mismatch: ", $sformatf("Expected: %0h, Actual: %0h", other.ForwardFloatingBE, this.ForwardFloatingBE)}, UVM_LOW)
+            if(this.ForwardFloatingCE !== other.ForwardFloatingCE)
+                `uvm_info(get_type_name(), {"ForwardFloatingCE mismatch: ", $sformatf("Expected: %0h, Actual: %0h", other.ForwardFloatingCE, this.ForwardFloatingCE)}, UVM_LOW)
             if(this.StallD !== other.StallD)
                 `uvm_info(get_type_name(), {"StallD mismatch: ", $sformatf("Expected: %0h, Actual: %0h", other.StallD, this.StallD)}, UVM_LOW)
             if(this.StallF !== other.StallF)
@@ -171,6 +183,13 @@ package hazard_item_pkg;
             this.RdFW = other.RdFW;
             this.Rs1FE = other.Rs1FE;
             this.Rs2FE = other.Rs2FE;
+            this.Rs3FE = other.Rs3FE;
+            this.RdFE = other.RdFE;
+            this.Rs1FD = other.Rs1FD;
+            this.Rs2FD = other.Rs2FD;
+            this.Rs3FD = other.Rs3FD;
+            this.FpLoadE = other.FpLoadE;
+            this.FpReadsD = other.FpReadsD;
             this.FPURegWriteM = other.FPURegWriteM;
             this.FPURegWriteW = other.FPURegWriteW;
             this.FPUValidE = other.FPUValidE;
@@ -196,6 +215,7 @@ package hazard_item_pkg;
             this.FlushW = other.FlushW;
             this.ForwardFloatingAE = other.ForwardFloatingAE;
             this.ForwardFloatingBE = other.ForwardFloatingBE;
+            this.ForwardFloatingCE = other.ForwardFloatingCE;
         endfunction:do_copy
 
         // ── UVM do_copy ──────────────────────────────────────────────────
@@ -224,6 +244,13 @@ package hazard_item_pkg;
             this.RdFW = other.RdFW;
             this.Rs1FE = other.Rs1FE;
             this.Rs2FE = other.Rs2FE;
+            this.Rs3FE = other.Rs3FE;
+            this.RdFE = other.RdFE;
+            this.Rs1FD = other.Rs1FD;
+            this.Rs2FD = other.Rs2FD;
+            this.Rs3FD = other.Rs3FD;
+            this.FpLoadE = other.FpLoadE;
+            this.FpReadsD = other.FpReadsD;
             this.FPURegWriteM = other.FPURegWriteM;
             this.FPURegWriteW = other.FPURegWriteW;
             this.FPUValidE = other.FPUValidE;

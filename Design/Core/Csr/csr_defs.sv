@@ -71,6 +71,7 @@
 
 // misa extension bits
 `define MISA_A 0
+`define MISA_C 2
 `define MISA_F 5
 `define MISA_I 8
 `define MISA_M 12

@@ -13,49 +13,57 @@ import shared_pkg::*;
 
 interface hazard_wr 
 (   
-    input gpr_t            Rs1E,
-    input gpr_t            Rs2E,
-    input gpr_t            RdE,
-    input gpr_t            Rs1D,
-    input gpr_t            Rs2D,
-    input gpr_t            RdM,
-    input gpr_t            RdW,
-    input logic            RegWriteM,
-    input logic            RegWriteW,
-    input selector_t       SelectorE,
-    input logic            PCSrcE,
-    input logic            TrapIsSet,
-    input logic            TrapTakenM,
-    input logic            SerializeM,
-    input fpr_t            RdFM,
-    input fpr_t            RdFW,
-    input fpr_t            Rs1FE,
-    input fpr_t            Rs2FE,
-    input logic            FPURegWriteM,
-    input logic            FPURegWriteW,
-    input logic            FPUValidE,
-    input logic            FPUDoneE,
-    input logic            ICacheHit,
-    input logic            DCacheHit,
-    input logic            FenceIBusyM,
-    input logic            FenceIFlush,
-    input logic            WfiStallE,
-    input logic            PTWBusy,
-    input logic            ITLBWaitF,
+    input   gpr_t Rs1E,
+    input   gpr_t Rs2E,
+    input   gpr_t RdE,
+    input   gpr_t Rs1D, 
+    input   gpr_t Rs2D, 
+    input   gpr_t RdM,
+    input   gpr_t RdW,
+    input   logic RegWriteM,
+    input   logic RegWriteW,
+    input   selector_t SelectorE,
+    input   logic PCSrcE,
+    input   logic TrapIsSet,
+    input   logic TrapTakenM,
+    input   logic SerializeM,
+    input   fpr_t RdFM,
+    input   fpr_t RdFW,
+    input   fpr_t Rs1FE,
+    input   fpr_t Rs2FE,
+    input   fpr_t Rs3FE,
+    input   fpr_t RdFE,
+    input   fpr_t Rs1FD,
+    input   fpr_t Rs2FD,
+    input   fpr_t Rs3FD,
+    input   logic FpLoadE,
+    input   logic FpReadsD,
+    input   logic FPURegWriteM,
+    input   logic FPURegWriteW,
+    input   logic FPUValidE,
+    input   logic FPUDoneE,
+    input   logic ICacheHit,
+    input   logic DCacheHit,
+    input   logic FenceIBusyM,
+    input   logic FenceIFlush,
+    input   logic WfiStallE,
+    input   logic PTWBusy,
+    input   logic ITLBWaitF,
     
-    input logic      [2:0] ForwardAE,
-    input logic      [2:0] ForwardBE,
-    input logic            StallD,
-    input logic            StallF,
-    input logic            FlushE,
-    input logic            FlushD,
-    input logic            StallE,
-    input logic            StallM,
-    input logic            StallW,
-    input logic            FlushM,
-    input logic            FlushW,
-    input logic      [1:0] ForwardFloatingAE,
-    input logic      [1:0] ForwardFloatingBE
+    input  logic [2:0] ForwardAE,
+    input  logic [2:0] ForwardBE,
+    input  logic StallD,
+    input  logic StallF,
+    input  logic FlushE,
+    input  logic FlushD,
+    input  logic StallE,
+    input  logic StallM,
+    input  logic StallW,
+    input  logic FlushM,
+    input  logic FlushW,
+    input  logic [1:0] ForwardFloatingAE,
+    input  logic [1:0] ForwardFloatingBE,
+    input  logic [1:0] ForwardFloatingCE
 );
 
     bit clk;
@@ -81,6 +89,13 @@ interface hazard_wr
         hazard_intf.RdFW = RdFW;
         hazard_intf.Rs1FE = Rs1FE;
         hazard_intf.Rs2FE = Rs2FE;
+        hazard_intf.Rs3FE = Rs3FE;
+        hazard_intf.RdFE = RdFE;
+        hazard_intf.Rs1FD = Rs1FD;
+        hazard_intf.Rs2FD = Rs2FD;
+        hazard_intf.Rs3FD = Rs3FD;
+        hazard_intf.FpLoadE = FpLoadE;
+        hazard_intf.FpReadsD = FpReadsD;
         hazard_intf.FPURegWriteM = FPURegWriteM;
         hazard_intf.FPURegWriteW = FPURegWriteW;
         hazard_intf.FPUValidE = FPUValidE;
@@ -106,6 +121,7 @@ interface hazard_wr
         hazard_intf.FlushW = FlushW;
         hazard_intf.ForwardFloatingAE = ForwardFloatingAE;
         hazard_intf.ForwardFloatingBE = ForwardFloatingBE;
+        hazard_intf.ForwardFloatingCE = ForwardFloatingCE;
     end
 
     initial 

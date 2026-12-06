@@ -11,19 +11,22 @@ import uvm_pkg::*;
 import shared_pkg::*;
 
 module decode_sva (
-    input logic                           clk, rst,
-    input logic                           StallE, FlushE,
-    input logic                           ValidD, ValidE,
-    input gpr_t                           RdD, RdE, Rs1D, Rs2D, RdW,
-    input logic                           RegWriteD, RegWriteE, MemWriteE, FPURegWriteE, FPUValidD, FPUValidE, RegWriteW,
-    input logic    [FINAL_DATA_WIDTH-1:0] PCPlus4D, PCPlus4E, RD1D, RD2D, ResultW,
+    input logic clk, rst,
+    input logic StallE, FlushE,
+    input logic ValidD, ValidE,
+    input gpr_t RdD, RdE, Rs1D, Rs2D, RdW,
+    input logic RegWriteD, RegWriteE, MemWriteE, FPURegWriteE, FPUValidD, FPUValidE, RegWriteW,
+    input logic [FINAL_DATA_WIDTH-1:0] PCPlus4D, PCPlus4E, RD1D, RD2D, ResultW,
 
     // ── A extension ─────────────────────────────────────────────────────────────
-    input opcode_t                        opcodeD,
-    input logic    [2:0]                  funct3D,
-    input logic                           FenceIE, WfiE,
-    input logic                           IllegaleInstructionD, MemReadD, MemWriteD, AmoD, AmoE,
-    input amo_op_t                        AmoOpD, AmoOpE
+    input opcode_t opcodeD,
+    input logic [2:0] funct3D,
+    input logic FenceIE, WfiE,
+    input logic IllegaleInstructionD, MemReadD, MemWriteD, AmoD, AmoE,
+    input amo_op_t AmoOpD, AmoOpE,
+
+    // ── F extension ─────────────────────────────────────────────────────────────
+    input logic FpLoadD, FpStoreD, FpInsnD, FpReadsD, FPURegWriteD, FsOff, IllegaleInstructionE
 );
     default clocking @(posedge clk);
     endclocking
@@ -70,4 +73,17 @@ module decode_sva (
     c_amo_sc: cover property (ValidD && AmoD && !IllegaleInstructionD && AmoOpD == AMO_SC);
     c_amo_rmw: cover property (ValidD && AmoD && !IllegaleInstructionD && !(AmoOpD inside {AMO_LR, AMO_SC}));
     c_amo_illegal: cover property (ValidD && opcodeD == AMO && IllegaleInstructionD);
+
+    // ── F extension: FLW / FSW controls, FS Off (Unpriv §20.5, Priv §3.1.6.7) ───────
+    a_flw_decode: assert property (FpLoadD |-> MemReadD && FPURegWriteD && !MemWriteD && !FpReadsD)
+        else uvm_report_error("SVA_DECODE", "FLW decoded with wrong load / FPR-write controls");
+    a_flw_decode_cover: cover property (FpLoadD && MemReadD && FPURegWriteD && !MemWriteD && !FpReadsD);
+    a_fsw_decode: assert property (FpStoreD |-> MemWriteD && !MemReadD && !FPURegWriteD && FpReadsD)
+        else uvm_report_error("SVA_DECODE", "FSW decoded with wrong store / FPR-read controls");
+    a_fsw_decode_cover: cover property (FpStoreD && MemWriteD && !MemReadD && !FPURegWriteD && FpReadsD);
+    a_fs_off: assert property (!StallE && !FlushE && FpInsnD && FsOff |=> IllegaleInstructionE)
+        else uvm_report_error("SVA_DECODE", "F opcode with FS Off was not flagged illegal");
+    a_fs_off_cover: cover property (!StallE && !FlushE && FpInsnD && FsOff |=> IllegaleInstructionE);
+    c_fs_off_flw: cover property (ValidD && FsOff && FpLoadD);
+    c_fs_off_fsw: cover property (ValidD && FsOff && FpStoreD);
 endmodule

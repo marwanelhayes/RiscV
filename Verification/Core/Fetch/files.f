@@ -1,4 +1,5 @@
 fetch_sva.sv
+fetch_code_pkg.sv
 fetch_item_pkg.sv
 fetch_interface.sv
 fetch_config_pkg.sv

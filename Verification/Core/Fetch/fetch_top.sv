@@ -64,7 +64,7 @@ module fetch_top
         .FaultClearI(intf.FaultClearI),
         .StallD(intf.StallD), // Stall on cache miss
         .FlushD(intf.FlushD), // Flush on control hazard
-        .FenceIM(1'b0),
+        .FenceIM(intf.FenceIM),
         .CPUInvalidateAll(1'b0),
         .CPUInvalidateDone(),
         .PCPlus4D(intf.PCPlus4D),
@@ -73,6 +73,9 @@ module fetch_top
         .FetchExcD(intf.FetchExcD),
         .FetchExcCauseD(intf.FetchExcCauseD),
         .PCPlus4F(intf.PCPlus4F),
+        .IsCompressedD(intf.IsCompressedD),
+        .FetchExcHiD(intf.FetchExcHiD),
+        .FetchVAddrF(intf.FetchVAddrF),
         .CacheHitF(intf.CacheHitF),
         .MAWAddr(axi_intf.MAWAddr),
         .MAWLen(axi_intf.MAWLen),
@@ -168,6 +171,21 @@ module fetch_top
 
     bind cache cache_sva #(.DATA_WIDTH(DATA_WIDTH), .ADDR_WIDTH(ADDR_WIDTH), .TOTAL_LINES(TOTAL_LINES), .WAY(WAY), .LINE_WORDS(LINE_WORDS)) CacheSva (.*);
 
+    // Code placement (fetch_code_pkg): straddling instructions at page and line boundaries.
+    // The ROM is patched after its image load; the predictor follows the refills (I_AXI) and
+    // the memory checker applies the same overlay to the expected image.
+    initial
+    begin
+        #1;
+        foreach (InstrMem.mem[i])
+        begin
+            for (int k = 0; k < FINAL_DATA_WIDTH/INSTR_WIDTH; k++)
+            begin
+                InstrMem.mem[i][INSTR_WIDTH*k +: INSTR_WIDTH] = fetch_code_pkg::overlay((FINAL_DATA_WIDTH/INSTR_WIDTH)*i + k, InstrMem.mem[i][INSTR_WIDTH*k +: INSTR_WIDTH]);
+            end
+        end
+    end
+
     // Timing assertions (Verification/Core/<unit>/<unit>_sva.sv)
     bind fetch_stage fetch_sva FetchSva (.*);
 
@@ -192,6 +210,9 @@ module fetch_top
     logic                 VpnMatch;
     always_comb
     begin
+        intf.FenceIM     = 1'b0;
+        intf.CacheHitRawF = DUT.CacheHitRawF;
+        intf.ParcelF     = DUT.ParcelF;
         intf.ITLBHit     = DUT.ITLBHit;
         intf.ITLBVAFault = DUT.ITLBVAFault;
         intf.HitLevel    = '0;
@@ -223,7 +244,7 @@ module fetch_top
     // 1-4 cycles with a one-cycle refill for PCF's page, or with a walk fault
     // held until FaultClearI (ptw.sv: a new fault wins over the clear)
     int unsigned WalkWait;
-    int unsigned WalkLevel; // page level of the next refill: half 4 KiB, the rest a superpage of the mode
+    int unsigned WalkLevel;     // page level of the next refill: half 4 KiB, the rest a superpage of the mode
     always @(posedge clk)
         WalkLevel <= $urandom_range(0, 1) ? 0 : $urandom_range(0, vm_levels(intf.SatpMode) - 1);
     always_ff @(posedge clk or negedge intf.rst)
@@ -308,6 +329,8 @@ module fetch_top
         end
 
         uvm_config_db #(virtual fetch_interface)::set(null,"","INTF",intf);
+        uvm_config_db #(virtual axi_interface #(FINAL_DATA_WIDTH, FINAL_ADDR_WIDTH,
+            CACHE_AXI_SIZE))::set(null,"uvm_test_top.env.predictor","I_AXI",axi_intf);
         run_test(test_name);
     end
 

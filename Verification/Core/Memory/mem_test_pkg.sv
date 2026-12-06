@@ -49,8 +49,9 @@ package mem_test_pkg;
         //  - level >= 1: entry 0 points one level down, entries 1..CASES are one case each
         //    (1 leaf, 2 misaligned leaf, 3 pointer with A, 4 pointer beyond RAM: PTE access fault,
         //     5 V = 0, 6 R = 0 W = 1, 7 leaf beyond RAM, RV64: 8 N, 9 PBMT, 10 reserved bits set);
-        //  - level 0: entries 0-31 cover the pages of VA 0-0x1FFFF (random leaves), 24-27 and RV64 28-30
-        //    the same special cases.
+        //  - level 0: entries 0-31 cover the pages of VA 0-0x1FFFF (random leaves), 22 and 24-26 and RV64 28-30
+        //    the same special cases. Entries 21 and 23 are supervisor read/write pages, so a misaligned access that
+        //    starts there faults on its high part (page 22: leaf beyond RAM, page 24: V = 0).
         // Stores never reach the tables (mem_item Mmu), and no entry points at a data page that
         // holds one, so the tables never change.
         // PTE = {N, PBMT, reserved, PPN, RSW, D, A, G, U, X, W, R, V}
@@ -72,15 +73,17 @@ package mem_test_pkg;
                         if (i < 32)
                             ent[i] = {10'b0, 44'($urandom_range(0, RAM_PPN)), 2'b0, 2'($urandom), 1'($urandom_range(0, 1)), 4'($urandom), 1'b1};
                     ent[0]  = {10'b0, 44'($urandom_range(0, RAM_PPN)), 2'b0, 2'b11, 1'($urandom_range(0, 1)), 1'($urandom), 1'($urandom), 3'b111};
+                    ent[21] = {10'b0, 44'($urandom_range(0, RAM_PPN)), 10'h0C7};    // S-mode R + W, A = D = 1
+                    ent[22] = {10'b0, 44'(BEYOND_PPN), 10'h0CF};                    // leaf beyond RAM
+                    ent[23] = {10'b0, 44'($urandom_range(0, RAM_PPN)), 10'h0C7};    // S-mode R + W, A = D = 1
                     ent[24] = '0;                                                   // V = 0
                     ent[25] = {10'b0, 44'h3, 10'h0C5};                              // R = 0, W = 1
                     ent[26] = {10'b0, 44'h3, 10'h001};                              // pointer at level 0
-                    ent[27] = {10'b0, 44'(BEYOND_PPN), 10'h0CF};                    // leaf beyond RAM
                     if (FINAL_DATA_WIDTH == 64)
                     begin
-                        ent[28] = {1'b1, 9'b0, 44'($urandom_range(0, RAM_PPN)), 10'h0CF};        // N set
-                        ent[29] = {1'b0, 2'b01, 7'b0, 44'($urandom_range(0, RAM_PPN)), 10'h0CF}; // PBMT = 1
-                        ent[30] = {3'b0, 7'h01, 44'($urandom_range(0, RAM_PPN)), 10'h0CF};       // reserved bit 54 set
+                        ent[28] = {1'b1, 9'b0, 44'($urandom_range(0, RAM_PPN)), 10'h0CF};   // N set
+                        ent[29] = {1'b0, 2'b01, 7'b0, 44'($urandom_range(0, RAM_PPN)), 10'h0CF};   // PBMT = 1
+                        ent[30] = {3'b0, 7'h01, 44'($urandom_range(0, RAM_PPN)), 10'h0CF};  // reserved bit 54 set
                     end
                 end
                 else

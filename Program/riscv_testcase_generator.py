@@ -7,23 +7,24 @@
 #
 # Program layout
 #   0x000    : JAL x0, start
-#   0x004    : trap handler - skips the trapping instruction for exceptions (a fetch
+#   0x004    : trap handler - skips the trapping instruction (2 or 4 bytes, by its low bits) for exceptions (a fetch
 #              access fault resumes at x25, the link of the JALR that left RAM; a fetch
 #              instruction/page fault 1/12 likewise), returns to the interrupted
 #              one for interrupts (clearing the software mip bits), then MRET; an
 #              ECALL from U or S (mcause 8/9)
 #              clears medeleg and returns to M, every other trap to the mode
 #              it came from
-#   stab     : S handler (stvec target; vectored slots all jump to it) - sepc += 4 for
-#              exceptions (sepc <- x25 for causes 1/12), SPP <- S for ECALL from U, SIE bit
+#   stab     : S handler (stvec target; vectored slots all jump to it) - sepc += 2 or 4 (by the
+#              parcel's low bits) for exceptions (sepc <- x25 for causes 1/12, checked first), SPP <- S for ECALL from U, SIE bit
 #              cleared for interrupts, SRET
 #   start    : prologue - mtvec <- 0x004, stvec <- stab, data base pointer, random GPR/FPR
 #              values, FS = Initial, frm, Sv32 (RV32) / Sv39/48/57 (RV64, by seed) page tables + satp (VM_ROOT),
 #              optional interrupt enables
-#   body     : random instructions and small templates (forward branches/jumps,
+#   body     : random instructions (32-bit, and the 16-bit RVC form in ~40 % of the eligible slots)
+#              and small templates (forward branches/jumps,
 #              JALR, counted loops, loads/stores around the data base pointer,
 #              atomics (AMO*, LR/SC pairs, lone SCs) through the AMO address register,
-#              ECALL/EBREAK, illegal encodings and misaligned accesses that trap,
+#              ECALL/EBREAK, illegal encodings and misaligned accesses (supported in main memory),
 #              fetches and load/store/AMO/LR/SC outside RAM (access faults 1/5/7),
 #              mstatus MPP/MPRV/TW writes, WFI after enabling a wake source (MIE 0 or 1),
 #              U-mode windows: MRET to U, user code (counter reads under a
@@ -36,10 +37,10 @@
 #   end      : JAL x0, 0 (self-loop; the testbench stops when it commits)
 #
 # Outputs (in Program/Dump/ unless --out-dir is given):
-#   binary1.txt       one 32-bit instruction per line ($readmemb format)
+#   binary1.txt       the image, one 32-bit word per line ($readmemb format; instructions may be 16 bits)
 #   hex1.v            little-endian bytes ($readmemh format)
 #   assembly1.s       address / hex / assembly listing
-#   program_info.txt  number of instruction words
+#   program_info.txt  number of 32-bit words in the image
 #
 # Usage: python3 riscv_testcase_generator.py [--xlen 32|64] [--count N] [--seed S]
 #                                            [--no-interrupts] [--no-fp] [--out-dir DIR]
@@ -102,25 +103,33 @@ SFENCE_VMA = bits(0x12000073, 32)   # SFENCE.VMA x0, x0
 
 class Program:
     def __init__(self):
-        self.words = []          # list of [binary string, assembly]
-        self.fixups = []         # (index, build(offset) -> (bin, asm), label)
-        self.labels = {}
+        self.words = []          # [binary string (16 or 32 bits; a zero fill is longer), assembly]
+        self.fixups = []         # (index, address, build(offset) -> (bin, asm), label, width)
+        self.labels = {}         # byte addresses
+        self.size = 0            # bytes emitted so far
 
     def emit(self, binary, asm):
-        assert len(binary) == 32 and set(binary) <= {'0', '1'}, (binary, asm)
+        assert len(binary) in (16, 32) and set(binary) <= {'0', '1'}, (binary, asm)
         self.words.append([binary, asm])
+        self.size += len(binary) // 8
 
-    def emit_fixup(self, label, build):
-        self.fixups.append((len(self.words), build, label))
+    def fill(self, nbytes, asm):
+        self.words.append(['0' * (8 * nbytes), asm])
+        self.size += nbytes
+
+    def emit_fixup(self, label, build, width=32):
+        self.fixups.append((len(self.words), self.size, build, label, width))
         self.words.append(None)
+        self.size += width // 8
 
     def label(self, name):
-        self.labels[name] = len(self.words)
+        self.labels[name] = self.size
 
     def resolve(self):
-        for index, build, label in self.fixups:
-            offset = 4 * (self.labels[label] - index)
-            self.words[index] = list(build(offset))
+        for index, address, build, label, width in self.fixups:
+            item = list(build(self.labels[label] - address))
+            assert len(item[0]) == width, item
+            self.words[index] = item
 
 
 # ── Encoders ──────────────────────────────────────────────────────────────────
@@ -183,6 +192,109 @@ ROUND_MODES = [0, 1, 2, 3, 4, 7]   # 7 = DYN (frm only ever holds 0..4)
 AMO_OPS = {'AMOADD': 0b00000, 'AMOSWAP': 0b00001, 'AMOXOR': 0b00100, 'AMOOR': 0b01000, 'AMOAND': 0b01100,
            'AMOMIN': 0b10000, 'AMOMAX': 0b10100, 'AMOMINU': 0b11000, 'AMOMAXU': 0b11100}
 LR_F5, SC_F5 = 0b00010, 0b00011
+LOAD_FP, STORE_FP = 0b0000111, 0b0100111
+
+# ── RVC encoders (Unpriv §27.5-27.8) ──────────────────────────────────────────
+C_PROB = 0.4                     # share of eligible slots emitted as the 16-bit form
+CREGS = list(range(8, 16))       # x8-x15 / f8-f15, the registers the 3-bit fields reach
+C_NOP = '0000000000000001'
+C_EBREAK = '1001000000000010'
+CA_OPS = {'SUB': (0, 0), 'XOR': (0, 1), 'OR': (0, 2), 'AND': (0, 3), 'SUBW': (1, 0), 'ADDW': (1, 1)}
+
+
+def sc(value, order):
+    """Instruction bits from the immediate bits listed in `order` (MSB first)."""
+    return ''.join(str((value >> b) & 1) for b in order)
+
+
+def is_c(r):
+    return 8 <= r <= 15
+
+
+def c_ci(f3, imm, rd, op='01'):
+    return f3 + sc(imm, [5]) + bits(rd, 5) + bits(imm, 5) + op
+
+
+def c_j(f3, imm):
+    assert -2048 <= imm < 2048 and imm % 2 == 0, imm
+    return f3 + sc(imm, [11, 4, 9, 8, 10, 6, 7, 3, 2, 1, 5]) + '01'
+
+
+def c_b(f3, rs1, imm):
+    assert -256 <= imm < 256 and imm % 2 == 0, imm
+    return f3 + sc(imm, [8, 4, 3]) + bits(rs1 - 8, 3) + sc(imm, [7, 6, 2, 1, 5]) + '01'
+
+
+def c_mem(store, size, fp, sp, rb, r, imm):
+    """C.LW/LD/FLW and C.SW/SD/FSW (base rb in x8-x15, r in x8-x15) or the SP forms (base x2)."""
+    f3 = ('11' if store else '01') + ('1' if (size == 8 or fp) else '0')
+    if sp:
+        if store:
+            return f3 + sc(imm, [5, 4, 3, 2, 7, 6] if size == 4 else [5, 4, 3, 8, 7, 6]) + bits(r, 5) + '10'
+        return f3 + sc(imm, [5]) + bits(r, 5) + sc(imm, [4, 3, 2, 7, 6] if size == 4 else [4, 3, 8, 7, 6]) + '10'
+    return f3 + sc(imm, [5, 4, 3]) + bits(rb - 8, 3) + sc(imm, [2, 6] if size == 4 else [7, 6]) + bits(r - 8, 3) + '00'
+
+
+def c_rr(name, rd, rs1, rs2):
+    """16-bit form of ADD/SUB/XOR/OR/AND/ADDW/SUBW rd, rs1, rs2 (rd != 0), or None."""
+    if name == 'ADD':
+        if rs1 == 0 and rs2 != 0:
+            return '1000' + bits(rd, 5) + bits(rs2, 5) + '10'      # C.MV
+        if rs2 == 0 and rs1 != 0:
+            return '1000' + bits(rd, 5) + bits(rs1, 5) + '10'      # C.MV
+        if rs1 == rd and rs2 != 0:
+            return '1001' + bits(rd, 5) + bits(rs2, 5) + '10'      # C.ADD
+        if rs2 == rd and rs1 != 0:
+            return '1001' + bits(rd, 5) + bits(rs1, 5) + '10'      # C.ADD
+        return None
+    if name in CA_OPS:
+        w, f = CA_OPS[name]
+        if rd != rs1 and name not in ('SUB', 'SUBW'):
+            rs1, rs2 = rs2, rs1
+        if rd == rs1 and is_c(rd) and is_c(rs2):
+            return '100' + str(w) + '11' + bits(rd - 8, 3) + bits(f, 2) + bits(rs2 - 8, 3) + '01'
+    return None
+
+
+def c_addi(rd, rs1, imm):
+    """16-bit form of ADDI: C.ADDI, C.LI, C.ADDI16SP, C.ADDI4SPN, or None."""
+    if rd == rs1 and rd != 0 and imm != 0 and -32 <= imm < 32:
+        return c_ci('000', imm, rd)
+    if rs1 == 0 and rd != 0 and -32 <= imm < 32:
+        return c_ci('010', imm, rd)
+    if rd == rs1 == 2 and imm != 0 and imm % 16 == 0 and -512 <= imm < 512:
+        return '011' + sc(imm, [9]) + '00010' + sc(imm, [4, 6, 8, 7, 5]) + '01'
+    if rs1 == 2 and is_c(rd) and 0 < imm < 1024 and imm % 4 == 0:
+        return '000' + sc(imm, [5, 4, 9, 8, 7, 6, 2, 3]) + bits(rd - 8, 3) + '00'
+    return None
+
+
+def c_lui(rd, imm20):
+    nz = imm20 & 63
+    if nz & 32:
+        nz -= 64
+    if rd in (0, 2) or nz == 0 or (nz & 0xFFFFF) != imm20:
+        return None
+    return c_ci('011', nz, rd)
+
+
+def c_shift(name, rd, rs1, shamt):
+    """C.SLLI / C.SRLI / C.SRAI (shamt != 0, rd = rs1), or None."""
+    if rd != rs1 or shamt == 0:
+        return None
+    if name == 'SLLI':
+        return '000' + sc(shamt, [5]) + bits(rd, 5) + bits(shamt, 5) + '10' if rd != 0 else None
+    if not is_c(rd):
+        return None
+    return '100' + sc(shamt, [5]) + ('00' if name == 'SRLI' else '01') + bits(rd - 8, 3) + bits(shamt, 5) + '01'
+
+
+def c_andi(rd, rs1, imm):
+    if rd == rs1 and is_c(rd) and -32 <= imm < 32:
+        return '100' + sc(imm, [5]) + '10' + bits(rd - 8, 3) + bits(imm, 5) + '01'
+    return None
+
+
 
 
 class Generator:
@@ -196,14 +308,75 @@ class Generator:
         self.fp = fp
         self.in_loop = False
         self.stored = []         # (offset, size) of earlier stores, reused by loads
+        self.no_c = False        # force the 32-bit form
+        self.pages = 0           # 4 KiB page straddles forced so far
 
     # ── helpers ───────────────────────────────────────────────────────────────
     def reg(self):
+        if random.random() < 0.3:      # x8-x15: the registers the 16-bit forms reach
+            return random.choice(CREGS)
         return random.choice(FREE_GPRS)
 
     def src(self):
         # Mostly registers in use, sometimes x0 or the base pointer (read only)
+        if random.random() < 0.2:
+            return random.choice(CREGS)
         return random.choice(FREE_GPRS + [0, BASE_REG])
+
+    def tie(self, rd, rs):
+        # rs1 = rd about 30 % of the time (the 16-bit forms overwrite their first source)
+        return rd if random.random() < 0.4 else rs
+
+    def imm12(self):
+        if random.random() < 0.3:
+            return random.randint(-32, 31)
+        return random.randint(-2048, 2047)
+
+    def emit_c(self, binary, asm, c=None):
+        """Emit `binary`, or its 16-bit form `c` (None: not eligible) in C_PROB of the cases."""
+        if c is not None and not self.no_c and random.random() < C_PROB:
+            self.p.emit(c, asm + '  (RVC)')
+        else:
+            self.p.emit(binary, asm)
+
+    def c_pad(self):
+        if random.random() < 0.5:
+            self.p.emit(C_NOP, 'C.NOP')
+        else:
+            rd, imm = self.reg(), random.choice([i for i in range(-32, 32) if i])
+            self.p.emit(c_ci('000', imm, rd), 'C.ADDI x{}, {}'.format(rd, imm))
+
+    def straddle(self):
+        """Pad with C.NOP / C.ADDI so one 32-bit instruction starts 2 bytes before a 4-byte word, 64-byte cache line or
+        4 KiB page boundary (Unpriv §27.1: it crosses it). A far page boundary is reached by jumping over a zero fill.
+        Returns the instructions emitted."""
+        p = self.p
+        start = len(p.words)
+        roll = random.random()
+        if roll < 0.05 and self.pages < 2:
+            dist = (4094 - p.size) % 4096
+            if dist >= 8:
+                p.emit(j_type(dist, 0), 'JAL x0, {:+d}  (over a zero fill, to 2 bytes before a 4 KiB page)'.format(dist))
+                p.fill(dist - 4, 'zero fill ({} bytes, skipped)'.format(dist - 4))
+            else:
+                for _ in range(dist // 2):
+                    self.c_pad()
+            self.pages += 1
+        elif roll < 0.22:
+            dist = (62 - p.size) % 64
+            if dist > 24:
+                return 0
+            for _ in range(dist // 2):
+                self.c_pad()
+        elif roll < 0.26:
+            for _ in range((2 - p.size) % 4 // 2):
+                self.c_pad()
+        else:
+            return 0
+        self.no_c = True
+        self.emit_alu()          # the straddling 32-bit instruction
+        self.no_c = False
+        return len(p.words) - start
 
     def li(self, rd, value):
         """Load a sign-extended 32-bit constant with LUI + ADDI."""
@@ -234,34 +407,58 @@ class Generator:
             name = random.choice(list(R_OPS))
             f7, f3 = R_OPS[name]
             rd, rs1, rs2 = self.reg(), self.src(), self.src()
-            self.p.emit(r_type(f7, rs2, rs1, f3, rd, OP), '{} x{}, x{}, x{}'.format(name, rd, rs1, rs2))
+            rs1 = self.tie(rd, rs1)
+            if name == 'ADD' and random.random() < 0.15:
+                rs1 = 0
+            self.emit_c(r_type(f7, rs2, rs1, f3, rd, OP), '{} x{}, x{}, x{}'.format(name, rd, rs1, rs2),
+                        c_rr(name, rd, rs1, rs2))
         elif kind < 0.60:
             name = random.choice(list(I_OPS))
-            rd, rs1, imm = self.reg(), self.src(), random.randint(-2048, 2047)
-            self.p.emit(i_type(imm, rs1, I_OPS[name], rd, OP_IMM), '{} x{}, x{}, {}'.format(name, rd, rs1, imm))
+            rd, rs1, imm = self.reg(), self.src(), self.imm12()
+            rs1 = self.tie(rd, rs1)
+            if name == 'ADDI':
+                special = random.random()
+                if special < 0.04:                         # ADDI16SP: sp = sp + 16 * n
+                    rd = rs1 = 2
+                    imm = 16 * random.randint(-32, 31)
+                elif special < 0.08:                       # ADDI4SPN: rd = sp + 4 * n
+                    rd, rs1, imm = random.choice(CREGS), 2, 4 * random.randint(1, 255)
+                elif special < 0.13:                       # LI
+                    rs1 = 0
+            c = c_addi(rd, rs1, imm) if name == 'ADDI' else c_andi(rd, rs1, imm) if name == 'ANDI' else None
+            self.emit_c(i_type(imm, rs1, I_OPS[name], rd, OP_IMM), '{} x{}, x{}, {}'.format(name, rd, rs1, imm), c)
         elif kind < 0.75:
             name = random.choice(['SLLI', 'SRLI', 'SRAI'])
             rd, rs1 = self.reg(), self.src()
+            rs1 = self.tie(rd, rs1)
             shamt = random.randint(0, self.xlen - 1)
             hi = 0x400 if name == 'SRAI' else 0
             f3 = 1 if name == 'SLLI' else 5
-            self.p.emit(i_type(hi | shamt, rs1, f3, rd, OP_IMM), '{} x{}, x{}, {}'.format(name, rd, rs1, shamt))
+            self.emit_c(i_type(hi | shamt, rs1, f3, rd, OP_IMM), '{} x{}, x{}, {}'.format(name, rd, rs1, shamt),
+                        c_shift(name, rd, rs1, shamt))
         elif kind < 0.85 or self.xlen == 32:
             name = random.choice(['LUI', 'AUIPC'])
             rd, imm = self.reg(), random.getrandbits(20)
+            if name == 'LUI' and random.random() < 0.25:
+                imm = random.choice([random.randint(1, 31), 0xFFFFF - random.randint(0, 31)])
             op = LUI_OP if name == 'LUI' else AUIPC_OP
-            self.p.emit(u_type(imm, rd, op), '{} x{}, 0x{:x}'.format(name, rd, imm))
+            self.emit_c(u_type(imm, rd, op), '{} x{}, 0x{:x}'.format(name, rd, imm),
+                        c_lui(rd, imm) if name == 'LUI' else None)
         elif random.random() < 0.5:
             name = random.choice(list(W_OPS))
             f7, f3 = W_OPS[name]
             rd, rs1, rs2 = self.reg(), self.src(), self.src()
-            self.p.emit(r_type(f7, rs2, rs1, f3, rd, OP_32), '{} x{}, x{}, x{}'.format(name, rd, rs1, rs2))
+            rs1 = self.tie(rd, rs1)
+            self.emit_c(r_type(f7, rs2, rs1, f3, rd, OP_32), '{} x{}, x{}, x{}'.format(name, rd, rs1, rs2),
+                        c_rr(name, rd, rs1, rs2))
         else:
             name = random.choice(['ADDIW', 'SLLIW', 'SRLIW', 'SRAIW'])
             rd, rs1 = self.reg(), self.src()
+            rs1 = self.tie(rd, rs1)
             if name == 'ADDIW':
-                imm = random.randint(-2048, 2047)
-                self.p.emit(i_type(imm, rs1, 0, rd, OP_IMM_32), 'ADDIW x{}, x{}, {}'.format(rd, rs1, imm))
+                imm = self.imm12()
+                c = c_ci('001', imm, rd) if rd == rs1 and rd != 0 and -32 <= imm < 32 else None
+                self.emit_c(i_type(imm, rs1, 0, rd, OP_IMM_32), 'ADDIW x{}, x{}, {}'.format(rd, rs1, imm), c)
             else:
                 shamt = random.randint(0, 31)
                 hi = 0x400 if name == 'SRAIW' else 0
@@ -273,8 +470,12 @@ class Generator:
         loads = dict(LOADS, **(LOADS64 if self.xlen == 64 else {}))
         stores = dict(STORES, **(STORES64 if self.xlen == 64 else {}))
         is_store = random.random() < 0.5
-        name = random.choice(list(stores if is_store else loads))
-        f3, size = (stores if is_store else loads)[name]
+        fp = self.fp and random.random() < 0.08          # FLW / FSW
+        if fp:
+            name, f3, size = ('FSW' if is_store else 'FLW'), 2, 4
+        else:
+            name = random.choice(list(stores if is_store else loads))
+            f3, size = (stores if is_store else loads)[name]
         offset = random.randrange(-self.data_bytes, 0, size)
         if not is_store and self.stored and random.random() < 0.7:
             # Read back (part of) an earlier store so sub-word extraction is visible
@@ -286,15 +487,31 @@ class Generator:
         if is_store:
             self.stored.append((offset, size))
         if allow_traps and size > 1 and random.random() < 0.05:
-            offset += random.randint(1, size - 1)          # misaligned: traps
-        if is_store:
-            rs2 = self.src()
-            self.p.emit(s_type(offset, rs2, BASE_REG, f3, STORE),
-                        '{} x{}, {}(x{})'.format(name, rs2, offset, BASE_REG))
+            offset += random.randint(1, size - 1)          # misaligned: supported in main memory (Unpriv §2.6)
+        pre = 'f' if fp else 'x'
+        if name in ('LW', 'SW', 'LD', 'SD', 'FLW', 'FSW') and (not fp or self.xlen == 32) \
+                and not self.no_c and random.random() < C_PROB:
+            # 16-bit form: the compressed loads/stores take x8-x15 or x2 as base, so a pointer is set up first
+            sp = random.getrandbits(1)
+            limit = (504 if size == 8 else 252) if sp else (248 if size == 8 else 124)
+            imm = random.randrange(0, min(limit, offset + 2048) + 1, size)
+            rb = 2 if sp else random.choice(CREGS)
+            if fp:
+                r = random.randint(0, 31) if sp else random.choice(CREGS)
+            elif is_store:
+                r = self.src() if sp else random.choice(CREGS)
+            else:
+                r = random.choice(FREE_GPRS) if sp else random.choice(CREGS)
+            self.p.emit(i_type(offset - imm, BASE_REG, 0, rb, OP_IMM), 'ADDI x{}, x{}, {}'.format(rb, BASE_REG, offset - imm))
+            self.p.emit(c_mem(is_store, size, fp, sp, rb, r, imm), '{} {}{}, {}(x{})  (RVC)'.format(name, pre, r, imm, rb))
+        elif is_store:
+            rs2 = random.randint(0, 31) if fp else self.src()
+            self.p.emit(s_type(offset, rs2, BASE_REG, f3, STORE_FP if fp else STORE),
+                        '{} {}{}, {}(x{})'.format(name, pre, rs2, offset, BASE_REG))
         else:
-            rd = self.reg()
-            self.p.emit(i_type(offset, BASE_REG, f3, rd, LOAD),
-                        '{} x{}, {}(x{})'.format(name, rd, offset, BASE_REG))
+            rd = random.randint(0, 31) if fp else self.reg()
+            self.p.emit(i_type(offset, BASE_REG, f3, rd, LOAD_FP if fp else LOAD),
+                        '{} {}{}, {}(x{})'.format(name, pre, rd, offset, BASE_REG))
 
     def emit_atomic(self, budget, allow_traps=True):
         """ADDI x24 = base + offset, then an AMO*, an LR ... SC pair or a lone SC."""
@@ -308,7 +525,7 @@ class Generator:
             offset = base - (base % size)              # hit data written earlier
         misaligned = allow_traps and random.random() < 0.05
         if misaligned:
-            offset += random.randint(1, size - 1)      # traps (load/store-misaligned)
+            offset += random.randint(1, size - 1)      # misaligned atomic: access fault 5/7 (Unpriv §13.2, §13.4)
         else:
             self.stored.append((offset, size))
         p = self.p
@@ -410,7 +627,7 @@ class Generator:
         if roll < 0.30:
             self.p.emit(i_type(0, 0, 0, 0, SYSTEM), 'ECALL')
         elif roll < 0.50:
-            self.p.emit(i_type(1, 0, 0, 0, SYSTEM), 'EBREAK')
+            self.emit_c(i_type(1, 0, 0, 0, SYSTEM), 'EBREAK', C_EBREAK)
         elif roll < 0.58:
             self.p.emit(i_type(0, 0, 1, 0, MISC_MEM), 'FENCE.I')
         elif roll < 0.65:
@@ -452,8 +669,14 @@ class Generator:
         skip = random.randint(0, min(4, budget))
         target = 'fwd{}'.format(len(self.p.words))
         rs1, rs2 = self.src(), self.src()
-        self.p.emit_fixup(target, lambda off, n=name, a=rs1, b=rs2:
-                          (b_type(off, b, a, BRANCHES[n]), '{} x{}, x{}, {:+d}'.format(n, a, b, off)))
+        if random.random() < 0.3:
+            rs2 = 0
+        if name in ('BEQ', 'BNE') and rs2 == 0 and is_c(rs1) and not self.no_c and random.random() < C_PROB:
+            self.p.emit_fixup(target, lambda off, n=name, a=rs1:
+                              (c_b('110' if n == 'BEQ' else '111', a, off), '{} x{}, x0, {:+d}  (RVC)'.format(n, a, off)), 16)
+        else:
+            self.p.emit_fixup(target, lambda off, n=name, a=rs1, b=rs2:
+                              (b_type(off, b, a, BRANCHES[n]), '{} x{}, x{}, {:+d}'.format(n, a, b, off)))
         for _ in range(skip):
             self.emit_simple()
         self.p.label(target)
@@ -463,26 +686,44 @@ class Generator:
         skip = random.randint(0, min(3, budget))
         target = 'jal{}'.format(len(self.p.words))
         rd = random.choice(FREE_GPRS + [0])
-        self.p.emit_fixup(target, lambda off, d=rd: (j_type(off, d), 'JAL x{}, {:+d}'.format(d, off)))
+        if random.random() < 0.3:
+            rd = random.choice([0, 1])
+        if (rd == 0 or (rd == 1 and self.xlen == 32)) and not self.no_c and random.random() < C_PROB:
+            # C.J, or C.JAL (RV32)
+            self.p.emit_fixup(target, lambda off, d=rd:
+                              (c_j('101' if d == 0 else '001', off), 'JAL x{}, {:+d}  (RVC)'.format(d, off)), 16)
+        else:
+            self.p.emit_fixup(target, lambda off, d=rd: (j_type(off, d), 'JAL x{}, {:+d}'.format(d, off)))
         for _ in range(skip):
             self.emit_simple()
         self.p.label(target)
         return skip + 1
 
     def emit_jalr(self, budget):
-        """AUIPC + JALR forward, occasionally to a misaligned target (traps)."""
+        """AUIPC + JALR forward; a +2 target is the instruction after a C.NOP (Unpriv §27.1: IALIGN = 16)."""
         skip = random.randint(0, min(3, budget))
         extra = 2 if random.random() < 0.1 else random.choice([0, 1])    # bit 0 is cleared by JALR
         rd = random.choice(FREE_GPRS + [0])
+        if random.random() < 0.3:
+            rd = random.choice([0, 1])
         target = 'jalr{}'.format(len(self.p.words))
+        use_c = rd in (0, 1) and not self.no_c and random.random() < C_PROB
         self.p.emit(u_type(0, JALR_REG, AUIPC_OP), 'AUIPC x{}, 0'.format(JALR_REG))
-        self.p.emit_fixup(target, lambda off, d=rd, e=extra:
-                          (i_type(off + 4 + e, JALR_REG, 0, d, JALR_OP),
-                           'JALR x{}, {}(x{})'.format(d, off + 4 + e, JALR_REG)))
+        if use_c:        # ADDI x25, x25, offset; C.JR / C.JALR x25
+            self.p.emit_fixup(target, lambda off, e=extra:
+                              (i_type(off + 4 + e, JALR_REG, 0, JALR_REG, OP_IMM),
+                               'ADDI x{0}, x{0}, {1}'.format(JALR_REG, off + 4 + e)))
+            self.p.emit('100' + str(rd) + bits(JALR_REG, 5) + '0000010', 'C.{} x{}'.format('JALR' if rd else 'JR', JALR_REG))
+        else:
+            self.p.emit_fixup(target, lambda off, d=rd, e=extra:
+                              (i_type(off + 4 + e, JALR_REG, 0, d, JALR_OP),
+                               'JALR x{}, {}(x{})'.format(d, off + 4 + e, JALR_REG)))
         for _ in range(skip):
             self.emit_simple()
         self.p.label(target)
-        return skip + 2
+        if extra == 2:
+            self.p.emit(C_NOP, 'C.NOP  (the JALR lands 2 bytes after the label, on the next instruction)')
+        return skip + 2 + use_c + (extra == 2)
 
     def emit_pa_fault(self, budget, vm=False):
         """An access through x25: outside RAM, fetch (1), load/LR (5), store/SC/AMO (7); with vm (RV32)
@@ -771,7 +1012,7 @@ class Generator:
         p.emit(i_type(0x306, random.randint(0, 7), 5, 0, SYSTEM), 'CSRRWI x0, mcounteren, ..')
         p.emit(i_type(0x106, random.randint(0, 7), 5, 0, SYSTEM), 'CSRRWI x0, scounteren, ..')
         mode = random.randint(0, 3)       # bit 1 is WARL: 2 -> direct, 3 -> vectored
-        put(0x105, 4 * p.labels['stab'] | mode, note='(stvec, mode {})'.format(mode))
+        put(0x105, p.labels['stab'] | mode, note='(stvec, mode {})'.format(mode))
         read(0x105)
         put(0x300, MSTATUS_MPP | TSR | 0x100 | 0x22 | 0x80 | MSTATUS_MPRV, 3, '(MPP/TSR/SPP/SIE/SPIE/MPIE/MPRV cleared)')
         self.emit_root0(user=False)
@@ -818,12 +1059,12 @@ class Generator:
         self.in_loop = True
         iterations = random.randint(1, 4)
         self.p.emit(i_type(iterations, 0, 0, LOOP_REG, OP_IMM), 'ADDI x{}, x0, {}'.format(LOOP_REG, iterations))
-        start = len(self.p.words)
+        start = self.p.size
         body = random.randint(1, min(5, budget - 4))
         for _ in range(body):
             self.emit_simple(allow_traps=False)
         self.p.emit(i_type(-1, LOOP_REG, 0, LOOP_REG, OP_IMM), 'ADDI x{}, x{}, -1'.format(LOOP_REG, LOOP_REG))
-        off = 4 * (start - len(self.p.words))
+        off = start - self.p.size
         self.p.emit(b_type(off, 0, LOOP_REG, BRANCHES['BNE']), 'BNE x{}, x0, {:+d}'.format(LOOP_REG, off))
         self.in_loop = False
         self.stored = []         # (offset, size) of earlier stores, reused by loads
@@ -900,9 +1141,15 @@ class Generator:
         p.emit(i_type(0x341, JALR_REG, 1, 0, SYSTEM), 'CSRRW x0, mepc, x{}  (fetch fault: resume after the JALR)'.format(JALR_REG))
         p.emit(i_type(0x302, 0, 0, 0, SYSTEM), 'MRET')
         p.emit(i_type(0x341, 0, 2, 30, SYSTEM), 'CSRRS x30, mepc, x0')
-        p.emit(b_type(44, 0, 29, BRANCHES['BLT']), 'BLT x29, x0, +44  (interrupt: clear software mip, return to it)')
-        p.emit(i_type(4, 30, 0, 30, OP_IMM), 'ADDI x30, x30, 4')
+        p.emit(b_type(68, 0, 29, BRANCHES['BLT']), 'BLT x29, x0, +68  (interrupt: clear software mip, return to it)')
+        p.emit(i_type(0, 30, 5, 29, LOAD), 'LHU x29, 0(x30)  (first parcel of the instruction)')
+        p.emit(i_type(3, 29, 7, 29, OP_IMM), 'ANDI x29, x29, 3')
+        p.emit(i_type(-3, 29, 0, 29, OP_IMM), 'ADDI x29, x29, -3  (0: 32-bit instruction)')
+        p.emit(i_type(2, 30, 0, 30, OP_IMM), 'ADDI x30, x30, 2')
+        p.emit(b_type(8, 0, 29, BRANCHES['BNE']), 'BNE x29, x0, +8  (16-bit instruction)')
+        p.emit(i_type(2, 30, 0, 30, OP_IMM), 'ADDI x30, x30, 2')
         p.emit(i_type(0x341, 30, 1, 0, SYSTEM), 'CSRRW x0, mepc, x30')
+        p.emit(i_type(0x342, 0, 2, 29, SYSTEM), 'CSRRS x29, mcause, x0')
         p.emit(i_type(-8, 29, 0, 30, OP_IMM), 'ADDI x30, x29, -8')
         p.emit(i_type(2, 30, 3, 30, OP_IMM), 'SLTIU x30, x30, 2  (ECALL from U or S)')
         p.emit(b_type(20, 0, 30, BRANCHES['BEQ']), 'BEQ x30, x0, +20  (not an ECALL from U/S)')
@@ -919,10 +1166,23 @@ class Generator:
             p.emit_fixup('smain', lambda off: (j_type(off, 0), 'JAL x0, smain  ({:+d})'.format(off)))
         p.label('smain')
         p.emit(i_type(0x142, 0, 2, 22, SYSTEM), 'CSRRS x22, scause, x0')
+        # a fetch fault first: sepc is not readable, so its parcel is never read
+        p.emit(i_type(-1, 22, 0, 23, OP_IMM), 'ADDI x23, x22, -1')
+        p.emit(b_type(12, 0, 23, BRANCHES['BEQ']), 'BEQ x23, x0, +12  (fetch access fault)')
+        p.emit(i_type(-12, 22, 0, 23, OP_IMM), 'ADDI x23, x22, -12')
+        p.emit(b_type(12, 0, 23, BRANCHES['BNE']), 'BNE x23, x0, +12  (not a fetch access/page fault)')
+        p.emit(i_type(0x141, JALR_REG, 1, 0, SYSTEM), 'CSRRW x0, sepc, x{}  (fetch fault: resume after the JALR)'.format(JALR_REG))
+        p.emit(i_type(0x102, 0, 0, 0, SYSTEM), 'SRET')
         p.emit(i_type(0x141, 0, 2, 23, SYSTEM), 'CSRRS x23, sepc, x0')
-        p.emit(b_type(32, 0, 22, BRANCHES['BLT']), 'BLT x22, x0, +32  (interrupt: disable it, return to it)')
-        p.emit(i_type(4, 23, 0, 23, OP_IMM), 'ADDI x23, x23, 4')
+        p.emit(b_type(56, 0, 22, BRANCHES['BLT']), 'BLT x22, x0, +56  (interrupt: disable it, return to it)')
+        p.emit(i_type(0, 23, 5, 22, LOAD), 'LHU x22, 0(x23)  (first parcel of the instruction)')
+        p.emit(i_type(3, 22, 7, 22, OP_IMM), 'ANDI x22, x22, 3')
+        p.emit(i_type(-3, 22, 0, 22, OP_IMM), 'ADDI x22, x22, -3  (0: 32-bit instruction)')
+        p.emit(i_type(2, 23, 0, 23, OP_IMM), 'ADDI x23, x23, 2')
+        p.emit(b_type(8, 0, 22, BRANCHES['BNE']), 'BNE x22, x0, +8  (16-bit instruction)')
+        p.emit(i_type(2, 23, 0, 23, OP_IMM), 'ADDI x23, x23, 2')
         p.emit(i_type(0x141, 23, 1, 0, SYSTEM), 'CSRRW x0, sepc, x23')
+        p.emit(i_type(0x142, 0, 2, 22, SYSTEM), 'CSRRS x22, scause, x0')
         p.emit(i_type(-8, 22, 0, 23, OP_IMM), 'ADDI x23, x22, -8')
         p.emit(b_type(28, 0, 23, BRANCHES['BNE']), 'BNE x23, x0, +28  (not an ECALL from U)')
         p.emit(i_type(0x100, 0, 0, 23, OP_IMM), 'ADDI x23, x0, 0x100')
@@ -931,11 +1191,6 @@ class Generator:
         p.emit(i_type(0x222, 0, 0, 23, OP_IMM), 'ADDI x23, x0, 0x222')
         p.emit(i_type(0x104, 23, 3, 0, SYSTEM), 'CSRRC x0, sie, x23')
         p.emit(i_type(0x102, 0, 0, 0, SYSTEM), 'SRET')
-        p.emit(i_type(-1, 22, 0, 23, OP_IMM), 'ADDI x23, x22, -1')
-        p.emit(b_type(12, 0, 23, BRANCHES['BEQ']), 'BEQ x23, x0, +12  (fetch access fault)')
-        p.emit(i_type(-12, 22, 0, 23, OP_IMM), 'ADDI x23, x22, -12')
-        p.emit(b_type(8, 0, 23, BRANCHES['BNE']), 'BNE x23, x0, +8  (not a fetch access/page fault)')
-        p.emit(i_type(0x141, JALR_REG, 1, 0, SYSTEM), 'CSRRW x0, sepc, x{}  (fetch fault: resume after the JALR)'.format(JALR_REG))
         p.emit(i_type(0x102, 0, 0, 0, SYSTEM), 'SRET')
         # prologue
         p.label('start')
@@ -950,7 +1205,7 @@ class Generator:
             if random.random() < 0.5:
                 rs = random.choice(FREE_GPRS)
                 p.emit(r_type(0b1111000, 0, rs, 0, fr, OP_FP), 'FMV.W.X f{}, x{}'.format(fr, rs))
-        self.li(28, 4 * p.labels['stab'])
+        self.li(28, p.labels['stab'])
         p.emit(i_type(0x105, 28, 1, 0, SYSTEM), 'CSRRW x0, stvec, x28')
         frm = random.randint(0, 4)
         p.emit(i_type(0x002, frm, 5, 0, SYSTEM), 'CSRRWI x0, frm, {}'.format(frm))
@@ -967,6 +1222,7 @@ class Generator:
         # body
         body_end = len(p.words) + self.count
         while len(p.words) < body_end:
+            body_end += self.straddle()
             budget = body_end - len(p.words)
             roll = random.random()
             n = 0
@@ -998,31 +1254,40 @@ class Generator:
                 self.emit_simple()
         # end: self-loop
         p.emit(j_type(0, 0), 'JAL x0, 0  (end of program)')
-        assert len(p.words) * 4 <= MEM_BYTES - self.data_bytes
+        assert p.size <= MEM_BYTES - self.data_bytes
         p.resolve()
         return p.words
 
 
 def write_outputs(words, out_dir, xlen, vm_mode=None):
+    image = bytearray()
+    for w in words:
+        image += int(w[0], 2).to_bytes(len(w[0]) // 8, 'little')
+    while len(image) % 4:
+        image += b'\0\0'
+    nwords = len(image) // 4
     with open(os.path.join(out_dir, 'binary1.txt'), 'w') as f:
-        for w in words:
-            f.write(w[0] + '\n')
+        for i in range(nwords):
+            f.write(format(int.from_bytes(image[4 * i:4 * i + 4], 'little'), '032b') + '\n')
     with open(os.path.join(out_dir, 'assembly1.s'), 'w') as f:
         f.write('test1.elf:     file format elf{}-littleriscv\n\n\n'.format(xlen))
         if vm_mode is not None:
             f.write('# translation: Sv{} (seed-selected)\n\n'.format(39 + 9 * vm_mode))
         f.write('Disassembly of section .text:\n\n00000000 <main>:\n')
-        for i, w in enumerate(words):
-            f.write('{:x}:\t\t{:08x}\t{}\n'.format(4 * i, int(w[0], 2), w[1]))
+        address = 0
+        for w in words:
+            digits = len(w[0]) // 4
+            text = '{:0{}x}'.format(int(w[0], 2), digits) if digits <= 8 else '....'
+            f.write('{:x}:\t\t{}\t{}\n'.format(address, text, w[1]))
+            address += len(w[0]) // 8
     with open(os.path.join(out_dir, 'hex1.v'), 'w') as f:
         f.write('@00000000\n')
-        for i, w in enumerate(words):
-            v = int(w[0], 2)
+        for i in range(nwords):
             if i % 4 == 0 and i != 0:
                 f.write('\n')
-            f.write(' '.join('{:02x}'.format((v >> (8 * b)) & 0xFF) for b in range(4)) + ' ')
+            f.write(' '.join('{:02x}'.format(b) for b in image[4 * i:4 * i + 4]) + ' ')
     with open(os.path.join(out_dir, 'program_info.txt'), 'w') as f:
-        f.write('{}\n'.format(len(words)))
+        f.write('{}\n'.format(nwords))
 
 
 def main():
@@ -1039,10 +1304,10 @@ def main():
     gen = Generator(args.xlen, args.count, not args.no_interrupts, not args.no_fp)
     gen.vm_mode = seed % 3
     words = gen.generate()
-    if len(words) > 1000:
-        raise SystemExit('program too large for the shared 128 KiB RAM: {} words'.format(len(words)))
+    if gen.p.size > VM_ROOT:
+        raise SystemExit('program too large: {} bytes reach the page tables at 0x{:x}'.format(gen.p.size, VM_ROOT))
     write_outputs(words, args.out_dir, args.xlen, gen.vm_mode if args.xlen == 64 else None)
-    print('xlen={} seed={} words={}{}'.format(args.xlen, seed, len(words), ' vm=Sv{}'.format(39 + 9 * gen.vm_mode) if args.xlen == 64 else ''))
+    print('xlen={} seed={} words={}{}'.format(args.xlen, seed, (gen.p.size + 3) // 4, ' vm=Sv{}'.format(39 + 9 * gen.vm_mode) if args.xlen == 64 else ''))
 
 
 if __name__ == '__main__':

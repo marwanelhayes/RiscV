@@ -14,8 +14,12 @@
 //     interrupt is taken before the instruction (MEI > MSI > MTI; always
 //     enabled below M) and an unknown CSR, a CSR above the current mode, a
 //     U-mode counter read blocked by mcounteren, MRET outside M or WFI in U
-//     with TW = 1, or an FP instruction / fcsr access with mstatus.FS = Off is an
-//     illegal-instruction exception
+//     with TW = 1, or an fcsr access with mstatus.FS = Off is an
+//     illegal-instruction exception (an F opcode with FS = Off is decode's job)
+//   - FsOff = (mstatus.FS == Off)
+//   - fflags accrue (OR) the flags of an FP instruction, and FS becomes Dirty when it
+//     wrote an FPR or raised a flag, when it commits without a trap (Unpriv §20.2,
+//     Priv §3.1.6.7)
 //   - TrapIsSet = TrapTaken || (Commit && mret)
 //   - CsrOutPC = trap vector (vectored interrupts: base + 4*cause) or mepc
 //   - PrivMode = current mode; WfiStall = WFI retired and no enabled
@@ -38,14 +42,14 @@ package csr_predictor_pkg;
 
         `uvm_component_utils(csr_predictor)
 
-        localparam int XL    = FINAL_DATA_WIDTH;
-        localparam int S_SRC [3] = '{1, 5, 9}; // SSI, STI, SEI
+        localparam int XL = FINAL_DATA_WIDTH;
+        localparam int S_SRC[3] = '{1, 5, 9};           // SSI, STI, SEI
         typedef logic [XL-1:0] x_t;
 
         // ── B3 coverage (model state at the cycle the item is sampled) ──────
         covergroup priv_cg with function sample(logic [1:0] mode, bit csr, csr_index_t idx, bit exists,
                                                 logic [2:0] cen, bit trap, bit intr, int code,
-                                                bit         wfi, bit tw, int wake);
+                                                bit wfi, bit tw, int wake);
             mode_cp:    coverpoint mode { bins u = {2'b00}; bins s = {2'b01}; bins m = {2'b11}; }
             csr_lvl_cp: coverpoint idx[9:8] iff(csr) { bins lvl[] = {[0:3]}; }
             exists_cp:  coverpoint exists iff(csr) { bins no = {0}; bins yes = {1}; }
@@ -109,7 +113,13 @@ package csr_predictor_pkg;
         // B4 S trap entry (mode x delegated synchronous cause) and SRET (SPP x SPIE x SIE, TSR x mode)
         covergroup s_trap_cg with function sample(logic [1:0] mode, int code);
             mode_cp:  coverpoint mode { bins u = {2'b00}; bins s = {2'b01}; }
-            cause_cp: coverpoint code { bins c[] = {0, 2, 3, 4, 6, 8, 9}; }
+            cause_cp: coverpoint code
+            {
+                bins c[] = {2, 3, 5, 7, 8, 9};
+                // IALIGN = 16: cause 0 cannot occur (Unpriv §27.1); misaligned loads and stores succeed in
+                // main memory, and misaligned I/O or LR/SC/AMO take access faults 5/7 (Unpriv §2.6, §13.4)
+                illegal_bins misaligned = {0, 4, 6};
+            }
             trap_cx:  cross mode_cp, cause_cp;
         endgroup
         covergroup sret_cg with function sample(bit spp, bit spie, bit sie, bit tsr, logic [1:0] mode, bit illegal);
@@ -122,15 +132,63 @@ package csr_predictor_pkg;
             tsr_cx:  cross tsr_cp, mode_cp;
         endgroup
 
-        // B4 mstatus.FS: state x (FP instruction, fcsr access) x outcome
-        covergroup fs_cg with function sample(logic [1:0] fs, bit fp, bit fcsr_acc, bit trap);   // trap = illegal-instruction exception
+        // B4 mstatus.FS: state x fcsr access x outcome (an fcsr access traps only with FS = Off)
+        covergroup fs_cg with function sample(logic [1:0] fs, bit fcsr_acc, bit trap);   // trap = illegal-instruction exception
             fs_cp:   coverpoint fs { bins off = {0}; bins initial_ = {1}; bins clean = {2}; bins dirty = {3}; }
-            use_cp:  coverpoint {fcsr_acc, fp} { bins none = {0}; bins fp_op = {1}; bins fcsr = {2}; }
+            use_cp:  coverpoint fcsr_acc { bins none = {0}; bins fcsr = {1}; }
             trap_cp: coverpoint trap;
             fs_cx:   cross fs_cp, use_cp, trap_cp
             {
-                ignore_bins off_no_trap  = binsof(fs_cp.off) && !binsof(use_cp.none) && binsof(trap_cp) intersect {0};
-                ignore_bins on_trap      = !binsof(fs_cp.off) && !binsof(use_cp.none) && binsof(trap_cp) intersect {1};
+                ignore_bins off_no_trap  = binsof(fs_cp.off) && binsof(use_cp.fcsr) && binsof(trap_cp) intersect {0};
+                ignore_bins on_trap      = !binsof(fs_cp.off) && binsof(use_cp.fcsr) && binsof(trap_cp) intersect {1};
+            }
+        endgroup
+
+        // FS transitions at every commit: state before / after x what the instruction did
+        // (nothing, FPR write, flags only, both) x trap. Dirty is reached from every state exactly when the
+        // instruction wrote an FPR or raised a flag and did not trap (Priv §3.1.6.7).
+        covergroup fs_dirty_cg with function sample(logic [1:0] fs_pre, logic [1:0] fs_post, bit wr, bit flags, bit trap);
+            trans_cp: coverpoint {fs_pre, fs_post}
+            {
+                bins off_to_dirty     = {4'b00_11};
+                bins initial_to_dirty = {4'b01_11};
+                bins clean_to_dirty   = {4'b10_11};
+                bins dirty_stays      = {4'b11_11};
+                bins off_stays        = {4'b00_00};
+                bins initial_stays    = {4'b01_01};
+                bins clean_stays      = {4'b10_10};
+            }
+            cause_cp: coverpoint {flags, wr} { bins none = {0}; bins fpr_write = {1}; bins flags_only = {2}; bins both = {3}; }
+            trap_cp:  coverpoint trap;
+            fs_dirty_cx: cross trans_cp, cause_cp, trap_cp
+            {
+                // moving to Dirty needs a cause and no trap; staying below Dirty needs no cause or a trap
+                illegal_bins dirty_without_cause = (binsof(trans_cp.off_to_dirty) || binsof(trans_cp.initial_to_dirty) || binsof(trans_cp.clean_to_dirty)) &&
+                                                  (binsof(cause_cp.none) || binsof(trap_cp) intersect {1});
+                illegal_bins stays_with_cause    = (binsof(trans_cp.off_stays) || binsof(trans_cp.initial_stays) || binsof(trans_cp.clean_stays)) &&
+                                                  !binsof(cause_cp.none) && binsof(trap_cp) intersect {0};
+            }
+        endgroup
+
+        // fflags accrual at every commit: flags raised x whether fflags changed x trap.
+        // The OR of a flag already set changes nothing, and a trapping instruction accrues nothing.
+        covergroup fflags_cg with function sample(logic [4:0] flags, bit changed, bit trap);
+            flags_cp: coverpoint flags
+            {
+                bins none  = {5'b00000};
+                bins nx    = {5'b00001};
+                bins uf    = {5'b00010};
+                bins of    = {5'b00100};
+                bins dz    = {5'b01000};
+                bins nv    = {5'b10000};
+                bins multi = {[5'b00011:5'b11111]} with (!$onehot(item));
+            }
+            changed_cp: coverpoint changed { bins same = {0}; bins grew = {1}; }
+            trap_cp:    coverpoint trap;
+            fflags_cx:  cross flags_cp, changed_cp, trap_cp
+            {
+                illegal_bins none_grew = binsof(flags_cp.none) && binsof(changed_cp.grew);
+                illegal_bins trap_grew = binsof(trap_cp) intersect {1} && binsof(changed_cp.grew);
             }
         endgroup
 
@@ -244,6 +302,8 @@ package csr_predictor_pkg;
             satp_cg = new();
             flush_cg = new();
             medeleg_cg = new();
+            fs_dirty_cg = new();
+            fflags_cg = new();
         endfunction:new
 
         csr_reg_block reg_block;
@@ -358,11 +418,12 @@ package csr_predictor_pkg;
             csr_item exp;
             x_t rv, src, wv, base, rmw, tvec;
             logic [63:0] w64;
-            logic [3:0]  wr_mode;
-            bit          satp_wr, mode_ok, mode_change, asid_zero, asid_ones;
-            bit          exists, legal, illegal, irq, exc, trap_taken, mret_taken, sret_taken, to_s, wr, minstret_written, wake;
-            int          code, irq_code;
-            logic [1:0]  priv;
+            logic [3:0] wr_mode;
+            bit satp_wr, mode_ok, mode_change, asid_zero, asid_ones;
+            bit exists, legal, illegal, irq, exc, trap_taken, mret_taken, sret_taken, to_s, wr, minstret_written, wake;
+            int code, irq_code;
+            logic [1:0] priv, fs_before;
+            logic [4:0] ff_before;
             iss_commit_t dummy;
 
             if(!t.rst)
@@ -386,8 +447,7 @@ package csr_predictor_pkg;
             exists = m.csr_read(t.CsrIndex, rv);            // read mux value, whatever the mode
             m.priv = priv;
             illegal = (t.CsrAccess && !legal) || m.sys_illegal(t.mret, t.sret, t.Wfi) ||
-                      (t.SfenceVma && (priv == 2'b00 || (priv == 2'b01 && m.mstatus_tvm))) ||
-                      (t.FpOp && m.mstatus_fs == 2'b00);
+                      (t.SfenceVma && (priv == 2'b00 || (priv == 2'b01 && m.mstatus_tvm)));
             exc  = t.ExcValid || illegal;
             code = illegal ? 2 : int'(t.ExcCause);
             irq_code = m.irq_code(t.ExternalInterrupt, t.TimerInterrupt, t.SoftwareInterrupt, t.SExternalInterrupt);
@@ -431,6 +491,7 @@ package csr_predictor_pkg;
             exp.PrivMode     = priv_mode_t'(priv);
             exp.DataMode     = priv_mode_t'(m.mstatus_mprv ? m.mstatus_mpp : priv);
             exp.WfiStall     = wfi_wait && !wake;
+            exp.FsOff        = (m.mstatus_fs == 2'b00);
             exp.TLBFlush     = t.Commit && !trap_taken && (t.SfenceVma || mode_change);
             exp.TLBFlushAnyVA   = !t.SfenceVma || (t.CsrIn == '0);              // rs1 value
             exp.TLBFlushAnyAsid = !t.SfenceVma || (t.SfenceAsid == '0);         // rs2 value, ASID bits
@@ -471,7 +532,7 @@ package csr_predictor_pkg;
                     mmu_cg.sample(priv, m.mstatus_tvm, t.SfenceVma);
                 if(exp.TLBFlush)
                     flush_cg.sample(t.SfenceVma, mode_change, exp.TLBFlushAnyVA, exp.TLBFlushAnyAsid);
-                fs_cg.sample(m.mstatus_fs, t.FpOp, t.CsrAccess && (t.CsrIndex inside {fflags, frm, fcsr}), illegal);
+                fs_cg.sample(m.mstatus_fs, t.CsrAccess && (t.CsrIndex inside {fflags, frm, fcsr}), illegal);
                 // Sstc: access rules, STIP source, time against stimecmp
                 if(t.CsrAccess && t.CsrIndex == stimecmp)
                     sstc_access_cg.sample(priv, m.menvcfg_stce, m.mcounteren[1], legal);
@@ -510,8 +571,22 @@ package csr_predictor_pkg;
                     if(satp_wr)
                         satp_cg.sample(wr_mode, asid_zero, asid_ones, mode_change);
                 end
-                if(t.Commit && !trap_taken && t.FpOp && t.FpRegWrite)
-                    m.mstatus_fs = 2'b11;                           // an FPR write dirties FS
+                if(t.Commit)
+                begin
+                    fs_before = m.mstatus_fs;
+                    ff_before = m.fflags;
+                end
+                if(t.Commit && !trap_taken)
+                begin
+                    m.fflags = m.fflags | 5'(t.FpFlags);               // Unpriv §20.2: accrued flags are ORed
+                    if(t.FpRegWrite || (t.FpFlags != '0))
+                        m.mstatus_fs = 2'b11;                          // Priv §3.1.6.7: FPR write or flags dirty FS
+                end
+                if(t.Commit)
+                begin
+                    fs_dirty_cg.sample(fs_before, m.mstatus_fs, t.FpRegWrite, (t.FpFlags != '0), trap_taken);
+                    fflags_cg.sample(5'(t.FpFlags), (m.fflags != ff_before), trap_taken);
+                end
                 if(t.Commit && !trap_taken && !minstret_written)
                     m.minstret = m.minstret + 1;
                 if(t.Commit && t.Wfi && !trap_taken)

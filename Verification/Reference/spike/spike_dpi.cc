@@ -29,7 +29,7 @@
 // Core profile: the implementation choices the specs leave open, set the way
 // the core documents them (riscv_iss_pkg.sv header). Everything else is
 // Spike's own reading of the specs.
-//   - ISA rv<XLEN>imaf_zicsr_zicntr_zifencei_sstc, M, S and U modes (priv "MSU"),
+//   - ISA rv<XLEN>imafc_zicsr_zicntr_zifencei_zicclsm_sstc (Zicclsm: misaligned loads/stores succeed), M, S and U modes (priv "MSU"),
 //     no mcountinhibit, WFI is a NOP (wfi_as_nop)
 //   - Sv32 on RV32, Sv39 / Sv48 / Sv57 on RV64 (max_vaddr_bits 32 / 57),
 //     ASID on both (ASIDLEN 9 / 16), Svade: A/D are never written. The
@@ -42,8 +42,7 @@
 //   - scontext does not exist; medeleg bit 19 (Zicntr fault) is writable, as in Spike
 //   - misa is read-only; mvendorid = the core's value, marchid = 0
 //   - mtval/stval = 0 for illegal-instruction and breakpoint traps
-//   - mstatus.FS is real (reset Off); only an FP register or fcsr write dirties it
-//   - FP operations do not accrue fflags (known core gap)
+//   - mstatus.FS is real (reset Off)
 //   - mcycle/cycle(h) reads return the DUT's value (not predictable)
 //   - time/timeh read the TB's mtime: spike_step syncs it into Spike's time
 //     CSR before every step, so Spike's own read path (mcounteren gate,
@@ -171,12 +170,13 @@ void apply_profile() {
     m.erase(CSR_SCONTEXT);
 }
 
-// The instruction word at pc, 0 if the fetch faults. Spike's own translated
-// fetch path, two 16-bit parcels (mmu.h fetch_jump_table): load_insn would
-// return only 16 bits of a word whose low bits are not 11.
+// The instruction at pc, 0 if the fetch faults: the 32-bit word, or the 16-bit
+// parcel when its bits [1:0] are not 11. Spike's own translated fetch path, two
+// 16-bit parcels (mmu.h fetch_jump_table).
 uint32_t insn_at(uint64_t pc) {
     try {
-        return proc->get_mmu()->fetch_jump_table<uint32_t>(pc);
+        uint32_t insn = proc->get_mmu()->fetch_jump_table<uint32_t>(pc);
+        return (insn & 3) != 3 ? (insn & 0xffff) : insn;
     } catch (trap_t&) {
         return 0;
     }
@@ -243,7 +243,7 @@ int spike_init(int xlen_in, const char* image, unsigned int mvendorid_in, const 
     while (addr + xlen / 8 <= map.mem_size && (data >> std::hex >> word))
         for (unsigned i = 0; i < xlen / 8; i++) put(addr++, uint8_t(word >> (8 * i)));
 
-    isa = "rv" + std::to_string(xlen) + "imaf_zicsr_zicntr_zifencei_sstc";
+    isa = "rv" + std::to_string(xlen) + "imafc_zicsr_zicntr_zifencei_zicclsm_sstc";
     sim->cfg.isa = isa.c_str();
     sim->cfg.priv = "MSU";
     sim->cfg.wfi_as_nop = true;
@@ -291,8 +291,6 @@ void spike_step(svBit ext, svBit tmr, svBit sw, svBit sext, uint64_t csr_rdata, 
     *insn = insn_at(s->pc);
     const uint32_t in = *insn;
     amo_insn = (in & 0x7F) == 0x2F;
-    const reg_t fflags_before = s->fflags->read();
-    const reg_t fs_before = s->mstatus->read() & MSTATUS_FS;
 
     proc->step(1);
 
@@ -333,13 +331,6 @@ void spike_step(svBit ext, svBit tmr, svBit sw, svBit sext, uint64_t csr_rdata, 
             const reg_t v = xlen == 32 ? reg_t(int64_t(int32_t(csr_rdata))) : csr_rdata;
             s->XPR.write(*rd, v);
             *rd_val = mask(v);
-        }
-        // profile: FP operations do not accrue fflags, so only an FP register write
-        // dirties FS (Spike also dirties it when a flag would be raised)
-        if ((in & 0x7F) == 0x53) {
-            s->fflags->write(fflags_before);
-            if (!*frd_we)
-                s->mstatus->write((s->mstatus->read() & ~reg_t(MSTATUS_FS)) | fs_before);
         }
     }
     *next_pc = mask(s->pc);

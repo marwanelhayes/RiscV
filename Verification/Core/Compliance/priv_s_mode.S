@@ -18,6 +18,8 @@
 #define MIE   0x8
 #define MPIE  0x80
 #define SOFT  0x222
+# first address past the 128 KiB RAM: access fault (Priv §3.6)
+#define ABOVE 0x20000
 
 #define N li t3, ((__COUNTER__) << 1) | 1
 # run the instructions, expect cause (0 = no trap)
@@ -69,7 +71,7 @@ _start:
     # WARL: medeleg keeps bits 0-9, 19 and the page faults 12, 13, 15, mideleg SSIP/STIP/SEIP,
     # scounteren 2:0, stvec bit 1 clear, senvcfg.FIOM. satp (B5.4): RV32 keeps MODE, 9 ASID bits
     # and PPN; on RV64 an all-ones write has MODE 15 (unsupported), so no field changes (Priv §12.1.11)
-    WR(medeleg, -1, 0x8B3FF)
+    WR(medeleg, -1, 0x8B3FE)
     WR(mideleg, -1, 0x222)
     WR(scounteren, -1, 7)
     WR(stvec, -1, -3)
@@ -82,7 +84,7 @@ _start:
 #endif
     WR(senvcfg, -1, 1)
     csrw senvcfg, zero
-    WR(sepc, -1, -4)           # sepc drops bits 1:0
+    WR(sepc, -1, -2)           # sepc drops bit 0 only (IALIGN = 16, Priv §3.1.14)
     csrw medeleg, zero
     csrw mideleg, zero
     csrw scounteren, zero
@@ -157,10 +159,10 @@ _start:
     EQ(t1, t0)
     CLEAN
 
-    # Delegated traps: illegal (2), breakpoint (3), misaligned load (4), ECALL from U (8)
+    # Delegated traps: illegal (2), breakpoint (3), load access fault (5), ECALL from U (8)
     la t0, strap
     csrw stvec, t0
-    li t0, 0x11C
+    li t0, 0x12C
     csrw medeleg, t0
     csrs mstatus, SIE
     TO_S
@@ -170,18 +172,16 @@ _start:
     EQ(s3, zero)
     la t0, 8b
     EQ(s4, t0)
-    TRAPS(4, la t0, dat; addi t0, t0, 1; lw t1, 0(t0))
+    TRAPS(5, li t0, ABOVE; lw t1, 0(t0))
     HAND(2)
-    la t1, dat
-    addi t1, t1, 1
+    li t1, ABOVE
     EQ(s3, t1)
     TRAPS(3, ebreak)
     HAND(2)
-    # not delegated: store misaligned (6) and ECALL from S (9) go to M with MPP = S
-    TRAPS(6, la t0, dat; addi t0, t0, 1; sw t1, 0(t0))
+    # not delegated: store access fault (7) and ECALL from S (9) go to M with MPP = S
+    TRAPS(7, li t0, ABOVE; sw t1, 0(t0))
     HAND(1)
-    la t1, dat
-    addi t1, t1, 1
+    li t1, ABOVE
     EQ(s3, t1)
     TRAPS(9, ecall)
     HAND(1)
@@ -518,8 +518,6 @@ tohost:
     .8byte 0
     .data
     .balign 8
-dat:
-    .8byte 0, 0
 itab:
     GROUP(0x2, 1)
     GROUP(0x20, 5)

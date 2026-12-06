@@ -45,55 +45,49 @@ package mem_predictor_pkg;
 
         localparam int DEPTH = (2**(FINAL_ADDR_WIDTH-2));
 
-        localparam int DATA_BYTES    = FINAL_DATA_WIDTH / 8;          //4 for 32-bit data
-        localparam int SETS          = CACHE_TOTAL_LINES / CACHE_WAY; // 256
-        localparam int LINE_BYTES    = CACHE_LINE_WORDS * DATA_BYTES; // 16
-        localparam int TRANSFER_SIZE = $clog2(DATA_BYTES);            // AXI size encoding (0=1B, 1=2B, 2=4B, ...)
+        localparam int DATA_BYTES  = FINAL_DATA_WIDTH / 8; //4 for 32-bit data
+        localparam int SETS        = CACHE_TOTAL_LINES / CACHE_WAY; // 256
+        localparam int LINE_BYTES  = CACHE_LINE_WORDS * DATA_BYTES; // 16
+        localparam int TRANSFER_SIZE = $clog2(DATA_BYTES); // AXI size encoding (0=1B, 1=2B, 2=4B, ...)
 
-        localparam int BYTE_OFF_W = (DATA_BYTES  > 1)  ? $clog2(DATA_BYTES)  : 0;             //2
-        localparam int OFF_W      = (LINE_BYTES  > 1)  ? $clog2(LINE_BYTES)  : 0;             //4
-        localparam int IDX_W_RAW  = (SETS        > 1)  ? $clog2(SETS)        : 0;             //5
-        localparam int IDX_W      = (IDX_W_RAW   > 0)  ? IDX_W_RAW           : 1;             //5
-        localparam int WAY_W      = (CACHE_WAY         > 1)  ? $clog2(CACHE_WAY)         : 1; //1
-        localparam int WORD_W_RAW = (CACHE_LINE_WORDS  > 1)  ? $clog2(CACHE_LINE_WORDS)  : 0; //2
-        localparam int WORD_W     = (WORD_W_RAW  > 0)  ? WORD_W_RAW          : 1;             //2
-        localparam int TAG_W      = FINAL_ADDR_WIDTH - OFF_W - IDX_W_RAW;                     //1
+        localparam int BYTE_OFF_W  = (DATA_BYTES  > 1)  ? $clog2(DATA_BYTES)  : 0; //2
+        localparam int OFF_W       = (LINE_BYTES  > 1)  ? $clog2(LINE_BYTES)  : 0; //4
+        localparam int IDX_W_RAW   = (SETS        > 1)  ? $clog2(SETS)        : 0; //5
+        localparam int IDX_W       = (IDX_W_RAW   > 0)  ? IDX_W_RAW           : 1; //5
+        localparam int WAY_W       = (CACHE_WAY         > 1)  ? $clog2(CACHE_WAY)         : 1; //1
+        localparam int WORD_W_RAW  = (CACHE_LINE_WORDS  > 1)  ? $clog2(CACHE_LINE_WORDS)  : 0; //2
+        localparam int WORD_W      = (WORD_W_RAW  > 0)  ? WORD_W_RAW          : 1; //2
+        localparam int TAG_W       = FINAL_ADDR_WIDTH - OFF_W - IDX_W_RAW; //1
 
         // Single-cycle reference data memory. Inits to 0 to match the
         // data_memory AXI slave (which clears its array at time 0).
-        logic signed [FINAL_DATA_WIDTH-1:0] memory          [DEPTH];
-        logic signed [FINAL_DATA_WIDTH-1:0] cache           [SETS][CACHE_WAY][CACHE_LINE_WORDS];
-        logic                               cache_valid     [SETS][CACHE_WAY];
-        logic        [TAG_W-1:0]            cache_tag       [SETS][CACHE_WAY];
-        logic        [WAY_W-1:0]            cache_victim    [SETS];
-        logic        [3:0]                  lru_counter     [SETS][CACHE_WAY];
-        logic                               cache_dirty     [SETS][CACHE_WAY];
-        logic        [CACHE_WAY-1:0]        cache_hit_array;
-        logic        [WAY_W-1:0]            lru_way;
-        logic                               cache_hit;
-        logic        [IDX_W-1:0]            CpuIdx;
-        logic        [TAG_W-1:0]            CpuTag;
-        logic        [OFF_W-1:0]            CpuOffset;
-        logic        [FINAL_ADDR_WIDTH-1:0] CPUAddr;
-        logic        [FINAL_ADDR_WIDTH-3:0] OldTagAddr;
-        logic        [FINAL_ADDR_WIDTH-3:0] AddressAlign;
+        logic signed [FINAL_DATA_WIDTH-1:0] memory [DEPTH];
+        logic signed [FINAL_DATA_WIDTH-1:0] cache [SETS][CACHE_WAY][CACHE_LINE_WORDS];
+        logic cache_valid [SETS][CACHE_WAY];
+        logic [TAG_W-1:0] cache_tag [SETS][CACHE_WAY];
+        logic [WAY_W-1:0] cache_victim [SETS];
+        logic [3:0] lru_counter [SETS][CACHE_WAY];
+        logic cache_dirty [SETS][CACHE_WAY];
+        logic [CACHE_WAY-1:0] cache_hit_array;
+        logic [WAY_W-1:0] lru_way;
+        logic cache_hit;
+        logic [IDX_W-1:0] CpuIdx;
+        logic [TAG_W-1:0] CpuTag;
+        logic [OFF_W-1:0] CpuOffset;
+        logic [FINAL_ADDR_WIDTH-1:0] CPUAddr;
+        logic [FINAL_ADDR_WIDTH-3:0] OldTagAddr;
+        logic [FINAL_ADDR_WIDTH-3:0] AddressAlign;
 
         // ── MEM/WB pipeline-register shadows (emit-before-update) ────────────
         logic signed [FINAL_DATA_WIDTH-1:0] q_ReadDataW;
         gpr_t                               q_RdW;
         logic                               q_RegWriteW;
         selector_t                          q_SelectorW;
-        logic        [FINAL_ADDR_WIDTH-1:0] q_PCPlus4W;
-        logic        [FINAL_DATA_WIDTH-1:0] q_CsrOutW;
+        logic [FINAL_ADDR_WIDTH-1:0]        q_PCPlus4W;
+        logic [FINAL_DATA_WIDTH-1:0]        q_CsrOutW;
         logic signed [FINAL_DATA_WIDTH-1:0] q_ALUOutW;
         fpr_t                               q_RdFW;
-        logic                        q_OverflowW;
-        logic                        q_UnderflowW;
-        logic                        q_NaNW;
-        logic                        q_InfW;
-        logic                        q_ZeroW;
-        logic                        q_InvalidDivW;
-        logic [FINAL_DATA_WIDTH-1:0] q_FPUOutW;
+        logic [FINAL_DATA_WIDTH-1:0]        q_FPUOutW;
         move_operation_t                    q_MoveOperationW;
         logic                               q_FPURegWriteW;
 
@@ -121,12 +115,6 @@ package mem_predictor_pkg;
             q_PCPlus4W       = '0;
             q_CsrOutW        = '0;
             q_RdFW           = f0;
-            q_OverflowW      = 1'b0;
-            q_UnderflowW     = 1'b0;
-            q_NaNW           = 1'b0;
-            q_InfW           = 1'b0;
-            q_ZeroW          = 1'b0;
-            q_InvalidDivW    = 1'b0;
             q_FPUOutW        = '0;
             q_MoveOperationW = FPUToFPU;
             q_FPURegWriteW   = 1'b0;
@@ -440,12 +428,6 @@ package mem_predictor_pkg;
             q_CsrOutW        = t.CsrOutM;
             q_PCPlus4W       = t.PCPlus4M;
             q_RdFW           = t.RdFM;
-            q_OverflowW      = t.OverflowM;
-            q_UnderflowW     = t.UnderflowM;
-            q_NaNW           = t.NaNM;
-            q_InfW           = t.InfM;
-            q_ZeroW          = t.ZeroM;
-            q_InvalidDivW    = t.InvalidDivM;
             q_FPUOutW        = t.FPUOutM;
             q_MoveOperationW = t.MoveOperationM;
             q_FPURegWriteW   = t.FPURegWriteM;
@@ -468,12 +450,6 @@ package mem_predictor_pkg;
             exp.CsrOutW        = q_CsrOutW;
             exp.ALUOutW        = q_ALUOutW;
             exp.RdFW           = q_RdFW;
-            exp.OverflowW      = q_OverflowW;
-            exp.UnderflowW     = q_UnderflowW;
-            exp.NaNW           = q_NaNW;
-            exp.InfW           = q_InfW;
-            exp.ZeroW          = q_ZeroW;
-            exp.InvalidDivW    = q_InvalidDivW;
             exp.FPUOutW        = q_FPUOutW;
             exp.MoveOperationW = q_MoveOperationW;
             exp.FPURegWriteW   = q_FPURegWriteW;

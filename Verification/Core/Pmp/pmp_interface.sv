@@ -10,17 +10,19 @@ import pmp_item_pkg::*;
 interface pmp_interface (input bit clk);
 
     logic [PMP_PA_W-1:0] PAddr;
-    logic                Double, IsFetch, IsStore;
+    logic [1:0] ExtraGrains;
+    logic IsFetch, IsStore;
     priv_mode_t Mode;
-    logic [7:0]            PmpCfg  [PMP_ENTRIES];
+    logic [7:0] PmpCfg [PMP_ENTRIES];
     logic [PMP_ADDR_W-1:0] PmpAddr [PMP_ENTRIES];
-    logic                  Allow;
-    int                    Winner;
-    bit                    Partial;
+    logic Allow;
+    int Winner;
+    bit Partial;
+    bit MidOutside;
 
     task initialize;
         PAddr = '0;
-        Double = 0;
+        ExtraGrains = 0;
         IsFetch = 0;
         IsStore = 0;
         Mode = MachineMode;
@@ -31,7 +33,7 @@ interface pmp_interface (input bit clk);
     task drv2intf (pmp_item drv);
         @(negedge clk);
         PAddr = drv.PAddr;
-        Double = drv.Double;
+        ExtraGrains = drv.ExtraGrains;
         IsFetch = drv.IsFetch;
         IsStore = drv.IsStore;
         Mode = drv.Mode;
@@ -43,7 +45,7 @@ interface pmp_interface (input bit clk);
     task intf2mon (pmp_item mon);
         @(posedge clk);
         mon.PAddr = PAddr;
-        mon.Double = Double;
+        mon.ExtraGrains = ExtraGrains;
         mon.IsFetch = IsFetch;
         mon.IsStore = IsStore;
         mon.Mode = Mode;
@@ -52,6 +54,7 @@ interface pmp_interface (input bit clk);
         mon.Allow = Allow;
         mon.Winner = Winner;
         mon.Partial = Partial;
+        mon.MidOutside = MidOutside;
     endtask:intf2mon
 
 endinterface:pmp_interface

@@ -17,7 +17,7 @@ package execute_item_pkg;
     import shared_pkg::*;
 
     typedef enum {K_BUBBLE, K_ALU, K_ALUI, K_W, K_WI, K_LOAD, K_STORE, K_BRANCH, K_JAL, K_JALR,
-                  K_LUI, K_AUIPC, K_CSR, K_ECALL, K_EBREAK, K_MRET, K_SRET, K_ILLEGAL, K_NOP, K_FP, K_WFI, K_SFENCE, K_AMO} ex_kind_t;
+                  K_LUI, K_AUIPC, K_CSR, K_ECALL, K_EBREAK, K_MRET, K_SRET, K_ILLEGAL, K_NOP, K_FP, K_WFI, K_SFENCE, K_AMO, K_FLW, K_FSW} ex_kind_t;
 
     class execute_item extends uvm_sequence_item;
 
@@ -64,8 +64,11 @@ package execute_item_pkg;
         rand logic                                EbreakE;
         rand logic                                FetchExcE;
         rand exc_cause_t                          FetchExcCauseE;
+        rand logic                                FetchExcHiE;   // fetch fault hit the second parcel
+        rand logic                                IsCompressedE; // instruction is 16 bits long
         rand logic                                DataExcM;
         rand exc_cause_t                          DataExcCauseM;
+        rand logic [FINAL_DATA_WIDTH-1:0]          DataTvalM;
         rand logic                                IllegaleInstructionE;
         rand fpr_t                                RdFE;
         rand logic [FINAL_FLP_WIDTH-1:0]          RD1FE;
@@ -77,6 +80,10 @@ package execute_item_pkg;
         rand move_operation_t                     MoveOperationE;
         rand logic [1:0]                          ForwardFloatingAE;
         rand logic [1:0]                          ForwardFloatingBE;
+        rand logic [1:0]                          ForwardFloatingCE;
+        rand logic [FINAL_FLP_WIDTH-1:0]          RD3FE;
+        rand logic                                FpLoadE;
+        rand logic                                FpStoreE;
         rand fpr_t                                Rs1FE;
         rand fpr_t                                Rs2FE;
         rand logic signed [FINAL_DATA_WIDTH-1:0]  ResultW;
@@ -87,48 +94,47 @@ package execute_item_pkg;
         rand logic                                SExternalInterrupt;
         rand logic                                MemStallBit;
         rand logic [63:0]                         MTime;
-        logic                               StallE;
-        logic                               StallM;
-        logic                               FlushM;
-        logic                               ValidM;
-        logic signed [FINAL_DATA_WIDTH-1:0] ALUOutM;
-        logic signed [FINAL_DATA_WIDTH-1:0] WriteDataM;
+        logic                                     StallE;
+        logic                                     StallM;
+        logic                                     FlushM;
+        logic                                     ValidM;
+        logic signed [FINAL_DATA_WIDTH-1:0]       ALUOutM;
+        logic signed [FINAL_DATA_WIDTH-1:0]       WriteDataM;
         gpr_t                                     RdM;
-        logic                        PCSrcE;
-        logic [FINAL_DATA_WIDTH-1:0] PCTargetE;
-        logic                        RegWriteM;
-        logic [FINAL_DATA_WIDTH-1:0] PCPlus4M;
+        logic                                     PCSrcE;
+        logic [FINAL_DATA_WIDTH-1:0]              PCTargetE;
+        logic                                     RegWriteM;
+        logic [FINAL_DATA_WIDTH-1:0]              PCPlus4M;
+        logic                                     IsCompressedM;
         selector_t                                SelectorM;
-        logic [2:0]                  funct3M;
-        logic [FINAL_DATA_WIDTH-1:0] CsrOutM;
-        logic                        MemWriteM;
-        logic                        MemReadM;
-        logic                        AmoM;
+        logic [2:0]                               funct3M;
+        logic [FINAL_DATA_WIDTH-1:0]              CsrOutM;
+        logic                                     MemWriteM;
+        logic                                     MemReadM;
+        logic                                     AmoM;
         amo_op_t                                  AmoOpM;
-        logic                        TrapIsSet, TrapTakenM, TrapPendingM, SerializeM;
-        logic [FINAL_DATA_WIDTH-1:0] CsrOutPC;
+        logic                                     TrapIsSet, TrapTakenM, TrapPendingM, SerializeM;
+        logic [FINAL_DATA_WIDTH-1:0]              CsrOutPC;
         fpr_t                                     RdFM;
-        logic                       OverflowM;
-        logic                       UnderflowM;
-        logic                       NaNM;
-        logic                       InfM;
-        logic                       ZeroM;
-        logic                       InvalidDivM;
-        logic [FINAL_FLP_WIDTH-1:0] FPUOutM;
-        logic                       FPURegWriteM;
+        fflags_t                                  FpFlagsM;
+        logic                                     FpLoadM;
+        logic                                     FsOff;
+        logic [2:0]                               Frm;
+        logic [FINAL_FLP_WIDTH-1:0]               FPUOutM;
+        logic                                     FPURegWriteM;
         move_operation_t                          MoveOperationM;
-        logic FPUBusyE;
-        logic FPUDoneE;
-        logic WfiStallE;
+        logic                                     FPUBusyE;
+        logic                                     FPUDoneE;
+        logic                                     WfiStallE;
         vm_mode_t                                 SatpMode;
-        logic [MMU_ASID_W-1:0] SatpAsid, TLBFlushAsid;
-        logic [MMU_PPN_W-1:0]  SatpPpn;
-        logic [MMU_VPN_W-1:0]  TLBFlushVPN;
-        logic                  MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid;
+        logic [MMU_ASID_W-1:0]                    SatpAsid, TLBFlushAsid;
+        logic [MMU_PPN_W-1:0]                     SatpPpn;
+        logic [MMU_VPN_W-1:0]                     TLBFlushVPN;
+        logic                                     MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid;
 
         // ── Compare masks (set by the predictor on the expected item) ───────
         bit chk_flush_op = 1; // TLBFlushVPN / TLBFlushAsid are defined (an SFENCE.VMA is in M)
-        bit chk_csrout   = 1; // CsrOutM is predictable (not a cycle-counter read)
+        bit chk_csrout = 1;   // CsrOutM is predictable (not a cycle-counter read)
 
         localparam bit IS_RV64 = (FINAL_DATA_WIDTH == 64);
 
@@ -139,6 +145,10 @@ package execute_item_pkg;
         // and retire can still park EX until the next random reset.
         static bit wfi_can_wake = 0;
 
+        // FS Off makes decode flag every F opcode illegal (Priv §3.1.6.7), so no legal FP, FLW or FSW
+        // reaches EX while FS is Off; the predictor publishes the model's FS state like wfi_can_wake.
+        static bit fs_off = 0;
+
         constraint LowResetProb { rst dist {0:=2, 1:=1000}; }
         // A fetch fault reaches EX as a NOP carrying the fault; a data fault of the M instruction is
         // a load or store access fault (a free input here: the memory stage is not part of this env)
@@ -146,6 +156,7 @@ package execute_item_pkg;
         {
             FetchExcE dist {0:=1, 1:=1};
             FetchExcE -> (kind == K_NOP);
+            FetchExcHiE -> FetchExcE;
             FetchExcCauseE == InstrAccessFault;
             DataExcM dist {0:=95, 1:=5};
             DataExcCauseM inside {LoadAccessFault, StoreAccessFault};
@@ -162,9 +173,10 @@ package execute_item_pkg;
         {
             kind dist {K_BUBBLE := 5, K_ALU := 14, K_ALUI := 10, K_W := 5, K_WI := 4, K_LOAD := 9,
                        K_STORE := 9, K_BRANCH := 10, K_JAL := 4, K_JALR := 5, K_LUI := 3, K_AUIPC := 3,
-                       K_CSR := 9, K_ECALL := 2, K_EBREAK := 1, K_MRET := 3, K_SRET := 2, K_ILLEGAL := 1, K_NOP := 3, K_FP := 8, K_WFI := 2, K_SFENCE := 4, K_AMO := 4};
+                       K_CSR := 9, K_ECALL := 2, K_EBREAK := 1, K_MRET := 3, K_SRET := 2, K_ILLEGAL := 1, K_NOP := 3, K_FP := 8, K_WFI := 2, K_SFENCE := 4, K_AMO := 4, K_FLW := 5, K_FSW := 5};
             !IS_RV64 -> !(kind inside {K_W, K_WI});
             !wfi_can_wake -> (kind != K_WFI);
+            fs_off -> !(kind inside {K_FP, K_FLW, K_FSW});
         }
         constraint Forwarding
         {
@@ -172,15 +184,30 @@ package execute_item_pkg;
             ForwardBE inside {3'b000, 3'b001, 3'b010};
             ForwardFloatingAE inside {2'b00, 2'b01, 2'b10};
             ForwardFloatingBE inside {2'b00, 2'b01, 2'b10};
+            ForwardFloatingCE inside {2'b00, 2'b01, 2'b10};
         }
-        // Aligned addresses dominate; misaligned ones still occur (they trap)
+        // Data addresses: aligned dominates, misaligned ones still occur. A plain load or
+        // store succeeds misaligned in main memory (Unpriv §2.6); LR/SC/AMO* take an
+        // access fault when misaligned (Unpriv §13.2, §13.4).
+        // With IALIGN = 16 an instruction address is only halfword aligned, so
+        // PCPlus4E bit 1 is free; a taken target with bit 1 set is legal.
         constraint Alignment
         {
             RD1E[2:0] dist {3'b000 := 80, [3'b001:3'b111] := 20};
             SignImmE[2:0] dist {3'b000 := 80, [3'b001:3'b111] := 20};
-            PCPlus4E[1:0] == 2'b00;
+            PCPlus4E[0] == 1'b0;                             // next sequential PC: any even value (PC + 2 or PC + 4)
             PCBranchE[0] == 1'b0;
-            PCBranchE[1] dist {1'b0 := 90, 1'b1 := 10};      // a misaligned target traps when taken
+            PCBranchE[1] dist {1'b0 := 90, 1'b1 := 10};      // legal taken target with IALIGN = 16 (Unpriv §27.1)
+        }
+        // Half of the atomic and plain-memory draws are shaped misaligned, so the atomic
+        // access faults and the successful split of a plain access are both covered.
+        rand bit MisalignedBias;
+        constraint MisalignedBiasProb { MisalignedBias dist {0 := 1, 1 := 1}; }
+        constraint MisalignedAddress
+        {
+            (kind == K_AMO && MisalignedBias) -> (ForwardAE == 3'b000) && (RD1E[2:0] != 0);
+            (kind inside {K_LOAD, K_STORE} && MisalignedBias) ->
+                (ForwardAE == 3'b000) && (RD1E[2:0] == 0) && (SignImmE[2:0] != 0);
         }
         constraint Csr
         {
@@ -189,8 +216,13 @@ package execute_item_pkg;
                               cycle, instret, cycleh, instreth, mvendorid, marchid, mimpid, mhartid,
                               mcounteren, menvcfg, menvcfgh, time_csr, timeh_csr, satp, senvcfg, sstatus};
             CsrOperationE inside {csrrw, csrrs, csrrc, csrrwi, csrrsi, csrrci};
-            // frm keeps a valid rounding mode (an invalid dynamic frm is a known B9.1 gap)
-            (CsrAccessE && (CsrIndexE inside {frm, fcsr})) -> (CsrOperationE inside {csrrs, csrrc}) && (Rs1E == zero);
+            // frm keeps a legal rounding mode (decode flags a dynamic rm under frm 101-111 illegal, so it never reaches EX):
+            // frm is written only by csrrwi of 0..4; fcsr only by the immediate forms (uimm < 32 never reaches frm = bits 7:5,
+            // csrrwi clears it); both are read with csrrs / csrrc of x0.
+            (CsrAccessE && (CsrIndexE == frm))  -> ((CsrOperationE inside {csrrs, csrrc}) && (Rs1E == zero)) ||
+                                                    ((CsrOperationE == csrrwi) && (Rs1E inside {zero, ra, sp, gp, tp}));
+            (CsrAccessE && (CsrIndexE == fcsr)) -> ((CsrOperationE inside {csrrs, csrrc}) && (Rs1E == zero)) ||
+                                                    (CsrOperationE inside {csrrwi, csrrsi, csrrci});
         }
         // A rand enum only takes its named values, so CSR numbers csr_index_t
         // does not name (mhpm*, mcountinhibit, unknown, S/H-level) are drawn
@@ -209,7 +241,7 @@ package execute_item_pkg;
         rand int unsigned satp_mode_pick, satp_asid_pick;
         constraint OperandPicks { satp_mode_pick < 100; satp_asid_pick < 100; }
         function void post_randomize();
-            logic [3:0]  md;
+            logic [3:0] md;
             logic [63:0] v64;
             if(raw_csr)
                 CsrIndexE = csr_index_t'(raw_index);
@@ -263,8 +295,10 @@ package execute_item_pkg;
             AuipcE   == (kind == K_AUIPC);
             WordOpE  == (kind inside {K_W, K_WI});
             // LR only reads, SC only writes, AMO* read and write (opcode_decoder AMO)
-            MemReadE == ((kind == K_LOAD) || ((kind == K_AMO) && (AmoOpE != AMO_SC)));
-            MemWriteE == ((kind == K_STORE) || ((kind == K_AMO) && (AmoOpE != AMO_LR)));
+            MemReadE == ((kind inside {K_LOAD, K_FLW}) || ((kind == K_AMO) && (AmoOpE != AMO_SC)));
+            MemWriteE == ((kind inside {K_STORE, K_FSW}) || ((kind == K_AMO) && (AmoOpE != AMO_LR)));
+            FpLoadE  == (kind == K_FLW);
+            FpStoreE == (kind == K_FSW);
             AmoE == (kind == K_AMO);
             (kind != K_AMO) -> (AmoOpE == AMO_ADD);
             CsrAccessE == (kind == K_CSR);
@@ -278,12 +312,13 @@ package execute_item_pkg;
             FPUValidE == (kind == K_FP);
             RegWriteE == ((kind inside {K_ALU, K_ALUI, K_W, K_WI, K_LOAD, K_JAL, K_JALR, K_LUI, K_AUIPC, K_CSR, K_AMO}) ||
                           ((kind == K_FP) && (MoveOperationE == FPUToReg)));
-            FPURegWriteE == ((kind == K_FP) && (MoveOperationE != FPUToReg));
-            ALUSrcE == (kind inside {K_ALUI, K_WI, K_LOAD, K_STORE, K_JAL, K_JALR, K_LUI, K_AUIPC, K_AMO});
-            SelectorE == ((kind inside {K_LOAD, K_AMO}) ? MemToReg : (kind inside {K_JAL, K_JALR}) ? PCToReg :
+            FPURegWriteE == (((kind == K_FP) && (MoveOperationE != FPUToReg)) || (kind == K_FLW));
+            ALUSrcE == (kind inside {K_ALUI, K_WI, K_LOAD, K_STORE, K_JAL, K_JALR, K_LUI, K_AUIPC, K_AMO, K_FLW, K_FSW});
+            SelectorE == ((kind inside {K_LOAD, K_AMO, K_FLW}) ? MemToReg : (kind inside {K_JAL, K_JALR}) ? PCToReg :
                           (kind == K_CSR) ? CSRToReg : ALUToReg);
             (kind inside {K_LOAD, K_STORE, K_JAL, K_JALR, K_LUI, K_AUIPC, K_BUBBLE, K_NOP,
-                          K_CSR, K_ECALL, K_EBREAK, K_MRET, K_SRET, K_ILLEGAL, K_FP, K_WFI, K_SFENCE, K_AMO}) -> ALUControlE == ADD;
+                          K_CSR, K_ECALL, K_EBREAK, K_MRET, K_SRET, K_ILLEGAL, K_FP, K_WFI, K_SFENCE, K_AMO, K_FLW, K_FSW}) -> ALUControlE == ADD;
+            (kind inside {K_FLW, K_FSW}) -> (funct3E == 3'b010);          // FLW / FSW: width W only (Unpriv §20.5)
             (kind == K_BRANCH) -> (ALUControlE == ((funct3E[2:1] == 2'b11) ? SLTU : SUB));
             (kind == K_BRANCH) -> !(funct3E inside {3'b010, 3'b011});
             (kind == K_LOAD)   -> (funct3E inside {3'b000, 3'b001, 3'b010, 3'b100, 3'b101}) ||
@@ -297,21 +332,25 @@ package execute_item_pkg;
             (kind == K_BUBBLE) -> (RdE == zero) && (Rs1E == zero);
             (kind != K_FP)     -> (FPUControlE == NOOPERATION) && (MoveOperationE == FPUToFPU);
             (kind == K_FP)     -> (FPUControlE != NOOPERATION);
-            (kind == K_FP) && (FPUControlE inside {FCVT_W_S, FCVT_WU_S, FMV_X_S, FEQ_S, FLT_S, FLE_S, FCLASS_S}) -> MoveOperationE == FPUToReg;
-            (kind == K_FP) && (FPUControlE inside {FCVT_S_W, FCVT_S_WU, FMV_S_X}) -> MoveOperationE == RegToFPU;
-            (kind == K_FP) && !(FPUControlE inside {FCVT_W_S, FCVT_WU_S, FMV_X_S, FEQ_S, FLT_S, FLE_S, FCLASS_S,
-                                                    FCVT_S_W, FCVT_S_WU, FMV_S_X}) -> MoveOperationE == FPUToFPU;
+            // the four FMAs carry the only rs3 path: a third of the FP draws, so each one meets every ForwardFloatingCE source
+            (kind == K_FP)     -> (FPUControlE dist {[FMADD_S:FNMADD_S] :/ 30, [FADD_S:FMV_S_X] :/ 60, [FCVT_L_S:FCVT_S_LU] :/ 10});
+            // FCVT.L/LU exist only at XLEN 64 (Unpriv §20.7)
+            (kind == K_FP) && !IS_RV64 -> !(FPUControlE inside {FCVT_L_S, FCVT_LU_S, FCVT_S_L, FCVT_S_LU});
+            (kind == K_FP) && (FPUControlE inside {FCVT_W_S, FCVT_WU_S, FCVT_L_S, FCVT_LU_S, FMV_X_S, FEQ_S, FLT_S, FLE_S, FCLASS_S}) -> MoveOperationE == FPUToReg;
+            (kind == K_FP) && (FPUControlE inside {FCVT_S_W, FCVT_S_WU, FCVT_S_L, FCVT_S_LU, FMV_S_X}) -> MoveOperationE == RegToFPU;
+            (kind == K_FP) && !(FPUControlE inside {FCVT_W_S, FCVT_WU_S, FCVT_L_S, FCVT_LU_S, FMV_X_S, FEQ_S, FLT_S, FLE_S, FCLASS_S,
+                                                    FCVT_S_W, FCVT_S_WU, FCVT_S_L, FCVT_S_LU, FMV_S_X}) -> MoveOperationE == FPUToFPU;
             RoundModeE inside {RNE, RTZ, RDN, RUP, RMM, DYN};
         }
 
         virtual function string convert2str();
-            return $sformatf("Inputs: rst=%0d kind=%s ValidE=%0d StallE=%0d StallM=%0d FlushM=%0d ALU=%s W=%0d A=%0h B=%0h Imm=%0h FwdA=%0d FwdB=%0d f3=%0d PC+4=%0h PCBr=%0h Br=%0d J=%0d Jalr=%0d Csr=%0d %s %s Rs1=%s FP=%s Mv=%s
-            Outputs: WfiStallE=%0d ValidM=%0d ALUOutM=%0h WriteDataM=%0h RdM=%s RegWriteM=%0d MemR/W=%0d/%0d PCSrcE=%0d PCTargetE=%0h TrapIsSet=%0d CsrOutPC=%0h CsrOutM=%0h FPUOutM=%0h FPURegWriteM=%0d RdFM=%s Done=%0d",
+            return $sformatf("Inputs: rst=%0d kind=%s ValidE=%0d StallE=%0d StallM=%0d FlushM=%0d ALU=%s W=%0d A=%0h B=%0h Imm=%0h FwdA=%0d FwdB=%0d f3=%0d PC+4=%0h C=%0d Hi=%0d PCBr=%0h Br=%0d J=%0d Jalr=%0d Csr=%0d %s %s Rs1=%s FP=%s Mv=%s
+            Outputs: WfiStallE=%0d ValidM=%0d ALUOutM=%0h WriteDataM=%0h RdM=%s RegWriteM=%0d C=%0d MemR/W=%0d/%0d PCSrcE=%0d PCTargetE=%0h TrapIsSet=%0d CsrOutPC=%0h CsrOutM=%0h FPUOutM=%0h FPURegWriteM=%0d RdFM=%s Done=%0d FpFlagsM=%0b FpLoadM=%0d FsOff=%0d Frm=%0d",
             rst, kind.name(), ValidE, StallE, StallM, FlushM, ALUControlE.name(), WordOpE, RD1E, RD2E, SignImmE, ForwardAE, ForwardBE,
-            funct3E, PCPlus4E, PCBranchE, BranchE, JumpE, JalrE, CsrAccessE, CsrOperationE.name(), CsrIndexE.name(), Rs1E.name(),
+            funct3E, PCPlus4E, IsCompressedE, FetchExcHiE, PCBranchE, BranchE, JumpE, JalrE, CsrAccessE, CsrOperationE.name(), CsrIndexE.name(), Rs1E.name(),
             FPUControlE.name(), MoveOperationE.name(),
-            WfiStallE, ValidM, ALUOutM, WriteDataM, RdM.name(), RegWriteM, MemReadM, MemWriteM, PCSrcE, PCTargetE, TrapIsSet, CsrOutPC,
-            CsrOutM, FPUOutM, FPURegWriteM, RdFM.name(), FPUDoneE);
+            WfiStallE, ValidM, ALUOutM, WriteDataM, RdM.name(), RegWriteM, IsCompressedM, MemReadM, MemWriteM, PCSrcE, PCTargetE, TrapIsSet, CsrOutPC,
+            CsrOutM, FPUOutM, FPURegWriteM, RdFM.name(), FPUDoneE, FpFlagsM, FpLoadM, FsOff, Frm);
         endfunction:convert2str
 
         function bit chk(string name, logic [63:0] act, logic [63:0] exp);
@@ -344,16 +383,19 @@ package execute_item_pkg;
                 ok &= chk("TLBFlushVPN", TLBFlushVPN, e.TLBFlushVPN) & chk("TLBFlushAsid", TLBFlushAsid, e.TLBFlushAsid);
             ok &= chk("SatpMode", SatpMode, e.SatpMode) & chk("SatpAsid", SatpAsid, e.SatpAsid) & chk("SatpPpn", SatpPpn, e.SatpPpn);
             ok &= chk("MStatusSUM", MStatusSUM, e.MStatusSUM) & chk("MStatusMXR", MStatusMXR, e.MStatusMXR);
+            ok &= chk("FsOff", FsOff, e.FsOff) & chk("Frm", Frm, e.Frm);       // fcsr.frm, mstatus.FS = Off
             if(e.PCSrcE)
                 ok &= chk("PCTargetE", PCTargetE, e.PCTargetE);
             if(e.TrapIsSet)
                 ok &= chk("CsrOutPC", CsrOutPC, e.CsrOutPC);
             // EX/MEM register
             ok &= chk("ValidM", ValidM, e.ValidM) & chk("RegWriteM", RegWriteM, e.RegWriteM);
+            ok &= chk("IsCompressedM", IsCompressedM, e.IsCompressedM);
             ok &= chk("MemWriteM", MemWriteM, e.MemWriteM) & chk("MemReadM", MemReadM, e.MemReadM);
             ok &= chk("AmoM", AmoM, e.AmoM);
             ok &= chk("AmoOpM", AmoOpM, e.AmoOpM);
             ok &= chk("FPURegWriteM", FPURegWriteM, e.FPURegWriteM);
+            ok &= chk("FpLoadM", FpLoadM, e.FpLoadM) & chk("FpFlagsM", FpFlagsM, e.FpFlagsM);   // flags of the FP op in M, else 0
             if(e.ValidM)
             begin
                 ok &= chk("RdM", RdM, e.RdM) & chk("SelectorM", SelectorM, e.SelectorM);
@@ -366,7 +408,9 @@ package execute_item_pkg;
                 if((e.SelectorM == CSRToReg) && e.chk_csrout)
                     ok &= chk("CsrOutM", CsrOutM, e.CsrOutM);
                 if(e.FPURegWriteM)
-                    ok &= chk("RdFM", RdFM, e.RdFM) & chk("FPUOutM", FPUOutM, e.FPUOutM);
+                    ok &= chk("RdFM", RdFM, e.RdFM);
+                if(e.FPURegWriteM && !e.FpLoadM)          // an FLW result comes from memory, not the FPU
+                    ok &= chk("FPUOutM", FPUOutM, e.FPUOutM);
             end
             return ok;
         endfunction:do_compare
@@ -391,6 +435,7 @@ package execute_item_pkg;
             this.PCTargetE = o.PCTargetE;
             this.RegWriteM = o.RegWriteM;
             this.PCPlus4M = o.PCPlus4M;
+            this.IsCompressedM = o.IsCompressedM;
             this.SelectorM = o.SelectorM;
             this.funct3M = o.funct3M;
             this.CsrOutM = o.CsrOutM;
@@ -415,12 +460,10 @@ package execute_item_pkg;
             this.MStatusMXR = o.MStatusMXR;
             this.CsrOutPC = o.CsrOutPC;
             this.RdFM = o.RdFM;
-            this.OverflowM = o.OverflowM;
-            this.UnderflowM = o.UnderflowM;
-            this.NaNM = o.NaNM;
-            this.InfM = o.InfM;
-            this.ZeroM = o.ZeroM;
-            this.InvalidDivM = o.InvalidDivM;
+            this.FpFlagsM = o.FpFlagsM;
+            this.FpLoadM = o.FpLoadM;
+            this.FsOff = o.FsOff;
+            this.Frm = o.Frm;
             this.FPUOutM = o.FPUOutM;
             this.FPURegWriteM = o.FPURegWriteM;
             this.MoveOperationM = o.MoveOperationM;
@@ -474,8 +517,11 @@ package execute_item_pkg;
             this.EbreakE = o.EbreakE;
             this.FetchExcE = o.FetchExcE;
             this.FetchExcCauseE = o.FetchExcCauseE;
+            this.FetchExcHiE = o.FetchExcHiE;
+            this.IsCompressedE = o.IsCompressedE;
             this.DataExcM = o.DataExcM;
             this.DataExcCauseM = o.DataExcCauseM;
+            this.DataTvalM = o.DataTvalM;
             this.IllegaleInstructionE = o.IllegaleInstructionE;
             this.RdFE = o.RdFE;
             this.RD1FE = o.RD1FE;
@@ -487,6 +533,10 @@ package execute_item_pkg;
             this.MoveOperationE = o.MoveOperationE;
             this.ForwardFloatingAE = o.ForwardFloatingAE;
             this.ForwardFloatingBE = o.ForwardFloatingBE;
+            this.ForwardFloatingCE = o.ForwardFloatingCE;
+            this.RD3FE = o.RD3FE;
+            this.FpLoadE = o.FpLoadE;
+            this.FpStoreE = o.FpStoreE;
             this.Rs1FE = o.Rs1FE;
             this.Rs2FE = o.Rs2FE;
             this.ResultW = o.ResultW;

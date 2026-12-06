@@ -34,86 +34,89 @@ module csr_file
     parameter int ADDR_WIDTH = 32,
     parameter int PMP_COUNT  = 16,   // PMP entries
     parameter int PMPADDR_W  = 32,   // pmpaddr width: PA[PMPADDR_W+1:2], 32 / 54
-    parameter int ASID_W     = 9,    // ASIDMAX: 9 / 16
+    parameter int ASID_W     = 9,   // ASIDMAX: 9 / 16
     parameter int PPN_W      = 22    // satp.PPN bits: 22 / 44
 )
 (
     // ─── Clock and reset ───────────────────────────────────────────────────────
-    input                                clk,
-    input                                rst,
+    input clk,
+    input rst,
 
     // ─── CSR operation interface ─────────────────────────────────────────────
-    input  csr_t                         CsrOperation,       // CSR operation type
-    input  gpr_t                         Rs,                 // rs1 index (uimm for the immediate forms)
-    input                                ExcValid,           // Synchronous exception of the M instruction
-    input  exc_cause_t                   ExcCause,           // Binary exception code
-    input                                mret,               // MRET instruction flag
-    input                                sret,               // SRET instruction flag
-    input               [DATA_WIDTH-1:0] PC,                 // PC of the M instruction (for mepc)
-    input               [DATA_WIDTH-1:0] Address,            // Trap value for the exception (for mtval)
-    input                                CsrAccess,          // CSR access enable
-    input               [DATA_WIDTH-1:0] CsrIn,              // CSR write data (forwarded rs1)
-    input                                Commit,             // Valid M instruction that advances this cycle
-    input                                Wfi,                // WFI instruction flag
-    input                                SfenceVma,          // SFENCE.VMA instruction flag
-    input               [ASID_W-1:0]     SfenceAsid,         // SFENCE.VMA rs2 value (ASID); rs1 value is CsrIn
-    input                                FpOp,               // Valid FP instruction in M (needs mstatus.FS != Off)
-    input                                FpRegWrite,         // That FP instruction writes an FPR (sets FS = Dirty)
-    input               [63:0]           MTime,              // Machine timer (time/timeh)
+    input csr_t CsrOperation,             // CSR operation type
+    input gpr_t Rs,                       // rs1 index (uimm for the immediate forms)
+    input ExcValid,                       // Synchronous exception of the M instruction
+    input exc_cause_t ExcCause,           // Binary exception code
+    input mret,                           // MRET instruction flag
+    input sret,                           // SRET instruction flag
+    input [DATA_WIDTH-1:0] PC,            // PC of the M instruction (for mepc)
+    input [DATA_WIDTH-1:0] Address,       // Trap value for the exception (for mtval)
+    input CsrAccess,                      // CSR access enable
+    input [DATA_WIDTH-1:0] CsrIn,         // CSR write data (forwarded rs1)
+    input Commit,                         // Valid M instruction that advances this cycle
+    input Wfi,                            // WFI instruction flag
+    input SfenceVma,                      // SFENCE.VMA instruction flag
+    input [ASID_W-1:0] SfenceAsid,    // SFENCE.VMA rs2 value (ASID); rs1 value is CsrIn
+    input FpRegWrite,                     // Valid FP instruction in M writes an FPR (sets FS = Dirty)
+    input fflags_t FpFlags,               // Exception flags raised by the FP instruction in M
+    input [63:0] MTime,                   // Machine timer (time/timeh)
 
     // ─── Interrupt inputs ─────────────────────────────────────────────────────
-    input                                TimerInterrupt,     // Timer interrupt
-    input                                ExternalInterrupt,  // External hardware interrupt
-    input                                SoftwareInterrupt,  // Software interrupt
-    input                                SExternalInterrupt, // Supervisor external interrupt line (PLIC context 1)
+    input TimerInterrupt,                 // Timer interrupt
+    input ExternalInterrupt,              // External hardware interrupt
+    input SoftwareInterrupt,              // Software interrupt
+    input SExternalInterrupt,             // Supervisor external interrupt line (PLIC context 1)
 
     // ─── CSR register index ───────────────────────────────────────────────────
-    input  csr_index_t                   CsrIndex,           // CSR address
+    input csr_index_t CsrIndex,           // CSR address
 
     // ─── Outputs ───────────────────────────────────────────────────────────────
-    output logic        [DATA_WIDTH-1:0] CsrOutPC,           // Redirect target: trap vector, mepc or sepc
-    output logic        [DATA_WIDTH-1:0] CsrOut,             // CSR read data
-    output logic                         TrapIsSet,          // Redirect now: trap taken, MRET or SRET
-    output logic                         TrapTaken,          // Exception or interrupt taken: squash MEM/WB
-    output logic                         InterruptPending,   // Enabled interrupt waiting
-    output round_mode_t                  RoundingMode,       // FPU rounding mode
-    output priv_mode_t                   PrivMode,           // Current privilege mode
-    output priv_mode_t                   DataMode,
-    output logic        [7:0]            PmpCfg             [PMP_COUNT],
-    output logic        [PMPADDR_W-1:0]  PmpAddr            [PMP_COUNT],
-    output vm_mode_t                     SatpMode,           // satp.MODE
-    output logic        [ASID_W-1:0]     SatpAsid,           // satp.ASID
-    output logic        [PPN_W-1:0]      SatpPpn,            // satp.PPN: root page table
-    output logic                         MStatusSUM,         // mstatus.SUM
-    output logic                         MStatusMXR,         // mstatus.MXR
-    output logic                         TLBFlush,           // SFENCE.VMA, or satp write changing MODE, commits
-    output logic                         TLBFlushAnyVA,      // ... for every address (rs1 value 0, or MODE change)
-    output logic                         TLBFlushAnyAsid,    // ... for every ASID, global pages too (rs2 value 0, or MODE change)
-    output logic                         WfiStall            // Hold EX: after WFI, no interrupt pending
+    output logic [DATA_WIDTH-1:0] CsrOutPC,   // Redirect target: trap vector, mepc or sepc
+    output logic [DATA_WIDTH-1:0] CsrOut,     // CSR read data
+    output logic TrapIsSet,                   // Redirect now: trap taken, MRET or SRET
+    output logic TrapTaken,                   // Exception or interrupt taken: squash MEM/WB
+    output logic InterruptPending,            // Enabled interrupt waiting
+    output round_mode_t RoundingMode,         // FPU rounding mode
+    output priv_mode_t PrivMode,              // Current privilege mode
+    output priv_mode_t DataMode,
+    output logic [7:0] PmpCfg [PMP_COUNT],
+    output logic [PMPADDR_W-1:0] PmpAddr [PMP_COUNT],
+    output vm_mode_t SatpMode,                // satp.MODE
+    output logic [ASID_W-1:0] SatpAsid,   // satp.ASID
+    output logic [PPN_W-1:0] SatpPpn,     // satp.PPN: root page table
+    output logic MStatusSUM,                  // mstatus.SUM
+    output logic MStatusMXR,                  // mstatus.MXR
+    output logic TLBFlush,                    // SFENCE.VMA, or satp write changing MODE, commits
+    output logic TLBFlushAnyVA,               // ... for every address (rs1 value 0, or MODE change)
+    output logic TLBFlushAnyAsid,             // ... for every ASID, global pages too (rs2 value 0, or MODE change)
+    output logic WfiStall,                    // Hold EX: after WFI, no interrupt pending
+    output logic FsOff                        // mstatus.FS = Off: every F instruction is illegal (Priv §3.1.6.7)
 );
 
-    localparam bit                    IS_RV64    = (DATA_WIDTH == 64);
-    localparam logic [1:0]            MXL        = IS_RV64 ? 2'd2 : 2'd1;
+    localparam bit IS_RV64 = (DATA_WIDTH == 64);
+    localparam logic [1:0] MXL = IS_RV64 ? 2'd2 : 2'd1;
     localparam logic [DATA_WIDTH-1:0] MISA_VALUE = {MXL, {(DATA_WIDTH-2){1'b0}}}
                                                  | (DATA_WIDTH'(1) << `MISA_A)
+                                                 | (DATA_WIDTH'(1) << `MISA_C)
                                                  | (DATA_WIDTH'(1) << `MISA_I)
                                                  | (DATA_WIDTH'(1) << `MISA_M)
                                                  | (DATA_WIDTH'(1) << `MISA_F)
                                                  | (DATA_WIDTH'(1) << `MISA_S)
                                                  | (DATA_WIDTH'(1) << `MISA_U);
     localparam logic [DATA_WIDTH-1:0] MVENDORID_VALUE = DATA_WIDTH'(32'h48_41_4E_4F);
-    localparam logic [DATA_WIDTH-1:0] SSTATUS_MASK    = DATA_WIDTH'(IS_RV64 ? 64'h8000_0002_000C_6122
-                                                                           : 64'h0000_0000_800C_6122);
+    localparam logic [DATA_WIDTH-1:0] SSTATUS_MASK = DATA_WIDTH'(IS_RV64 ? 64'h8000_0002_000C_6122
+                                                                        : 64'h0000_0000_800C_6122);
 
     localparam logic [63:0] MSTATUS_UXL64 = 64'd2 << `UXLS;     // UXL = 64-bit (zero at RV32)
     localparam logic [63:0] MSTATUS_SXL64 = 64'd2 << `SXLS;     // SXL = 64-bit (zero at RV32)
     // sstatus = mstatus & mask: SIE, SPIE, SPP, FS, SUM, MXR, SD (+ UXL on RV64)
-    // bits 0-9 and 19, + page faults 12, 13, 15
-    localparam logic [19:0] MEDELEG_MASK  = 20'h8_B3FF;
+    // bits 1-9 and 19, + page faults 12, 13, 15; bit 0 read-only zero: an instruction-address-misaligned
+    // exception cannot occur with IALIGN = 16 (Priv §3.1.8)
+    localparam logic [19:0] MEDELEG_MASK = 20'h8_B3FE;
 
     // ─── Architectural state ──────────────────────────────────────────────────
-    logic MStatusMIE;                       // mstatus.MIE
-    logic MStatusMPIE;                      // mstatus.MPIE
+    logic                  MStatusMIE;      // mstatus.MIE
+    logic                  MStatusMPIE;     // mstatus.MPIE
     priv_mode_t            MStatusMPP;      // mstatus.MPP (U, S or M)
     logic                  MStatusSIE;      // mstatus.SIE
     logic                  MStatusSPIE;     // mstatus.SPIE
@@ -144,12 +147,12 @@ module csr_file
     logic                  StimecmpHit;     // MTime >= stimecmp, unsigned
     logic [DATA_WIDTH-1:0] Mtvec;           // mtvec (bit 1 always 0)
     logic [DATA_WIDTH-1:0] Mscratch;        // mscratch
-    logic [DATA_WIDTH-1:0] Mepc;            // mepc (bits 1:0 always 0)
+    logic [DATA_WIDTH-1:0] Mepc;            // mepc (bit 0 always 0: IALIGN = 16)
     logic [DATA_WIDTH-1:0] Mcause;          // mcause
     logic [DATA_WIDTH-1:0] Mtval;           // mtval
     logic [DATA_WIDTH-1:0] Stvec;           // stvec (bit 1 always 0)
     logic [DATA_WIDTH-1:0] Sscratch;        // sscratch
-    logic [DATA_WIDTH-1:0] Sepc;            // sepc (bits 1:0 always 0)
+    logic [DATA_WIDTH-1:0] Sepc;            // sepc (bit 0 always 0: IALIGN = 16)
     logic [DATA_WIDTH-1:0] Scause;          // scause
     logic [DATA_WIDTH-1:0] Stval;           // stval
     logic [63:0]           Mcycle;          // mcycle (+ mcycleh on RV32)
@@ -172,44 +175,45 @@ module csr_file
     logic                  CsrWrite;        // This CSR instruction writes its CSR
     logic [DATA_WIDTH-1:0] CsrWriteData;    // Value written by the CSR instruction
     vm_mode_t              SatpWrMode;      // satp fields of CsrWriteData (Priv §12.1.11)
-    logic [ASID_W-1:0]     SatpWrAsid;
-    logic [PPN_W-1:0]      SatpWrPpn;
-    logic                  SatpWrModeOk;                  // MODE is implemented; otherwise the write changes nothing
-    logic [DATA_WIDTH-1:0] SatpValue;                     // satp read value
-    logic [DATA_WIDTH-1:0] Uimm;                          // Zero-extended immediate operand
-    logic                  ExceptionValid;                // Synchronous exception of the M instruction
-    logic [DATA_WIDTH-1:0] ExceptionCause;                // mcause code of the exception
-    logic [DATA_WIDTH-1:0] IrqPendM;                      // Enabled pending interrupts routed to M
-    logic [DATA_WIDTH-1:0] IrqPendS;                      // Enabled pending interrupts delegated to S
-    logic [DATA_WIDTH-1:0] IrqSel;                        // Interrupts of the group taken first
-    logic                  IrqToS;                        // The interrupt is delegated to S
-    logic [DATA_WIDTH-1:0] InterruptCause;                // mcause code of the interrupt
-    logic                  ToS;                           // The trap is taken in S-mode
-    logic                  MretTaken;                     // MRET commits this cycle
-    logic                  SretTaken;                     // SRET commits this cycle
-    logic                  Retire;                        // Instruction retires (minstret)
-    logic                  CounterWrite;                  // This cycle's CSR instruction writes its CSR
-    logic                  SatpModeChange;                // This cycle's CSR instruction writes a new satp.MODE
-    logic [7:0]            PmpCfgWrByte   [DATA_WIDTH/8]; // legal pmpcfg byte k of CsrWriteData
-    logic [3:0]            PmpAddrIdx;                    // pmpaddr entry the CSR instruction addresses
-    logic [PMP_COUNT-1:0]  PmpLock;                       // pmpcfg.L of every entry (Priv §3.7.1)
+    logic [ASID_W-1:0] SatpWrAsid;
+    logic [PPN_W-1:0]  SatpWrPpn;
+    logic                  SatpWrModeOk;    // MODE is implemented; otherwise the write changes nothing
+    logic [DATA_WIDTH-1:0] SatpValue;       // satp read value
+    logic [DATA_WIDTH-1:0] Uimm;            // Zero-extended immediate operand
+    logic                  ExceptionValid;  // Synchronous exception of the M instruction
+    logic [DATA_WIDTH-1:0] ExceptionCause;  // mcause code of the exception
+    logic [DATA_WIDTH-1:0] IrqPendM;        // Enabled pending interrupts routed to M
+    logic [DATA_WIDTH-1:0] IrqPendS;        // Enabled pending interrupts delegated to S
+    logic [DATA_WIDTH-1:0] IrqSel;          // Interrupts of the group taken first
+    logic                  IrqToS;          // The interrupt is delegated to S
+    logic [DATA_WIDTH-1:0] InterruptCause;  // mcause code of the interrupt
+    logic                  ToS;             // The trap is taken in S-mode
+    logic                  MretTaken;       // MRET commits this cycle
+    logic                  SretTaken;       // SRET commits this cycle
+    logic                  Retire;          // Instruction retires (minstret)
+    logic                  CounterWrite;    // This cycle's CSR instruction writes its CSR
+    logic                  SatpModeChange;  // This cycle's CSR instruction writes a new satp.MODE
+    logic [7:0]            PmpCfgWrByte [DATA_WIDTH/8];     // legal pmpcfg byte k of CsrWriteData
+    logic [3:0]            PmpAddrIdx;      // pmpaddr entry the CSR instruction addresses
+    logic [PMP_COUNT-1:0] PmpLock;        // pmpcfg.L of every entry (Priv §3.7.1)
     pmp_address_matching_mode_t PmpMatch [PMP_COUNT];     // pmpcfg.A of every entry
-    logic [1:0]            CsrAccessLevel;                           // csr[9:8]: lowest privilege that may access the CSR (Priv §2.1)
-    logic                  TvecVectored;                             // mtvec/stvec.MODE of the trap's target is Vectored
-    logic [DATA_WIDTH-3:0] TvecBase;                                 // mtvec/stvec.BASE of the trap's target (Priv §3.1.7)
+    logic [1:0]            CsrAccessLevel;  // csr[9:8]: lowest privilege that may access the CSR (Priv §2.1)
+    logic                  TvecVectored;    // mtvec/stvec.MODE of the trap's target is Vectored
+    logic [DATA_WIDTH-3:0] TvecBase;        // mtvec/stvec.BASE of the trap's target (Priv §3.1.7)
     // Fields of CsrWriteData (Priv §3.1.6, §3.1.9, §3.1.11, §3.1.7, §10.1.1)
     logic                  WrMIE, WrMPIE, WrMPRV, WrTW, WrSIE, WrSPIE, WrSPP, WrTSR, WrSUM, WrMXR, WrTVM;
     logic [1:0]            WrMPP;
     logic [1:0]            WrFS;
-    logic                  WrMEI, WrMTI, WrMSI, WrSEI, WrSTI, WrSSI; // mie / mip / mideleg bits
+    logic                  WrMEI, WrMTI, WrMSI, WrSEI, WrSTI, WrSSI;    // mie / mip / mideleg bits
     logic                  WrFIOM, WrSTCE;
     logic [4:0]            WrFflags;
     logic [2:0]            WrFrm;
     logic [2:0]            WrCounteren;
     logic [19:0]           WrMedeleg;
-    logic [DATA_WIDTH-3:0] WrBase;                                   // mtvec/stvec.BASE, mepc/sepc[XLEN-1:2]
-    logic                  WrMode0;                                  // mtvec/stvec.MODE[0]
-    logic                  PmpAddrNextTorLock;                       // the next entry is a locked TOR: this pmpaddr is locked too
+    logic [DATA_WIDTH-3:0] WrBase;          // mtvec/stvec.BASE
+    logic [DATA_WIDTH-2:0] WrEpc;           // mepc/sepc[XLEN-1:1] (Priv §3.1.14: IALIGN = 16)
+    logic                  WrMode0;         // mtvec/stvec.MODE[0]
+    logic                  PmpAddrNextTorLock;  // the next entry is a locked TOR: this pmpaddr is locked too
 
     // Each config CSR number advances four entries, including on RV64.
     logic [5:0] PmpCfgFirst;
@@ -285,7 +289,7 @@ module csr_file
                              (PmpMatch[PmpAddrIdx + 4'd1] == TOR);
         for (int k = 0; k < DATA_WIDTH/8; k++)
         begin
-            logic       CfgLock, CfgExec, CfgWrite, CfgRead;
+            logic CfgLock, CfgExec, CfgWrite, CfgRead;
             logic [1:0] CfgMatch;
             CfgLock  = CsrWriteData[8*k + `PMP_L];
             CfgMatch = CsrWriteData[8*k + `PMP_AS +: 2];
@@ -359,8 +363,9 @@ module csr_file
                                 CsrOut[DATA_WIDTH-1] = MenvcfgStce;         // menvcfg[63]
                         end
             menvcfgh:   begin
-                            CsrOut[DATA_WIDTH-1] = MenvcfgStce;             // menvcfgh[31]
-                            CsrExists = !IS_RV64;
+                            if(!IS_RV64)
+                                CsrOut[DATA_WIDTH-1] = MenvcfgStce;         // menvcfgh[31]
+                            CsrExists = !IS_RV64;                           // RV32 only
                         end
             stimecmp:   CsrOut = Stimecmp[DATA_WIDTH-1:0];
             stimecmph:  begin
@@ -491,6 +496,7 @@ module csr_file
         WrCounteren = CsrWriteData[2:0];
         WrMedeleg   = CsrWriteData[19:0];
         WrBase      = CsrWriteData[DATA_WIDTH-1:2];
+        WrEpc       = CsrWriteData[DATA_WIDTH-1:1];
         WrMode0     = CsrWriteData[0];
         CsrAccessLevel = CsrIndex[9:8];
     end
@@ -517,7 +523,6 @@ module csr_file
                        (mret && (PrivMode != MachineMode)) ||
                        (sret && ((PrivMode == UserMode) || ((PrivMode == SupervisorMode) && MStatusTSR))) ||
                        (Wfi && (PrivMode != MachineMode) && (MStatusTW || PrivMode == UserMode)) ||
-                       (FpOp && MStatusFS == 2'b00) ||
                        (CsrAccess && CsrIndex inside {fflags, frm, fcsr} && MStatusFS == 2'b00) ||
                        (SfenceVma && (PrivMode == UserMode || (PrivMode == SupervisorMode && MStatusTVM))) ||
                        (CsrAccess && CsrIndex == satp && PrivMode == SupervisorMode && MStatusTVM);
@@ -585,6 +590,7 @@ module csr_file
         // WFI wakes on any locally pending interrupt, ignoring mstatus.MIE and PrivMode
         WfiWake  = |(MipValue & MieValue);
         WfiStall = WfiWait && !WfiWake;
+        FsOff = (MStatusFS == 2'b00);
 
         if (ToS)
         begin
@@ -697,12 +703,17 @@ module csr_file
             else if(WfiWake)
                 WfiWait <= 1'b0;
 
-            if(Commit && !TrapTaken && FpRegWrite)
+            // FS = Dirty on an FPR write or a nonzero flag set (Priv §3.1.6.7, implementation-defined)
+            if(Commit && !TrapTaken && (FpRegWrite || (|FpFlags)))
                 MStatusFS <= 2'b11;
+
+            // Accrued exception flags (Unpriv §20.2); a fflags/fcsr write below takes precedence
+            if(Commit && !TrapTaken)
+                Fflags <= Fflags | 5'(FpFlags);
 
             if(TrapTaken && ToS)
             begin:Trap_Entry_S
-                Sepc        <= PC & ~DATA_WIDTH'(3);
+                Sepc        <= PC & ~DATA_WIDTH'(1);
                 if (InterruptPending)
                     Scause <= {1'b1, InterruptCause[DATA_WIDTH-2:0]};
                 else
@@ -718,7 +729,7 @@ module csr_file
             end:Trap_Entry_S
             else if(TrapTaken)
             begin:Trap_Entry
-                Mepc        <= PC & ~DATA_WIDTH'(3);
+                Mepc        <= PC & ~DATA_WIDTH'(1);
                 if (InterruptPending)
                     Mcause <= {1'b1, InterruptCause[DATA_WIDTH-2:0]};
                 else
@@ -838,13 +849,13 @@ module csr_file
                     stvec:      Stvec <= {WrBase, 1'b0, WrMode0};
                     scounteren: Scounteren <= WrCounteren;
                     sscratch:   Sscratch <= CsrWriteData;
-                    sepc:       Sepc <= {WrBase, 2'b00};
+                    sepc:       Sepc <= {WrEpc, 1'b0};
                     scause:     Scause <= CsrWriteData;
                     stval:      Stval <= CsrWriteData;
                     mtvec:      Mtvec <= {WrBase, 1'b0, WrMode0};
                     mcounteren: Mcounteren <= WrCounteren;
                     mscratch:   Mscratch <= CsrWriteData;
-                    mepc:       Mepc <= {WrBase, 2'b00};
+                    mepc:       Mepc <= {WrEpc, 1'b0};
                     mcause:     Mcause <= CsrWriteData;
                     mtval:      Mtval <= CsrWriteData;
                     mcycle:     Mcycle[DATA_WIDTH-1:0] <= CsrWriteData;

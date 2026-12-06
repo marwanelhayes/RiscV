@@ -27,58 +27,59 @@ module clint
 )
 (
     // ─── Clock and reset ──────────────────────────────────────────────────────
-    input  logic        clk,
-    input  logic        rst,                    // active low, asynchronous
+    input  logic                clk,
+    input  logic                rst,            // active low, asynchronous
 
     // ─── APB4 slave port ──────────────────────────────────────────────────────
-    input  logic        PSel,
-    input  logic        PEnable,
-    input  logic        PWrite,
-    input  logic [15:0] PAddr,                  // offset inside the device
-    input  logic [31:0] PWData,
-    input  logic [3:0]  PStrb,
-    output logic [31:0] PRData,
-    output logic        PReady,                 // always 1 (no wait states)
-    output logic        PSlvErr,                // always 0: unmapped offsets read 0, writes ignored
+    input  logic                PSel,
+    input  logic                PEnable,
+    input  logic                PWrite,
+    input  logic [15:0]         PAddr,          // offset inside the device
+    input  logic [31:0]         PWData,
+    input  logic [3:0]          PStrb,
+    output logic [31:0]         PRData,
+    output logic                PReady,         // always 1 (no wait states)
+    output logic                PSlvErr,        // always 0: unmapped offsets read 0, writes ignored
 
     // ─── Interrupts and time ──────────────────────────────────────────────────
-    output logic        MTimerIrq,
-    output logic        MSoftIrq,
-    output logic [63:0] MTime
+    output logic                MTimerIrq,
+    output logic                MSoftIrq,
+    output logic [63:0]         MTime
 );
 
     localparam int OFF_W = 16;
     localparam int DIV_W = (TIMEBASE_DIV > 1) ? $clog2(TIMEBASE_DIV) : 1;
 
-    // Word offsets (PAddr[15:2])
-    localparam logic [OFF_W-3:0] MSIP_WORD   = 14'h0000;
-    localparam logic [OFF_W-3:0] MTIMECMP_LO = 14'h1000;       // 0x4000
-    localparam logic [OFF_W-3:0] MTIMECMP_HI = 14'h1001;       // 0x4004
-    localparam logic [OFF_W-3:0] MTIME_LO    = 14'h2FFE;       // 0xBFF8
-    localparam logic [OFF_W-3:0] MTIME_HI    = 14'h2FFF;       // 0xBFFC
+
+    typedef enum logic [OFF_W-3:0] {
+        MSIP_WORD   = 14'h0000,
+        MTIMECMP_LO = 14'h1000,     // 0x4000
+        MTIMECMP_HI = 14'h1001,     // 0x4004
+        MTIME_LO    = 14'h2FFE,     // 0xBFF8
+        MTIME_HI    = 14'h2FFF      // 0xBFFC
+    } word_offset_t;
 
     // ─── Registers ────────────────────────────────────────────────────────────
-    logic             MsipBit;
-    logic [63:0]      TimeCmp;
-    logic [63:0]      TimeCnt;
-    logic [DIV_W-1:0] DivCnt; // clocks since the last tick
+    logic              MsipBit;
+    logic [63:0]       TimeCmp;
+    logic [63:0]       TimeCnt;
+    logic [DIV_W-1:0]  DivCnt;                  // clocks since the last tick
 
     // ─── Bus decode ───────────────────────────────────────────────────────────
-    logic [OFF_W-3:0] Word;
-    logic             Access;
-    logic             WriteEn;
-    logic             Tick;
-    logic [1:0]       ByteOff;                  // PAddr byte offset inside a word
-    logic [31:0]      TimeCmpLo;                // mtimecmp lo/hi words
-    logic [31:0]      TimeCmpHi;
-    logic [31:0]      TimeCntLo;                // mtime lo/hi words
-    logic [31:0]      TimeCntHi;
-    logic             MsipWr;                   // PWData bit 0: msip
-    logic             MsipStrb;                 // PStrb byte 0
+    logic [OFF_W-3:0]  Word;
+    logic              Access;
+    logic              WriteEn;
+    logic              Tick;
+    logic [1:0]        ByteOff;                 // PAddr byte offset inside a word
+    logic [31:0]       TimeCmpLo;               // mtimecmp lo/hi words
+    logic [31:0]       TimeCmpHi;
+    logic [31:0]       TimeCntLo;               // mtime lo/hi words
+    logic [31:0]       TimeCntHi;
+    logic              MsipWr;                  // PWData bit 0: msip
+    logic              MsipStrb;                // PStrb byte 0
 
     always_comb
     begin
-        ByteOff   = PAddr[1:0];
         Word      = PAddr[OFF_W-1:2];
         TimeCmpLo = TimeCmp[31:0];
         TimeCmpHi = TimeCmp[63:32];
@@ -89,13 +90,6 @@ module clint
         Access    = PSel && PEnable;
         WriteEn   = Access && PWrite;
         Tick      = (DivCnt == DIV_W'(TIMEBASE_DIV - 1));
-    end
-
-    logic unused_bits;
-
-    always_comb
-    begin
-        unused_bits = ^ByteOff;                 // word-aligned accesses only
     end
 
     always_comb
@@ -127,7 +121,7 @@ module clint
         PRData = '0;
         if (PSel && !PWrite)
         begin
-            case (Word)
+            case (word_offset_t'(Word))
                 MSIP_WORD:   PRData = {31'b0, MsipBit};
                 MTIMECMP_LO: PRData = TimeCmpLo;
                 MTIMECMP_HI: PRData = TimeCmpHi;
@@ -154,23 +148,23 @@ module clint
                 DivCnt <= '0;
             else
                 DivCnt <= DivCnt + 1'b1;
-            if (WriteEn && Word == MSIP_WORD && MsipStrb)
+            if (WriteEn && word_offset_t'(Word) == MSIP_WORD && MsipStrb)
             begin
                 MsipBit <= MsipWr;
             end
-            if (WriteEn && Word == MTIMECMP_LO)
+            if (WriteEn && word_offset_t'(Word) == MTIMECMP_LO)
             begin
                 TimeCmp <= {TimeCmpHi, merge(TimeCmpLo, PWData, PStrb)};
             end
-            if (WriteEn && Word == MTIMECMP_HI)
+            if (WriteEn && word_offset_t'(Word) == MTIMECMP_HI)
             begin
                 TimeCmp <= {merge(TimeCmpHi, PWData, PStrb), TimeCmpLo};
             end
-            if (WriteEn && Word == MTIME_LO)
+            if (WriteEn && word_offset_t'(Word) == MTIME_LO)
             begin
                 TimeCnt <= {TimeCntHi, merge(TimeCntLo, PWData, PStrb)};
             end
-            else if (WriteEn && Word == MTIME_HI)
+            else if (WriteEn && word_offset_t'(Word) == MTIME_HI)
             begin
                 TimeCnt <= {merge(TimeCntHi, PWData, PStrb), TimeCntLo};
             end

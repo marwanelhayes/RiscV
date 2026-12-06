@@ -2,8 +2,8 @@ fpu_decoder.sv
 wallace_tree.sv
 lzc_wr.sv
 fp_reg_file.sv
+booth_multiplier_seq.sv
+flp_fma.sv
 risc_fpu.sv
-flp_add_sub.sv
-flp_mul.sv
 flp_div.sv
 flp_sqrt.sv

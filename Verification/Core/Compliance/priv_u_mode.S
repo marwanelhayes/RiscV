@@ -28,10 +28,10 @@ _start:
 
     # Reset values
 #if __riscv_xlen == 64
-    li t1, 0x8000000000141121
+    li t1, 0x8000000000141125
     li t2, 0x0000000A00000000
 #else
-    li t1, 0x40141121
+    li t1, 0x40141125
     li t2, 0
 #endif
     csrr t0, misa

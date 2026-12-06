@@ -23,7 +23,7 @@ package pmp_seq_pkg;
 
         virtual function bit randomize_item ();
             logic [PMP_ADDR_W-1:0] base, mask;
-            int                    trailing, pick;
+            int trailing, pick;
             if (!item.randomize())
                 return 0;
             base = item.PAddr[PMP_PA_W-1:2];
@@ -45,8 +45,10 @@ package pmp_seq_pkg;
             else if (item.PmpCfg[pick][4:3] == 3)
                 base &= base + 1'b1;
             item.PAddr = {PMP_ADDR_W'(base + $urandom_range(0, 4) - 2), 2'b00};
-            if (item.Double)
-                item.PAddr[2] = 0;
+            // The core checks each part of an access separately and a part never crosses a 4 KiB
+            // page (Priv §3.7.1.3, §12.3.1), so a checked access here ends inside its page too
+            if (int'(item.PAddr[11:2]) + int'(item.ExtraGrains) > 1023)
+                item.ExtraGrains = 2'(1023 - int'(item.PAddr[11:2]));
             return 1;
         endfunction:randomize_item
 
@@ -62,7 +64,12 @@ package pmp_seq_pkg;
             item.Mode = mode;
             item.IsFetch = kind == 2;
             item.IsStore = kind == 1;
-            item.Double = FINAL_DATA_WIDTH == 64 && !item.IsFetch && (partial_hit || (a != 2 && $urandom_range(0, 1)));
+            if (item.IsFetch)
+                item.ExtraGrains = 2'd0;
+            else if (partial_hit)
+                item.ExtraGrains = 2'd2;        // stretches the access across the entry's edge
+            else
+                item.ExtraGrains = 2'($urandom_range(0, 2));
             foreach (item.PmpCfg[i])
                 item.PmpCfg[i][4:3] = 0;
             if (idx >= 0)
@@ -108,7 +115,7 @@ package pmp_seq_pkg;
                             for (int lock_bit = 0; lock_bit <= 1; lock_bit++)
                             begin
                                 send_case(i, a, lock_bit, kind, mode, 0);
-                                if (FINAL_DATA_WIDTH == 64 && a != 3 && kind != 2)
+                                if (kind != 2)
                                     send_case(i, a, lock_bit, kind, mode, 1);
                             end
                 end

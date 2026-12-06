@@ -13,68 +13,82 @@ import shared_pkg::*;
 
 interface decode_wr 
 (
-    input                                         clk,
-    input                                         rst,
-    input                  [FINAL_DATA_WIDTH-1:0] PCPlus4D,
-    input                  [INSTR_WIDTH-1:0]      InstructionD,
-    input                                         ValidD,
-    input                                         FetchExcD,
-    input exc_cause_t                             FetchExcCauseD,
-    input gpr_t                                   RdW,
-    input                                         RegWriteW,
-    input signed           [FINAL_DATA_WIDTH-1:0] ResultW,
-    input fpr_t                                   RdFW,
-    input                  [FINAL_FLP_WIDTH-1:0]  FPUOutW,
-    input                                         FPURegWriteW,
-    input                                         FlushE,
-    input                                         StallE,
-    input gpr_t                                   Rs1E,
-    input gpr_t                                   Rs2E,
-    input gpr_t                                   Rs1D,
-    input gpr_t                                   Rs2D,
-    input gpr_t                                   RdE,
-    input logic signed     [FINAL_DATA_WIDTH-1:0] RD1E,
-    input logic signed     [FINAL_DATA_WIDTH-1:0] RD2E,
-    input logic                                   ValidE,
-    input logic                                   FetchExcE,
-    input exc_cause_t                             FetchExcCauseE,
-    input logic                                   JumpE,
-    input logic                                   JalrE,
-    input alu_operation_t                         ALUControlE,
-    input logic signed     [FINAL_DATA_WIDTH-1:0] SignImmE,
-    input logic            [FINAL_DATA_WIDTH-1:0] PCBranchE,
-    input logic                                   RegWriteE,
-    input selector_t                              SelectorE,
-    input logic                                   MemWriteE,
-    input logic                                   MemReadE,
-    input logic                                   BranchE,
-    input logic                                   ALUSrcE,
-    input logic                                   AuipcE,
-    input logic                                   WordOpE,
-    input logic                                   AmoE,
-    input amo_op_t                                AmoOpE,
-    input csr_t                                   CsrOperationE,
-    input csr_index_t                             CsrIndexE,
-    input logic                                   CsrAccessE,
-    input logic                                   EcallE,
-    input logic                                   EbreakE,
-    input logic                                   MRetE,
-    input logic                                   SRetE,
-    input logic                                   WfiE,
-    input logic                                   SFenceVmaE,
-    input logic                                   IllegaleInstructionE,
-    input logic            [2:0]                  funct3E,
-    input logic            [FINAL_DATA_WIDTH-1:0] PCPlus4E,
-    input fpr_t                                   RdFE,
-    input logic            [FINAL_FLP_WIDTH-1:0]  RD1FE,
-    input logic            [FINAL_FLP_WIDTH-1:0]  RD2FE,
-    input fpu_operation_t                         FPUControlE,
-    input round_mode_t                            RoundModeE,
-    input logic                                   FPURegWriteE,
-    input move_operation_t                        MoveOperationE,
-    input fpr_t                                   Rs1FE,
-    input fpr_t                                   Rs2FE,
-    input logic                                   FPUValidE
+    input clk,
+    input rst,
+    input [FINAL_DATA_WIDTH-1:0] PCPlus4D,
+    input [INSTR_WIDTH-1:0] InstructionD,
+    input ValidD,
+    input FetchExcD,
+    input exc_cause_t FetchExcCauseD,
+    input IsCompressedD,
+    input FetchExcHiD,
+    input gpr_t RdW,
+    input RegWriteW,
+    input signed [FINAL_DATA_WIDTH-1:0] ResultW,
+    input fpr_t RdFW,
+    input [FINAL_FLP_WIDTH-1:0] FPUOutW,
+    input FPURegWriteW,
+    input [2:0] Frm,
+    input FsOff,
+    input FlushE,
+    input StallE,
+    input gpr_t Rs1E,
+    input gpr_t Rs2E,
+    input gpr_t Rs1D,
+    input gpr_t Rs2D,
+    input gpr_t RdE,
+    input logic signed [FINAL_DATA_WIDTH-1:0] RD1E,
+    input logic signed [FINAL_DATA_WIDTH-1:0] RD2E,
+    input logic ValidE,
+    input logic FetchExcE,
+    input exc_cause_t FetchExcCauseE,
+    input logic IsCompressedE,
+    input logic FetchExcHiE,
+    input logic JumpE,
+    input logic JalrE,
+    input alu_operation_t ALUControlE,
+    input logic signed [FINAL_DATA_WIDTH-1:0] SignImmE,
+    input logic [FINAL_DATA_WIDTH-1:0] PCBranchE,
+    input logic RegWriteE,
+    input selector_t SelectorE,
+    input logic MemWriteE,
+    input logic MemReadE,
+    input logic BranchE,
+    input logic ALUSrcE,
+    input logic AuipcE,
+    input logic WordOpE,
+    input logic AmoE,
+    input amo_op_t AmoOpE,
+    input csr_t CsrOperationE,
+    input csr_index_t CsrIndexE,
+    input logic CsrAccessE,
+    input logic EcallE,
+    input logic EbreakE,
+    input logic MRetE,
+    input logic SRetE,
+    input logic WfiE,
+    input logic SFenceVmaE,
+    input logic IllegaleInstructionE,
+    input logic [2:0] funct3E,
+    input logic [FINAL_DATA_WIDTH-1:0] PCPlus4E,
+    input fpr_t RdFE,
+    input logic [FINAL_FLP_WIDTH-1:0] RD1FE,
+    input logic [FINAL_FLP_WIDTH-1:0] RD2FE,
+    input fpu_operation_t FPUControlE,
+    input round_mode_t RoundModeE,
+    input logic FPURegWriteE,
+    input move_operation_t MoveOperationE,
+    input fpr_t Rs1FE,
+    input fpr_t Rs2FE,
+    input logic FPUValidE,
+    input fpr_t Rs1FD,
+    input fpr_t Rs2FD,
+    input fpr_t Rs3FD,
+    input fpr_t Rs3FE,
+    input logic [FINAL_FLP_WIDTH-1:0] RD3FE,
+    input logic FpReadsD,
+    input logic FpLoadE,
+    input logic FpStoreE
 );
 
     decode_interface decode_intf
@@ -90,12 +104,16 @@ interface decode_wr
         decode_intf.ValidD = ValidD;
         decode_intf.FetchExcD = FetchExcD;
         decode_intf.FetchExcCauseD = FetchExcCauseD;
+        decode_intf.IsCompressedD = IsCompressedD;
+        decode_intf.FetchExcHiD = FetchExcHiD;
         decode_intf.RdW = RdW;
         decode_intf.RegWriteW = RegWriteW;
         decode_intf.ResultW = ResultW;
         decode_intf.RdFW = RdFW;
         decode_intf.FPUOutW = FPUOutW;
         decode_intf.FPURegWriteW = FPURegWriteW;
+        decode_intf.Frm = Frm;
+        decode_intf.FsOff = FsOff;
         decode_intf.FlushE = FlushE;
         decode_intf.StallE = StallE;
         decode_intf.Rs1E = Rs1E;
@@ -108,6 +126,8 @@ interface decode_wr
         decode_intf.ValidE = ValidE;
         decode_intf.FetchExcE = FetchExcE;
         decode_intf.FetchExcCauseE = FetchExcCauseE;
+        decode_intf.IsCompressedE = IsCompressedE;
+        decode_intf.FetchExcHiE = FetchExcHiE;
         decode_intf.JumpE = JumpE;
         decode_intf.JalrE = JalrE;
         decode_intf.ALUControlE = ALUControlE;
@@ -145,6 +165,14 @@ interface decode_wr
         decode_intf.Rs1FE = Rs1FE;
         decode_intf.Rs2FE = Rs2FE;
         decode_intf.FPUValidE = FPUValidE;
+        decode_intf.Rs1FD = Rs1FD;
+        decode_intf.Rs2FD = Rs2FD;
+        decode_intf.Rs3FD = Rs3FD;
+        decode_intf.Rs3FE = Rs3FE;
+        decode_intf.RD3FE = RD3FE;
+        decode_intf.FpReadsD = FpReadsD;
+        decode_intf.FpLoadE = FpLoadE;
+        decode_intf.FpStoreE = FpStoreE;
     end
 
     initial

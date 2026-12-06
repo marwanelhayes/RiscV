@@ -56,7 +56,7 @@ WB write-back, HZ hazards, CORE full core, ISA compliance.
 
 | ID | Feature | Stimulus | Checker | Coverage (`flp_subscriber`) |
 |---|---|---|---|---|
-| FP-1 | Add/sub/mul/div/sqrt in every rounding mode | `flp_seq` | `flp_predictor` (SV model or DPI golden `+FLP_DPI`) + scoreboard | `operation_cg`, `round_mode_cg`, `operation_x_round_cx` |
+| FP-1 | Add/sub/mul/div/sqrt in every rounding mode | `flp_seq` | `flp_predictor` (`flp_ref_pkg` exact model) + scoreboard | `operation_cg`, `round_mode_cg`, `operation_x_round_cx` |
 | FP-2 | IEEE operand classes (zeros, inf, NaN, subnormal, binade edges) | `flp_seq` corner values | scoreboard | `InA_class_cg`, `InB_class_cg`, `InA_x_InB_class_cx` |
 | FP-3 | Exception flags | `flp_seq` | scoreboard | `Overflow_cg`, `Underflow_cg`, `NaN_cg`, `Inf_cg`, `Zero_cg`, `InvalidDiv_cg` |
 | FP-4 | Multi-cycle valid/busy/done handshake, hold | `flp_seq` | `flp_monitor` pairing; `fpu_sva` | `valid_cg`, `busy_cg`, `done_cg` |

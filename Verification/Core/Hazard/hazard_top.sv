@@ -57,10 +57,18 @@ module hazard_top;
     .RdFW(intf.RdFW),
     .Rs1FE(intf.Rs1FE),
     .Rs2FE(intf.Rs2FE),
+    .Rs3FE(intf.Rs3FE),
+    .RdFE(intf.RdFE),
+    .Rs1FD(intf.Rs1FD),
+    .Rs2FD(intf.Rs2FD),
+    .Rs3FD(intf.Rs3FD),
+    .FpLoadE(intf.FpLoadE),
+    .FpReadsD(intf.FpReadsD),
     .FPURegWriteM(intf.FPURegWriteM),
     .FPURegWriteW(intf.FPURegWriteW),
     .ForwardFloatingAE(intf.ForwardFloatingAE),
-    .ForwardFloatingBE(intf.ForwardFloatingBE)    
+    .ForwardFloatingBE(intf.ForwardFloatingBE),
+    .ForwardFloatingCE(intf.ForwardFloatingCE)
     );
 
     // Timing assertions (Verification/Core/<unit>/<unit>_sva.sv)

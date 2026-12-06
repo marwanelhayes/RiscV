@@ -38,27 +38,29 @@ package csr_item_pkg;
         rand logic                         Wfi;
         rand logic                         SfenceVma;
         rand logic [MMU_ASID_W-1:0]        SfenceAsid;   // SFENCE.VMA rs2 value (ASID bits)
-        rand logic                         FpOp;
-        rand logic                         FpRegWrite;
+        rand logic                         FpRegWrite;    // the M instruction writes an FPR (FLW, FP result)
+        rand logic [4:0]                   FpFlagsRaw;    // flags the M instruction raised, fflags bit order
+        fflags_t                           FpFlags;       // FpFlagsRaw as the port type (post_randomize)
         rand logic [63:0]                  MTime;
         rand logic                         TimerInterrupt;
         rand logic                         ExternalInterrupt;
         rand logic                         SoftwareInterrupt;
         rand logic                         SExternalInterrupt;
         rand csr_index_t                   CsrIndex;
-        logic [FINAL_DATA_WIDTH-1:0] CsrOutPC;
-        logic [FINAL_DATA_WIDTH-1:0] CsrOut;
-        logic                        TrapIsSet;
-        logic                        TrapTaken;
-        logic                        InterruptPending;
+        logic [FINAL_DATA_WIDTH-1:0]       CsrOutPC;
+        logic [FINAL_DATA_WIDTH-1:0]       CsrOut;
+        logic                              TrapIsSet;
+        logic                              TrapTaken;
+        logic                              InterruptPending;
         round_mode_t                       RoundingMode;
         priv_mode_t                        PrivMode;
         priv_mode_t                        DataMode;
         logic                              WfiStall;
+        logic                              FsOff;
         vm_mode_t                          SatpMode;
-        logic [MMU_ASID_W-1:0] SatpAsid;
-        logic [MMU_PPN_W-1:0]  SatpPpn;
-        logic                  MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid;
+        logic [MMU_ASID_W-1:0]             SatpAsid;
+        logic [MMU_PPN_W-1:0]              SatpPpn;
+        logic                              MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid;
 
         bit chk_csrout = 1;     // CsrOut is predictable (not a cycle-counter read)
 
@@ -69,21 +71,21 @@ package csr_item_pkg;
             if(CsrAccess)
                 CsrOperation inside {csrrw,csrrs,csrrc,csrrwi,csrrsi,csrrci};
         }
-        // One instruction is either a CSR access, an MRET, an SRET, a WFI, an FP
-        // instruction or a trapping one
+        // One instruction is either a CSR access, an MRET, an SRET, a WFI, an SFENCE.VMA
+        // or an FP instruction (FPR write and/or flags; it may also trap, which commits neither)
         constraint DirectedTraffic
         {
             ExcValid dist {0 := 80, 1 := 20};
             ExcCause inside {[0:11], InstrPageFault, LoadPageFault, StorePageFault};
-            $countones({CsrAccess, mret, sret, Wfi, FpOp, SfenceVma}) <= 1;
-            ExcValid -> !(CsrAccess || mret || sret || Wfi || FpOp || SfenceVma);
-            FpRegWrite -> FpOp;
+            $countones({CsrAccess, mret, sret, Wfi, SfenceVma}) <= 1;
+            ExcValid -> !(CsrAccess || mret || sret || Wfi || SfenceVma);
+            (FpRegWrite || (FpFlagsRaw != 5'b0)) -> !(CsrAccess || mret || sret || Wfi || SfenceVma);
             mret dist {0:=92, 1:=8};
             sret dist {0:=94, 1:=6};
             Wfi dist {0:=95, 1:=5};
             SfenceVma dist {0:=94, 1:=6};
-            FpOp dist {0:=92, 1:=8};
-            FpRegWrite dist {0:=30, 1:=70};
+            FpRegWrite dist {0:=94, 1:=6};
+            FpFlagsRaw dist {5'b0 := 94, [5'b00001:5'b11111] :/ 6};
             CsrAccess dist {0:=40, 1:=60};
         }
         constraint CsrSelection
@@ -130,6 +132,7 @@ package csr_item_pkg;
         function void post_randomize();
             if(raw_csr)
                 CsrIndex = csr_index_t'(raw_index);
+            FpFlags = fflags_t'(FpFlagsRaw);
             post_randomize_sfence();
         endfunction
         constraint InterruptDistribution
@@ -139,7 +142,9 @@ package csr_item_pkg;
             SoftwareInterrupt dist {0:=8,1:=1};
             SExternalInterrupt dist {0:=8,1:=1};
         }
-        constraint Alignment { PC[1:0] == 2'b00; }
+        // With IALIGN = 16 only bit 0 of an instruction address is always zero
+        // (Priv §3.1.14); bit 1 is meaningful and may be written to mepc/sepc.
+        constraint Alignment { PC[0] == 1'b0; }
         // satp write value (B5.4): every legal MODE, unsupported MODEs and the all-ones / zero ASID all
         // occur, and the MODE repeats often enough for the same-MODE write (no flush) to be hit
         constraint SatpWrite
@@ -170,9 +175,9 @@ package csr_item_pkg;
 
         virtual function string convert2str();
             return $sformatf("\tInputs: rst = %0d | Commit = %0d | CsrOp = %s | Rs = %s | ExcValid = %0d | ExcCause = %0d | mret = %0d | PC = %0h | Addr = %0h | CsrAccess = %0d | CsrIn = %0h | Wfi = %0d | MTime = %0h | TI = %0d | EI = %0d | SI = %0d | CsrIdx = %s
-            Outputs: CsrOutPC = %0h | CsrOut = %0h | TrapIsSet = %0d | TrapTaken = %0d | InterruptPending = %0d | RoundingMode = %s | PrivMode = %s | WfiStall = %0d",
+            Outputs: CsrOutPC = %0h | CsrOut = %0h | TrapIsSet = %0d | TrapTaken = %0d | InterruptPending = %0d | RoundingMode = %s | PrivMode = %s | WfiStall = %0d | FsOff = %0d",
             rst,Commit,CsrOperation.name(),Rs.name(),ExcValid,ExcCause,mret,PC,Address,CsrAccess,CsrIn,Wfi,MTime,TimerInterrupt,ExternalInterrupt,SoftwareInterrupt,CsrIndex.name(),
-            CsrOutPC,CsrOut,TrapIsSet,TrapTaken,InterruptPending,RoundingMode.name(),PrivMode.name(),WfiStall);
+            CsrOutPC,CsrOut,TrapIsSet,TrapTaken,InterruptPending,RoundingMode.name(),PrivMode.name(),WfiStall,FsOff);
         endfunction: convert2str
 
         function bit chk(string name, logic [63:0] act, logic [63:0] exp);
@@ -198,6 +203,7 @@ package csr_item_pkg;
             ok &= chk("InterruptPending", InterruptPending, e.InterruptPending);
             ok &= chk("RoundingMode", RoundingMode, e.RoundingMode);
             ok &= chk("PrivMode", PrivMode, e.PrivMode) & chk("WfiStall", WfiStall, e.WfiStall);
+            ok &= chk("FsOff", FsOff, e.FsOff);                 // mstatus.FS = Off (Priv §3.1.6.7)
             ok &= chk("DataMode", DataMode, e.DataMode);
             ok &= chk("TLBFlush", TLBFlush, e.TLBFlush);
             ok &= chk("TLBFlushAnyVA", TLBFlushAnyVA, e.TLBFlushAnyVA) & chk("TLBFlushAnyAsid", TLBFlushAnyAsid, e.TLBFlushAnyAsid);
@@ -228,6 +234,7 @@ package csr_item_pkg;
             this.PrivMode = o.PrivMode;
             this.DataMode = o.DataMode;
             this.WfiStall = o.WfiStall;
+            this.FsOff = o.FsOff;
             this.TLBFlush = o.TLBFlush;
             this.TLBFlushAnyVA = o.TLBFlushAnyVA;
             this.TLBFlushAnyAsid = o.TLBFlushAnyAsid;
@@ -261,8 +268,9 @@ package csr_item_pkg;
             this.Wfi = o.Wfi;
             this.SfenceVma = o.SfenceVma;
             this.SfenceAsid = o.SfenceAsid;
-            this.FpOp = o.FpOp;
             this.FpRegWrite = o.FpRegWrite;
+            this.FpFlagsRaw = o.FpFlagsRaw;
+            this.FpFlags = o.FpFlags;
             this.MTime = o.MTime;
             this.TimerInterrupt = o.TimerInterrupt;
             this.ExternalInterrupt = o.ExternalInterrupt;

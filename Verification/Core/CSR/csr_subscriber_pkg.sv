@@ -100,7 +100,19 @@ package csr_subscriber_pkg;
 
             // Supervisor return, FP instruction and S external line
             sret_cg: coverpoint sub_item.sret iff(sub_item.rst)            { bins no = {0}; bins yes = {1}; }
-            FpOp_cg: coverpoint sub_item.FpOp iff(sub_item.rst)            { bins no = {0}; bins yes = {1}; }
+            // FP instruction in M: FPR write, raised flags (each flag alone, several, none) and mstatus.FS = Off
+            FpRegWrite_cg: coverpoint sub_item.FpRegWrite iff(sub_item.rst) { bins no = {0}; bins yes = {1}; }
+            FpFlags_cg: coverpoint sub_item.FpFlags iff(sub_item.rst)
+            {
+                bins none  = {5'b00000};
+                bins nx    = {5'b00001};
+                bins uf    = {5'b00010};
+                bins of    = {5'b00100};
+                bins dz    = {5'b01000};
+                bins nv    = {5'b10000};
+                bins multi = {[5'b00011:5'b11111]} with (!$onehot(item));
+            }
+            FsOff_cg: coverpoint sub_item.FsOff iff(sub_item.rst)          { bins fs_on = {0}; bins fs_off = {1}; }
             SExternalInterrupt_cg: coverpoint sub_item.SExternalInterrupt iff(sub_item.rst) { bins low = {0}; bins high = {1}; }
 
             // WFI, privilege mode and the WFI hold (mode crosses are in the predictor)

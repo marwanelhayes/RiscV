@@ -1,10 +1,12 @@
 # SoC test 7: mmio_faults (M mode; PMA applies in every mode). Each case checks mcause, mtval and that
 # the trap happened exactly once:
 #   fetch from UART -> 1, AMO to CLINT -> 7, LR to CLINT -> 5, store to ROM -> 7,
-#   load from an I/O hole -> 5 (bus SLVERR), store to an I/O hole -> 7, load above DRAM -> 5.
+#   load from an I/O hole -> 5 (bus SLVERR), store to an I/O hole -> 7, load above DRAM -> 5,
+#   misaligned load from UART -> 5 (I/O is not split, Unpriv §2.6).
 # I/O hole = 0x00101000 (inside [IoBase, IoLimit), no device, SLVERR); above DRAM = 0x84000000.
 # Spike: LR/ROM-store/hole/above-DRAM/fetch behave per spec. AMO to CLINT: stock Spike performs the
-# MMIO access (no fault); checked on the bench only (SPIKE_STANDALONE skips it).
+# MMIO access (no fault); checked on the bench only (SPIKE_STANDALONE skips it). The misaligned
+# UART load is checked on the bench only too (SPIKE_STANDALONE skips it).
 #include "soc.h"
 #define HOLE   0x00101000
 #define ABOVE  0x84000000
@@ -97,9 +99,24 @@ _start:
     CHK_EQ(s2, s0, 22)
     CHK_EQ(s3, s0, 23)             # mepc
 
+    # misaligned load from UART -> 5 (never split: the access has side effects)
+#ifndef SPIKE_STANDALONE
+    la t0, mtrap_skip
+    csrw mtvec, t0
+    li s0, UART_BASE
+    addi s0, s0, 1
+    li s5, 0
+    lw t1, 0(s0)
+    li t0, 1
+    CHK_EQ(s5, t0, 24)
+    li t0, 5
+    CHK_EQ(s1, t0, 25)
+    CHK_EQ(s2, s0, 26)
+#endif
+
     lw t1, 0(s8)
     li t0, 0x5A5A5A5A
-    CHK_EQ(t1, t0, 24)
+    CHK_EQ(t1, t0, 27)
     j test_pass
 
 ftrap:

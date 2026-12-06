@@ -15,7 +15,9 @@ module hazard_sva (
     input logic StallF, StallD, StallE, StallM, StallW, FlushD, FlushE, FlushM,
     input logic TrapTakenM, SerializeM, FlushW,
     input logic FPUValidE, FPUDoneE, ICacheHit, DCacheHit, FenceIBusyM, FenceIFlush, WfiStallE,
-    input logic PTWBusy, ITLBWaitF
+    input logic PTWBusy, ITLBWaitF,
+    input logic FpLoadE, FpReadsD,
+    input fpr_t RdFE, Rs1FD, Rs2FD, Rs3FD
 );
     always_comb
         if (!$isunknown({StallF, StallD, StallE, StallM, StallW, FlushD, FlushE, FlushM,
@@ -51,6 +53,10 @@ module hazard_sva (
             a_itlb_wait: assert final (ITLBWaitF -> (StallF && StallD))
                 else uvm_report_error("SVA_HAZARD", "I-walk wait did not hold F/D");
 
+            // An FLW whose destination an FP consumer in D reads holds F/D (f0 is real).
+            a_fp_load_stall: assert final ((FpLoadE && FpReadsD && (RdFE == Rs1FD || RdFE == Rs2FD || RdFE == Rs3FD)) -> (StallF && StallD))
+                else uvm_report_error("SVA_HAZARD", "FLW consumer in D was not held");
+
             // Covers: an immediate cover of "a -> b" would count every cycle
             // (it is true whenever a is false), so each one covers a && b,
             // the case where the assertion above actually checked something.
@@ -65,6 +71,7 @@ module hazard_sva (
             a_fence_flush_cover: cover final (FenceIFlush && FlushD && FlushE);
             a_ptw_freeze_cover:  cover final (PTWBusy && StallW);
             a_itlb_wait_cover:   cover final (ITLBWaitF && StallF && StallD);
+            a_fp_load_stall_cover: cover final (FpLoadE && FpReadsD && (RdFE == Rs1FD || RdFE == Rs2FD || RdFE == Rs3FD) && StallF && StallD);
             a_wfi_hold_cover:    cover final (WfiStallE && StallE && !StallM && FlushM);
             a_wfi_freeze_cover:  cover final (WfiStallE && StallM && !FlushM);
         end

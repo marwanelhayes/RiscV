@@ -18,6 +18,7 @@ package hazard_subscriber_pkg;
 
 
         hazard_item sub_item;
+        logic [2:0] fp_src_match;
 
         // ── Functional coverage model ────────────────────────────────────────
         // Hazard unit is purely combinational (no reset field), so every
@@ -55,6 +56,27 @@ package hazard_subscriber_pkg;
                 bins mem  = {2'b10};
             }
 
+            // Floating forwarding select of rs3 (FMA third operand): 00 none, 01 WB, 10 MEM.
+            ForwardFloatingCE_cg: coverpoint sub_item.ForwardFloatingCE
+            {
+                bins none = {2'b00};
+                bins wb   = {2'b01};
+                bins mem  = {2'b10};
+            }
+
+            // FLW in EX / FP reader in D, and which decode source (if any) names the FLW
+            // destination: one bin per single match, multi for several. f0 is a real register.
+            FpLoadE_cg:  coverpoint sub_item.FpLoadE  { bins lo = {0}; bins hi = {1}; }
+            FpReadsD_cg: coverpoint sub_item.FpReadsD { bins lo = {0}; bins hi = {1}; }
+            FpLoadSrc_cg: coverpoint fp_src_match
+            {
+                bins none  = {3'b000};
+                bins rs1   = {3'b001};
+                bins rs2   = {3'b010};
+                bins rs3   = {3'b100};
+                bins multi = {3'b011, 3'b101, 3'b110, 3'b111};
+            }
+
             // Stall / flush outputs.
             StallD_cg: coverpoint sub_item.StallD { bins lo = {0}; bins hi = {1}; }
             StallF_cg: coverpoint sub_item.StallF { bins lo = {0}; bins hi = {1}; }
@@ -90,7 +112,16 @@ package hazard_subscriber_pkg;
                 bins pc  = {PCToReg};
                 bins csr = {CSRToReg};
             }
-            // ── Crosses ──────────────────────────────────────────────────────
+            // ── Crosses ──
+            // FpLoadStall: FLW in E x FP reader in D x matching source; hold F/D only on the hit bins.
+            FpLoadStall_cx:           cross FpLoadE_cg, FpReadsD_cg, FpLoadSrc_cg;
+            // Forwarding rs3 source of an FMA x who produces it.
+            ForwardC_x_FPURegWrite_cx: cross ForwardFloatingCE_cg, FPURegWriteM_cg, FPURegWriteW_cg
+            {
+                // A forward needs a writer in that stage.
+                illegal_bins mem_without_writer = binsof(ForwardFloatingCE_cg.mem) && binsof(FPURegWriteM_cg.lo);
+                illegal_bins wb_without_writer  = binsof(ForwardFloatingCE_cg.wb)  && binsof(FPURegWriteW_cg.lo);
+            }
             RegWriteM_x_RegWriteW_cx: cross RegWriteM_cg, RegWriteW_cg;
             // FPU wait vs cache freeze: decides between bubbling M and freezing it.
             FPUWait_x_DCacheHit_cx:   cross FPUValidE_cg, FPUDoneE_cg, DCacheHit_cg;
@@ -120,6 +151,7 @@ package hazard_subscriber_pkg;
 
         virtual function void write (T t);
             sub_item = t;
+            fp_src_match = {t.RdFE == t.Rs3FD, t.RdFE == t.Rs2FD, t.RdFE == t.Rs1FD};
             cvr_grp.sample();
         endfunction
 

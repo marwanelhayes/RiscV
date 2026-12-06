@@ -15,6 +15,10 @@
 // resolution) carries only its PTE reads; a walk ends. The reservation holds
 // the physical address (PAddrM).
 //
+// Misaligned loads and stores (Unpriv §2.6): a crossing store writes nothing until its high part has passed, a
+// crossing access visits its parts in order and leaves MEM from the last one, the uncached port never sees a
+// misaligned access, and a fault on the high part reports the first byte of the next word in tval (Priv §3.1.16).
+//
 // Uncached (I/O) path: an uncached access never touches the cache CPU port, is exactly one AXI beat
 // (one AR for a load, one AW + one W for a store, AxLEN 0, exact address, AxSIZE = access size,
 // WSTRB = byte enables), runs only while the cache is AXI_IDLE, and its Done is held until MEM advances.
@@ -26,38 +30,40 @@ module memory_sva
 #(
     parameter int PA_W = (FINAL_DATA_WIDTH == 64) ? 64 : 34     // memory_stage PA_W
 ) (
-    input logic                              clk, rst,
-    input logic                              StallW, FlushW, TrapPendingM, DataExcM, CPUFlushAll, FenceIM, FenceIBusyM,
-    input logic                              ValidM, MemReadM, MemWriteM, ValidW, RegWriteM, RegWriteW, FPURegWriteW,
-    input gpr_t                              RdM, RdW,
-    input logic     [FINAL_DATA_WIDTH-1:0]   ResultDataM, ReadDataW, ALUOutM, ALUOutW,
+    input logic clk, rst,
+    input logic StallW, FlushW, TrapPendingM, DataExcM, CPUFlushAll, FenceIM, FenceIBusyM,
+    input logic ValidM, MemReadM, MemWriteM, AmoM, ValidW, RegWriteM, RegWriteW, FPURegWriteW, FpLoadM,
+    input logic [FINAL_FLP_WIDTH-1:0] FPUOutW,
+    input gpr_t RdM, RdW,
+    input logic [FINAL_DATA_WIDTH-1:0] ResultDataM, ReadDataW, ALUOutM, ALUOutW, DataTvalM,
+    input mis_state_t MisState,
 
     // ── A extension ─────────────────────────────────────────────────────────────
-    input logic                              IsLrM, IsScM, IsRmwM,
-    input logic                              CacheReadEnM, CacheWriteEnM, CacheHitC,
-    input logic                              RmwReadDoneM, AtomicDoneNowM, AmoWritePhase, AtomicDone,
-    input logic                              ResValid,
-    input logic     [PA_W-1:0]               ResAddr, PAddrM,
+    input logic IsLrM, IsScM, IsRmwM,
+    input logic CacheReadEnM, CacheWriteEnM, CacheHitC, AccessOkM,
+    input logic RmwReadDoneM, AtomicDoneNowM, AmoWritePhase, AtomicDone,
+    input logic ResValid,
+    input logic [PA_W-1:0] ResAddr, PAddrM,
 
     // ── Translation ─────────────────────────────────────────────────────────────
-    input vm_mode_t                          SatpMode,
-    input logic                              DTLBMissM, DataPageM, DTLBVAFault, MemAccM, TranslateM, PTWBusy, PtwReadEn, PtwAddrFault, ITLBMissF, ITLBWaitF, RefillI, FaultI, FaultAccI,
-    input logic     [MMU_PA_W-1:0]           PtwAddr,
+    input vm_mode_t SatpMode,
+    input logic DTLBMissM, DataPageM, DTLBVAFault, MemAccM, TranslateM, PTWBusy, PtwReadEn, PtwAddrFault, ITLBMissF, ITLBWaitF, RefillI, FaultI, FaultAccI,
+    input logic [MMU_PA_W-1:0] PtwAddr,
 
     // ── amo_unit ────────────────────────────────────────────────────────────────
-    input amo_op_t                           AmoOpM,
-    input logic     [2:0]                    funct3M,
-    input logic     [FINAL_DATA_WIDTH-1:0]   WriteDataM, AtomicResult, AmoNewM,
+    input amo_op_t AmoOpM,
+    input logic [2:0] funct3M,
+    input logic [FINAL_DATA_WIDTH-1:0] WriteDataM, AtomicResult, AmoNewM,
 
     // ── Uncached port and the D AXI master ──────────────────────────────────────
-    input logic                              UncachedM, UcBusy, UcDone,
-    input logic                              MAWValid, MAWReady, MWValid, MWReady, MARValid, MARReady,
-    input logic     [7:0]                    MAWLen, MARLen,
-    input logic     [CACHE_AXI_SIZE-1:0]     MAWSize, MARSize,
-    input logic     [FINAL_ADDR_WIDTH-1:0]   MAWAddr, MARAddr,
-    input logic     [FINAL_DATA_WIDTH-1:0]   MWData,
-    input logic     [FINAL_DATA_WIDTH/8-1:0] MWStrb,
-    input logic                              MWLast
+    input logic UncachedM, UcBusy, UcDone,
+    input logic MAWValid, MAWReady, MWValid, MWReady, MARValid, MARReady,
+    input logic [7:0] MAWLen, MARLen,
+    input logic [CACHE_AXI_SIZE-1:0] MAWSize, MARSize,
+    input logic [FINAL_ADDR_WIDTH-1:0] MAWAddr, MARAddr,
+    input logic [FINAL_DATA_WIDTH-1:0] MWData,
+    input logic [FINAL_DATA_WIDTH/8-1:0] MWStrb,
+    input logic MWLast
 );
     localparam int XLEN = FINAL_DATA_WIDTH;
 
@@ -169,9 +175,9 @@ module memory_sva
     c_i_fault_page: cover property ($rose(FaultI) && !FaultAccI);
     c_i_fault_access: cover property ($rose(FaultI) && FaultAccI);
     // PTE read: 4 B on RV32, 8 B on RV64, naturally aligned, and checked as an S-mode load of that size
-    a_pte_size: assert property (PTWBusy |-> DataPmp.Double == (FINAL_DATA_WIDTH == 64))
+    a_pte_size: assert property (PTWBusy |-> DataPmp.ExtraGrains == 2'(FINAL_DATA_WIDTH == 64))
         else uvm_report_error("SVA_MEMORY", "PTE read PMP check is not the PTE size (8 B on RV64)");
-    a_pte_size_cover: cover property (PTWBusy && DataPmp.Double == (FINAL_DATA_WIDTH == 64));
+    a_pte_size_cover: cover property (PTWBusy && DataPmp.ExtraGrains == 2'(FINAL_DATA_WIDTH == 64));
     a_pte_aligned: assert property (PtwReadEn |-> PtwAddr[MMU_PTE_OFF_W-1:0] == '0)
         else uvm_report_error("SVA_MEMORY", "PTE address not aligned to the PTE size");
     a_pte_aligned_cover: cover property (PtwReadEn && PtwAddr[MMU_PTE_OFF_W-1:0] == '0);
@@ -220,10 +226,10 @@ module memory_sva
 
     // ── Uncached (I/O) path ───────────────────────────────────────────────────────
     localparam int BYTE_OFF_W = $clog2(XLEN / 8);
-    logic [1:0]            ArCnt, AwCnt, WCnt;              // handshakes of the current uncached access
+    logic [1:0] ArCnt, AwCnt, WCnt;                         // handshakes of the current uncached access
     logic [BYTE_OFF_W-1:0] UcOff;
-    logic [XLEN-1:0]       UcMask;                          // bits of the accessed bytes (spec: funct3[1:0] = log2 size)
-    logic [XLEN/8-1:0]     UcStrb;                          // their byte enables
+    logic [XLEN-1:0] UcMask;                                // bits of the accessed bytes (spec: funct3[1:0] = log2 size)
+    logic [XLEN/8-1:0] UcStrb;                              // their byte enables
     assign UcOff  = PAddrM[BYTE_OFF_W-1:0];
     assign UcMask = (funct3M[1:0] == 2'd3) ? '1 : ((XLEN'(1) << (8 << funct3M[1:0])) - XLEN'(1));
     assign UcStrb = ((funct3M[1:0] == 2'd3) ? {(XLEN/8){1'b1}} : ((XLEN/8)'(1) << (1 << funct3M[1:0])) - (XLEN/8)'(1)) << UcOff;
@@ -289,4 +295,61 @@ module memory_sva
     c_uc_load: cover property (UcDone && MemReadM);
     c_uc_store: cover property (UcDone && MemWriteM);
     c_uc_freeze: cover property (UcDone && StallW ##1 UcDone && !StallW);
+
+    // ── Misaligned loads and stores (Unpriv §2.6) ─────────────────────────────────
+    // Geometry from the address and funct3[1:0] (access size 1 << funct3[1:0]), not from the pipeline
+    localparam int DATA_BYTES = XLEN / 8;
+    logic [3:0] SizeBytes;                                  // access size in bytes
+    logic CrossWord;                                        // the access needs two cache words
+    logic Misaligned;                                       // not naturally aligned
+    logic [XLEN-1:0] HiWordVAddr;                           // first byte of the next word
+    always_comb
+    begin
+        SizeBytes   = 4'd1 << funct3M[1:0];
+        CrossWord   = MemAccM && !AmoM && ((5'(ALUOutM[BYTE_OFF_W-1:0]) + 5'(SizeBytes)) > 5'(DATA_BYTES));
+        Misaligned  = (ALUOutM[2:0] & 3'(SizeBytes - 4'd1)) != 3'd0;
+        HiWordVAddr = {ALUOutM[XLEN-1:BYTE_OFF_W] + 1'b1, BYTE_OFF_W'(0)};
+    end
+
+    // A crossing store writes nothing in its low-part check: the high part must pass first
+    a_mis_no_early_write: assert property ((CrossWord && MemWriteM && MisState == MisLo) |-> !DCache.CPUWriteEn)
+        else uvm_report_error("SVA_MEMORY", "crossing store wrote the cache before its high part was checked");
+    a_mis_no_early_write_cover: cover property (CrossWord && MemWriteM && MisState == MisLo && AccessOkM && !DCache.CPUWriteEn);
+
+    // Parts in order (low, high, store low-part write) and the access leaves MEM only from its last part:
+    // 2 cache reads for a crossing load, a check and 2 cache writes for a crossing store
+    a_mis_access_count: assert property ((CrossWord && !DataExcM && !StallW) |->
+                                         ((MemWriteM && MisState == MisLoWr) || (!MemWriteM && MisState == MisHi)))
+        else uvm_report_error("SVA_MEMORY", "crossing access left MEM before all its parts ran");
+    a_mis_access_count_cover: cover property (CrossWord && !DataExcM && !StallW &&
+                                              ((MemWriteM && MisState == MisLoWr) || (!MemWriteM && MisState == MisHi)));
+    c_mis_load_done: cover property (CrossWord && !DataExcM && !StallW && !MemWriteM && MisState == MisHi);
+    c_mis_store_done: cover property (CrossWord && !DataExcM && !StallW && MemWriteM && MisState == MisLoWr);
+    a_mis_order_hi: assert property (MisState == MisHi |-> $past(MisState) != MisLoWr)
+        else uvm_report_error("SVA_MEMORY", "high part ran after the store low-part write");
+    a_mis_order_hi_cover: cover property (MisState == MisHi && $past(MisState) == MisLo);
+    a_mis_order_lowr: assert property (MisState == MisLoWr |-> $past(MisState) != MisLo)
+        else uvm_report_error("SVA_MEMORY", "store low-part write ran before the high part");
+    a_mis_order_lowr_cover: cover property (MisState == MisLoWr && $past(MisState) == MisHi);
+
+    // The uncached port (and its AXI address) never sees a misaligned access: it faults instead
+    a_mis_not_io: assert property ((MemAccM && UncachedM) |-> !Misaligned)
+        else uvm_report_error("SVA_MEMORY", "misaligned access reached the uncached port");
+    a_mis_not_io_cover: cover property (MemAccM && UncachedM && !Misaligned);
+    a_mis_not_io_axi: assert property ((MemAccM && UcBusy && (MARValid || MAWValid)) |-> !Misaligned)
+        else uvm_report_error("SVA_MEMORY", "misaligned access issued on the uncached AXI port");
+    a_mis_not_io_axi_cover: cover property (MemAccM && UcBusy && (MARValid || MAWValid) && !Misaligned);
+
+    // A fault on the high part reports its first byte (the next word); on the low part, the access address
+    a_mis_tval: assert property ((CrossWord && DataExcM && MisState == MisHi) |-> DataTvalM == HiWordVAddr)
+        else uvm_report_error("SVA_MEMORY", "high-part fault does not report the first byte of the next word");
+    a_mis_tval_cover: cover property (CrossWord && DataExcM && MisState == MisHi && DataTvalM == HiWordVAddr);
+    a_mis_tval_lo: assert property ((DataExcM && MisState != MisHi) |-> DataTvalM == ALUOutM)
+        else uvm_report_error("SVA_MEMORY", "low-part fault does not report the access address");
+    a_mis_tval_lo_cover: cover property (DataExcM && MisState != MisHi && DataTvalM == ALUOutM);
+
+    // ── FLW (Unpriv §20.5): the loaded word, not the FPU result, becomes the FPR value in W ──
+    a_flw_word: assert property (!StallW && !FlushW && FpLoadM |=> FPUOutW == FINAL_FLP_WIDTH'($past(ResultDataM)))
+        else uvm_report_error("SVA_MEMORY", "FLW did not write the loaded word into FPUOutW");
+    a_flw_word_cover: cover property (!StallW && !FlushW && FpLoadM ##1 FPUOutW == FINAL_FLP_WIDTH'($past(ResultDataM)));
 endmodule

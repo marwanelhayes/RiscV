@@ -43,7 +43,7 @@ PMAF, ARB, UCP, BRG, DEC, ROM, FIN, CLINT, PLIC, UART = (
 # name, file, line (only used when the text occurs more than once), old, new, expected error IDs, tops that must catch it
 M = [
  # ---- CSR (csr_file.sv) ----
- ('tos_m',     CSRF, 372, 'ToS = (PrivMode != MachineMode) &&', 'ToS = 1\'b1 &&', C + LOCKSTEP, CT),
+ ('tos_m',     CSRF, None, 'if (PrivMode != MachineMode)', 'if (1\'b1)', C + LOCKSTEP, CT),
  ('sie_noand', CSRF, 223, 'CsrOut = MieValue & MidelegMask;', 'CsrOut = MieValue;', C + LOCKSTEP + CSR_ENV, CT),
  ('ens_m',     CSRF, 353, '(PrivMode == SupervisorMode && MStatusSIE)', 'MStatusSIE', LOCKSTEP + CSR_ENV + ('SVA_CSR',), CT),
  ('sret_tsr',  CSRF, None, '((PrivMode == SupervisorMode) && MStatusTSR)', '1\'b0', C + LOCKSTEP + CSR_ENV, CT),

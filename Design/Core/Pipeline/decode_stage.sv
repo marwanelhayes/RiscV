@@ -20,96 +20,110 @@ import shared_pkg::*;
 
 module decode_stage
 #(
-    parameter int DATA_WIDTH            = 32,       // XLEN
-    parameter int ADDR_WIDTH            = 32,       // Physical address width (unused here)
+    parameter int DATA_WIDTH = 32,                  // XLEN
+    parameter int ADDR_WIDTH = 32,                  // Physical address width (unused here)
     parameter int ALU_SUB_CONTROL_WIDTH = 2,
-    parameter int FLP_WIDTH             = 32,       // FLEN
-    parameter int INSTR_W               = 32,       // Instructions are 32-bit at any XLEN
-    parameter int REG_ADDR_W            = 5         // Register index width (32 integer / 32 FP registers)
+    parameter int FLP_WIDTH = 32,                   // FLEN
+    parameter int INSTR_W = 32,                 // Instructions are 32-bit at any XLEN
+    parameter int REG_ADDR_W = 5                // Register index width (32 integer / 32 FP registers)
 )
 (
     // ─── Clock and reset ───────────────────────────────────────────────────────
-    input                                    clk,
-    input                                    rst,
+    input clk,
+    input rst,
 
     // ── ID/EX register inputs ─────────────────────────────────────────────────
-    input                   [DATA_WIDTH-1:0] PCPlus4D,             // PC+4 from fetch stage
-    input                   [INSTR_W-1:0]    InstructionD,         // Fetched instruction
-    input                                    ValidD,               // IF/ID holds a real instruction
-    input                                    FetchExcD,            // IF/ID holds a fetch access fault
-    input  exc_cause_t                       FetchExcCauseD,       // Cause of that fault
+    input [DATA_WIDTH-1:0] PCPlus4D,        // Next sequential PC from fetch stage
+    input IsCompressedD,                    // The instruction is 16 bits long
+    input FetchExcHiD,                      // Its fetch fault hit the second parcel
+    input [INSTR_W-1:0] InstructionD,   // Fetched instruction
+    input ValidD,                           // IF/ID holds a real instruction
+    input FetchExcD,                        // IF/ID holds a fetch access fault
+    input exc_cause_t FetchExcCauseD,       // Cause of that fault
 
     // ── Write-back data from WB stage ────────────────────────────────────────
-    input  gpr_t                             RdW,                  // Destination register (GPR)
-    input                                    RegWriteW,            // GPR write enable
-    input  signed           [DATA_WIDTH-1:0] ResultW,              // GPR write-back data
-    input  fpr_t                             RdFW,                 // Destination register (FPR)
-    input                   [FLP_WIDTH-1:0]  FPUOutW,              // FPR write-back data
-    input                                    FPURegWriteW,         // FPR write enable
+    input gpr_t RdW,                        // Destination register (GPR)
+    input RegWriteW,                        // GPR write enable
+    input signed [DATA_WIDTH-1:0] ResultW, // GPR write-back data
+    input fpr_t RdFW,                       // Destination register (FPR)
+    input [FLP_WIDTH-1:0] FPUOutW,         // FPR write-back data
+    input FPURegWriteW,                     // FPR write enable
+    input [2:0] Frm,                        // Dynamic rounding mode (fcsr.frm)
+    input FsOff,                            // mstatus.FS = Off
 
     // ── Pipeline control ─────────────────────────────────────────────────────
-    input                                    FlushE,               // Load a bubble into ID/EX
-    input                                    StallE,               // Hold ID/EX
+    input FlushE,                           // Load a bubble into ID/EX
+    input StallE,                           // Hold ID/EX
 
     // ── GPR outputs to execute stage ─────────────────────────────────────────
-    output gpr_t                             Rs1E,                 // Source register 1 index
-    output gpr_t                             Rs2E,                 // Source register 2 index
-    output gpr_t                             Rs1D,                 // Current instruction rs1 (x0 if unused)
-    output gpr_t                             Rs2D,                 // Current instruction rs2 (x0 if unused)
-    output gpr_t                             RdE,                  // Destination register index
-    output logic signed     [DATA_WIDTH-1:0] RD1E,                 // GPR rs1 value
-    output logic signed     [DATA_WIDTH-1:0] RD2E,                 // GPR rs2 value
+    output gpr_t Rs1E,                      // Source register 1 index
+    output gpr_t Rs2E,                      // Source register 2 index
+    output gpr_t Rs1D,                      // Current instruction rs1 (x0 if unused)
+    output gpr_t Rs2D,                      // Current instruction rs2 (x0 if unused)
+    output gpr_t RdE,                       // Destination register index
+    output logic signed [DATA_WIDTH-1:0] RD1E,  // GPR rs1 value
+    output logic signed [DATA_WIDTH-1:0] RD2E,  // GPR rs2 value
 
     // ── Control signals to execute stage ────────────────────────────────────
-    output logic                             ValidE,               // ID/EX holds a real instruction
-    output logic                             FetchExcE,            // ID/EX holds a fetch access fault
-    output exc_cause_t                       FetchExcCauseE,       // Cause of that fault
-    output logic                             JumpE,                // Jump instruction flag
-    output logic                             JalrE,                // Jump target from rs1 (JALR)
-    output alu_operation_t                   ALUControlE,          // ALU operation select
-    output logic signed     [DATA_WIDTH-1:0] SignImmE,             // Sign-extended immediate
-    output logic            [DATA_WIDTH-1:0] PCBranchE,            // PC + immediate (branch/JAL target, AUIPC)
-    output logic                             RegWriteE,            // Register write enable
-    output selector_t                        SelectorE,            // Write-back data select
-    output logic                             MemWriteE,            // Memory write enable
-    output logic                             MemReadE,             // Memory read enable
-    output logic                             BranchE,              // Branch instruction flag
-    output logic                             ALUSrcE,              // ALU second operand select
-    output logic                             AuipcE,               // ALU first operand is the PC
-    output logic                             WordOpE,              // RV64 32-bit operation
-    output logic                             AmoE,                 // A extension instruction
-    output amo_op_t                          AmoOpE,               // A extension operation (funct5)
+    output logic ValidE,                    // ID/EX holds a real instruction
+    output logic FetchExcE,                 // ID/EX holds a fetch access fault
+    output exc_cause_t FetchExcCauseE,      // Cause of that fault
+    output logic FetchExcHiE,               // ... on the second parcel (tval = PC + 2)
+    output logic IsCompressedE,             // ID/EX instruction is 16 bits long
+    output logic JumpE,                     // Jump instruction flag
+    output logic JalrE,                     // Jump target from rs1 (JALR)
+    output alu_operation_t ALUControlE,     // ALU operation select
+    output logic signed [DATA_WIDTH-1:0] SignImmE,  // Sign-extended immediate
+    output logic [DATA_WIDTH-1:0] PCBranchE,        // PC + immediate (branch/JAL target, AUIPC)
+    output logic RegWriteE,                 // Register write enable
+    output selector_t SelectorE,             // Write-back data select
+    output logic MemWriteE,                 // Memory write enable
+    output logic MemReadE,                  // Memory read enable
+    output logic BranchE,                   // Branch instruction flag
+    output logic ALUSrcE,                   // ALU second operand select
+    output logic AuipcE,                    // ALU first operand is the PC
+    output logic WordOpE,                   // RV64 32-bit operation
+    output logic AmoE,                      // A extension instruction
+    output amo_op_t AmoOpE,                 // A extension operation (funct5)
 
     // ── CSR interface ─────────────────────────────────────────────────────────
-    output csr_t                             CsrOperationE,        // CSR operation type
-    output csr_index_t                       CsrIndexE,            // CSR register address
-    output logic                             CsrAccessE,           // CSR access enable
+    output csr_t CsrOperationE,             // CSR operation type
+    output csr_index_t CsrIndexE,          // CSR register address
+    output logic CsrAccessE,               // CSR access enable
 
     // ── Special instruction flags ────────────────────────────────────────────
-    output logic                             EcallE,               // ECALL instruction flag
-    output logic                             EbreakE,              // EBREAK instruction flag
-    output logic                             MRetE,                // MRET instruction flag
-    output logic                             SRetE,                // SRET instruction flag
-    output logic                             FenceIE,              // Instruction-fetch fence
-    output logic                             WfiE,                 // WFI instruction flag
-    output logic                             SFenceVmaE,           // SFENCE.VMA instruction flag
-    output logic                             IllegaleInstructionE, // Illegal instruction flag
+    output logic EcallE,                    // ECALL instruction flag
+    output logic EbreakE,                   // EBREAK instruction flag
+    output logic MRetE,                     // MRET instruction flag
+    output logic SRetE,                     // SRET instruction flag
+    output logic FenceIE,                   // Instruction-fetch fence
+    output logic WfiE,                      // WFI instruction flag
+    output logic SFenceVmaE,                // SFENCE.VMA instruction flag
+    output logic IllegaleInstructionE,      // Illegal instruction flag
 
     // ── Function field passthrough ───────────────────────────────────────────
-    output logic            [2:0]            funct3E,              // funct3 field
-    output logic            [DATA_WIDTH-1:0] PCPlus4E,             // PC+4 to next stage
+    output logic [2:0] funct3E,             // funct3 field
+    output logic [DATA_WIDTH-1:0] PCPlus4E,   // PC+4 to next stage
 
     // ── FPR outputs to execute stage ─────────────────────────────────────────
-    output fpr_t                             RdFE,                 // FPR destination index
-    output logic            [FLP_WIDTH-1:0]  RD1FE,                // FPR rs1 value
-    output logic            [FLP_WIDTH-1:0]  RD2FE,                // FPR rs2 value
-    output fpu_operation_t                   FPUControlE,          // FPU operation type
-    output round_mode_t                      RoundModeE,           // Floating-point rounding mode
-    output logic                             FPURegWriteE,         // FPR write enable
-    output move_operation_t                  MoveOperationE,       // FPU move operation type
-    output fpr_t                             Rs1FE,                // FPR source register 1 index
-    output fpr_t                             Rs2FE,                // FPR source register 2 index
-    output logic                             FPUValidE             // Valid FPU operation flag
+    output fpr_t RdFE,                      // FPR destination index
+    output logic [FLP_WIDTH-1:0] RD1FE,   // FPR rs1 value
+    output logic [FLP_WIDTH-1:0] RD2FE,   // FPR rs2 value
+    output fpu_operation_t FPUControlE,   // FPU operation type
+    output round_mode_t RoundModeE,        // Floating-point rounding mode
+    output logic FPURegWriteE,             // FPR write enable
+    output move_operation_t MoveOperationE,  // FPU move operation type
+    output fpr_t Rs1FE,                    // FPR source register 1 index
+    output fpr_t Rs2FE,                    // FPR source register 2 index
+    output logic FPUValidE,                // Valid FPU operation flag
+    output fpr_t Rs1FD,                    // Current instruction FPR rs1
+    output fpr_t Rs2FD,                    // Current instruction FPR rs2
+    output fpr_t Rs3FD,                    // Current instruction FPR rs3 (fused multiply-add)
+    output fpr_t Rs3FE,                    // FPR source register 3 index
+    output logic [FLP_WIDTH-1:0] RD3FE,    // FPR rs3 value
+    output logic FpReadsD,                 // Current instruction reads an FPR
+    output logic FpLoadE,                  // FLW
+    output logic FpStoreE                  // FSW
 );
 
     // ─── Internal wires and registers – ID stage ─────────────────────────────
@@ -120,11 +134,12 @@ module decode_stage
     // FPR read data (combinational)
     logic [FLP_WIDTH-1:0] RD1FD;
     logic [FLP_WIDTH-1:0] RD2FD;
+    logic [FLP_WIDTH-1:0] RD3FD;
 
     // Immediate and branch computation
     logic signed [DATA_WIDTH-1:0] SignImmD;        // Sign-extended immediate
-    logic        [DATA_WIDTH-1:0] PCD;             // PC of the decoded instruction
-    logic        [DATA_WIDTH-1:0] PCBranchD;       // PC + immediate
+    logic [DATA_WIDTH-1:0] PCD;                    // PC of the decoded instruction
+    logic [DATA_WIDTH-1:0] PCBranchD;             // PC + immediate
 
     // Control signals from control unit
     logic RegWriteD;
@@ -143,8 +158,6 @@ module decode_stage
     logic [2:0] funct3D;
     logic [6:0] funct7D;
     gpr_t RdD;
-    fpr_t Rs1FD;
-    fpr_t Rs2FD;
     fpr_t RdFD;
     alu_operation_t ALUControlD;
     fpu_operation_t FPUControlD;
@@ -168,7 +181,12 @@ module decode_stage
     round_mode_t RoundModeD;
     move_operation_t MoveOperationD;
     logic FPURegWriteD;
+    logic FPURegWriteCU;                   // FPR write from the FPU decoder
     logic FPUValidD;
+    logic FpLoadD;
+    logic FpStoreD;
+    logic FPUD;                            // OP-FP or fused multiply-add
+    logic FpInsnD;                         // Every F opcode
 
     // Instruction fields, split once (Unprivileged §2.2 base formats, §2.3 immediates)
     logic [6:0]  Opcode;
@@ -208,6 +226,7 @@ module decode_stage
         .funct7(funct7D),
         .BranchD(BranchD),
         .Rs2(gpr_t'(Rs2)),
+        .Frm(Frm),
         .ALUControlD(ALUControlD),
         .ImmediateD(ImmediateD),
         .UpperD(UpperD),
@@ -229,8 +248,10 @@ module decode_stage
         .IllegaleInstructionD(IllegaleInstructionD),
         .FPUControlD(FPUControlD),
         .MoveOperationD(MoveOperationD),
-        .FPURegWriteD(FPURegWriteD),
-        .FPUValidD(FPUValidD)
+        .FPURegWriteD(FPURegWriteCU),
+        .FPUValidD(FPUValidD),
+        .FpLoadD(FpLoadD),
+        .FpStoreD(FpStoreD)
     );
 
     risc_reg_file #(.DATA_WIDTH(DATA_WIDTH),.ADDR_WIDTH(REG_ADDR_W)) RF(
@@ -250,11 +271,13 @@ module decode_stage
         .rst(rst),
         .Rs1(Rs1FD),
         .Rs2(Rs2FD),
+        .Rs3(Rs3FD),
         .Rd(RdFW),
         .WData(FPUOutW),
         .WE(FPURegWriteW),
         .RD1(RD1FD), 
-        .RD2(RD2FD)  
+        .RD2(RD2FD),
+        .RD3(RD3FD)
     );
 
     always_ff @(posedge clk or negedge rst)
@@ -264,6 +287,8 @@ module decode_stage
             ValidE <= 1'b0;
             FetchExcE <= 1'b0;
             FetchExcCauseE <= InstrAccessFault;
+            FetchExcHiE <= 1'b0;
+            IsCompressedE <= 1'b0;
             Rs1E <= zero;
             Rs2E <= zero;
             RdE <= zero;
@@ -286,9 +311,9 @@ module decode_stage
             JumpE <= 'b0;
             JalrE <= 'b0;
             CsrOperationE <= csrrw; // Default value for CSR operation
-            CsrAccessE <= 0;        // Default value for CSR access
-            CsrIndexE <= mstatus;   // Default CSR index
-            PCPlus4E <= 'b0;        // Default PCPlus4 value
+            CsrAccessE <= 0; // Default value for CSR access
+            CsrIndexE <= mstatus; // Default CSR index
+            PCPlus4E <= 'b0; // Default PCPlus4 value
             MRetE <= 0;
             SRetE <= 0;
             FenceIE <= 0;
@@ -300,6 +325,10 @@ module decode_stage
             RdFE <= f0;
             RD1FE <= 'b0;
             RD2FE <= 'b0;
+            RD3FE <= 'b0;
+            Rs3FE <= f0;
+            FpLoadE <= 1'b0;
+            FpStoreE <= 1'b0;
             FPUControlE <= NOOPERATION;
             RoundModeE <= RNE;
             MoveOperationE <= FPUToFPU;
@@ -312,6 +341,8 @@ module decode_stage
         begin
             ValidE <= 1'b0;
             FetchExcE <= 1'b0;
+            FetchExcHiE <= 1'b0;
+            IsCompressedE <= 1'b0;
             Rs1E <= zero;
             Rs2E <= zero;
             RdE <= zero;
@@ -335,7 +366,7 @@ module decode_stage
             JumpE <= 'b0;
             JalrE <= 'b0;
             CsrOperationE <= csrrw; // Reset CSR operation
-            CsrAccessE <= 0;        // Reset CSR access
+            CsrAccessE <= 0; // Reset CSR access
             PCPlus4E <= 'b0;
             MRetE <= 0;
             SRetE <= 0;
@@ -348,6 +379,10 @@ module decode_stage
             RdFE <= f0;
             RD1FE <= 'b0;
             RD2FE <= 'b0;
+            RD3FE <= 'b0;
+            Rs3FE <= f0;
+            FpLoadE <= 1'b0;
+            FpStoreE <= 1'b0;
             FPUControlE <= NOOPERATION;
             RoundModeE <= RNE;
             MoveOperationE <= FPUToFPU;
@@ -361,6 +396,8 @@ module decode_stage
             ValidE <= ValidD;
             FetchExcE <= FetchExcD;
             FetchExcCauseE <= FetchExcCauseD;
+            FetchExcHiE <= FetchExcHiD;
+            IsCompressedE <= IsCompressedD;
             Rs1E <= Rs1D;
             Rs2E <= Rs2D;
             RdE <= RdD;
@@ -383,8 +420,8 @@ module decode_stage
             JumpE <= JumpD;
             JalrE <= JalrD;
             CsrOperationE <= CsrOperationD; // Pass CSR operation to the next stage
-            CsrAccessE <= CsrAccessD;       // Pass CSR access to the next stage
-            CsrIndexE <= CsrIndexD;         // Pass CSR index to the next stage
+            CsrAccessE <= CsrAccessD; // Pass CSR access to the next stage
+            CsrIndexE <= CsrIndexD; // Pass CSR index to the next stage
             PCPlus4E <= PCPlus4D;
             MRetE <= MRetD;
             SRetE <= SRetD;
@@ -393,10 +430,14 @@ module decode_stage
             SFenceVmaE <= SFenceVmaD;
             EcallE <= EcallD;
             EbreakE <= EbreakD;
-            IllegaleInstructionE <= IllegaleInstructionD || SystemIllegalD || CsrReadOnlyWriteD;
+            IllegaleInstructionE <= IllegaleInstructionD || SystemIllegalD || CsrReadOnlyWriteD || (FpInsnD && FsOff);   // Priv §3.1.6.7
             RdFE <= RdFD;
             RD1FE <= RD1FD;
             RD2FE <= RD2FD;
+            RD3FE <= RD3FD;
+            Rs3FE <= Rs3FD;
+            FpLoadE <= FpLoadD;
+            FpStoreE <= FpStoreD;
             FPUControlE <= FPUControlD;
             RoundModeE <= RoundModeD;
             MoveOperationE <= MoveOperationD;
@@ -432,7 +473,18 @@ module decode_stage
 
         Rs1FD = fpr_t'(Rs1);
         Rs2FD = fpr_t'(Rs2);
+        Rs3FD = fpr_t'(Funct5);
         RdFD  = fpr_t'(Rd);
+    end
+
+
+    // FPR write: FPU results and FLW; FPR read: FPU operations and FSW (Unpriv §20)
+    always_comb
+    begin
+        FPUD = (opcodeD == FLOATING_PT) || (opcodeD inside {FMADD, FMSUB, FNMSUB, FNMADD});
+        FpInsnD = FPUD || FpLoadD || FpStoreD;
+        FpReadsD = FPUD || FpStoreD;
+        FPURegWriteD = FPURegWriteCU || FpLoadD;
     end
 
 
@@ -455,7 +507,14 @@ module decode_stage
     // PC-relative target: branches, JAL and AUIPC use PC + immediate
     always_comb
     begin
-        PCD = PCPlus4D - DATA_WIDTH'(4);
+        if (IsCompressedD)
+        begin
+            PCD = PCPlus4D - DATA_WIDTH'(2);
+        end
+        else
+        begin
+            PCD = PCPlus4D - DATA_WIDTH'(4);
+        end
         PCBranchD = PCD + SignImmD;
     end
 

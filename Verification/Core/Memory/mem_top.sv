@@ -116,22 +116,11 @@ module mem_top;
         .CsrOutW(intf.CsrOutW),
         .ALUOutW(intf.ALUOutW),
         .RdFM(intf.RdFM),
-        .OverflowM(intf.OverflowM),
-        .UnderflowM(intf.UnderflowM),
-        .NaNM(intf.NaNM),
-        .InfM(intf.InfM),
-        .ZeroM(intf.ZeroM),
-        .InvalidDivM(intf.InvalidDivM),
         .FPUOutM(intf.FPUOutM),
         .MoveOperationM(intf.MoveOperationM),
         .FPURegWriteM(intf.FPURegWriteM),
+        .FpLoadM(intf.FpLoadM),
         .RdFW(intf.RdFW),
-        .OverflowW(intf.OverflowW),
-        .UnderflowW(intf.UnderflowW),
-        .NaNW(intf.NaNW),
-        .InfW(intf.InfW),
-        .ZeroW(intf.ZeroW),
-        .InvalidDivW(intf.InvalidDivW),
         .FPUOutW(intf.FPUOutW),
         .MoveOperationW(intf.MoveOperationW),
         .FPURegWriteW(intf.FPURegWriteW),
@@ -162,7 +151,8 @@ module mem_top;
         .MRRValid(axi_intf.MRRValid),
         .CacheHitM(intf.CacheHitM),
         .DataExcM(intf.DataExcM),
-        .DataExcCauseM(intf.DataExcCauseM)
+        .DataExcCauseM(intf.DataExcCauseM),
+        .DataTvalM(intf.DataTvalM)
     );
 
     // ── Real data memory AXI slave: services cache refills / write-backs so
@@ -281,7 +271,7 @@ module mem_top;
 
     function automatic logic [FINAL_DATA_WIDTH-1:0] ivaddr (vm_mode_t mode);
         logic [63:0] va;
-        int          tl;
+        int tl;
         va = 64'($urandom);
         tl = $urandom_range(1, vm_levels(mode) - 1);
         va[63:12] = '0;
@@ -323,6 +313,7 @@ module mem_top;
         intf.IoM         = !DUT.PTWBusy && !DUT.DTLBMissM && !DUT.DataPageM && DUT.DataPmaExists && !DUT.DataPmaCacheable;
         intf.UncachedM   = DUT.UncachedM;
         intf.UcDone      = DUT.UcDone;
+        intf.MisPart     = DUT.MisState;
         intf.PtePmpFault = DUT.PTWBusy && !DUT.DataPmpAllow && ((DUT.PtwAddr >> FINAL_ADDR_WIDTH) == 0);
         intf.HitLevel    = '0;
         intf.HitClass    = '0;

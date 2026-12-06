@@ -24,163 +24,167 @@ import shared_pkg::*;
 
 module riscv_processor
 #(
-    parameter int              DATA_WIDTH            = FINAL_DATA_WIDTH,           // XLEN: 32 or 64
-    parameter int              ADDR_WIDTH            = FINAL_ADDR_WIDTH,           // Physical address width
-    parameter int              ALU_SUB_CONTROL_WIDTH = FINAL_ALU_SUB_CONTROL_WIDTH,
-    parameter int              STAGES                = FINAL_FPU_STAGES,
-    parameter int              CACHE_TOTAL_LINES     = shared_pkg::CACHE_TOTAL_LINES,
-    parameter int              CACHE_WAY             = shared_pkg::CACHE_WAY,
-    parameter int              CACHE_LINE_WORDS      = shared_pkg::CACHE_LINE_WORDS,
-    parameter bit              ICACHE_READ_ONLY      = shared_pkg::ICACHE_READ_ONLY,
-    parameter bit              DCACHE_READ_ONLY      = shared_pkg::DCACHE_READ_ONLY,
-    parameter int              CACHE_AXI_SIZE        = shared_pkg::CACHE_AXI_SIZE,
-    parameter pma_map_t        PMA_MAP               = BENCH_MAP,                  // Platform memory map (PMA)
-    parameter logic     [63:0] RESET_VECTOR          = BENCH_RESET_VECTOR,         // First fetch after reset
-    parameter flp_t            PRECISION             = FINAL_PRECISION,            // FPU precision
-    parameter int              INSTR_W               = shared_pkg::INSTR_WIDTH,    // Instructions are 32-bit at any XLEN
-    parameter int              REG_ADDR_W            = shared_pkg::REG_ADDR_WIDTH, // Register index width
-    parameter int              TLB_COUNT             = TLB_ENTRIES,                // ITLB and DTLB entries each
-    parameter int              PMP_COUNT             = PMP_ENTRIES,                // PMP entries
-    parameter int              PMPADDR_W             = PMP_ADDR_W,                 // pmpaddr width: 32 / 54
-    parameter int              ASID_W                = MMU_ASID_W,                 // ASIDMAX: 9 / 16
-    parameter int              VPN_W                 = MMU_VPN_W,                  // widest VPN: 20 / 45
-    parameter int              VPN_IDX_W             = MMU_IDX_W,                  // VPN bits per level: 10 / 9
-    parameter int              PPN_W                 = MMU_PPN_W,                  // PTE PPN bits: 22 / 44
-    parameter int              PTE_OFF_W             = MMU_PTE_OFF_W               // log2 of the PTE size in bytes: 2 / 3
+    parameter int   DATA_WIDTH = FINAL_DATA_WIDTH,   // XLEN: 32 or 64
+    parameter int   ADDR_WIDTH = FINAL_ADDR_WIDTH,   // Physical address width
+    parameter int   ALU_SUB_CONTROL_WIDTH = FINAL_ALU_SUB_CONTROL_WIDTH,
+    parameter int   STAGES = FINAL_FPU_STAGES,
+    parameter int   CACHE_TOTAL_LINES  = shared_pkg::CACHE_TOTAL_LINES,                          
+    parameter int   CACHE_WAY          = shared_pkg::CACHE_WAY,                          
+    parameter int   CACHE_LINE_WORDS   = shared_pkg::CACHE_LINE_WORDS,                           
+    parameter bit   ICACHE_READ_ONLY    = shared_pkg::ICACHE_READ_ONLY,
+    parameter bit   DCACHE_READ_ONLY    = shared_pkg::DCACHE_READ_ONLY,                         
+    parameter int   CACHE_AXI_SIZE     = shared_pkg::CACHE_AXI_SIZE,
+    parameter pma_map_t PMA_MAP        = BENCH_MAP,             // Platform memory map (PMA)
+    parameter logic [63:0] RESET_VECTOR = BENCH_RESET_VECTOR,   // First fetch after reset
+    parameter flp_t PRECISION          = FINAL_PRECISION,       // FPU precision
+    parameter int   INSTR_W        = shared_pkg::INSTR_WIDTH,       // Instructions are 32-bit at any XLEN
+    parameter int   REG_ADDR_W     = shared_pkg::REG_ADDR_WIDTH,    // Register index width
+    parameter int   TLB_COUNT          = TLB_ENTRIES,           // ITLB and DTLB entries each
+    parameter int   PMP_COUNT          = PMP_ENTRIES,           // PMP entries
+    parameter int   PMPADDR_W          = PMP_ADDR_W,            // pmpaddr width: 32 / 54
+    parameter int   ASID_W             = MMU_ASID_W,            // ASIDMAX: 9 / 16
+    parameter int   VPN_W              = MMU_VPN_W,             // widest VPN: 20 / 45
+    parameter int   VPN_IDX_W          = MMU_IDX_W,             // VPN bits per level: 10 / 9
+    parameter int   PPN_W              = MMU_PPN_W,             // PTE PPN bits: 22 / 44
+    parameter int   PTE_OFF_W          = MMU_PTE_OFF_W          // log2 of the PTE size in bytes: 2 / 3
 )
 (
     // ─── Clock and reset ───────────────────────────────────────────────────────
-    input                                   clk,
-    input                                   rst,
+    input clk,
+    input rst,
 
     // ─── External interrupt inputs ─────────────────────────────────────────────
-    input                                   ExternalInterrupt,  // External hardware interrupt
-    input                                   TimerInterrupt,     // Timer interrupt
-    input                                   SoftwareInterrupt,  // Software interrupt
-    input                                   SExternalInterrupt, // Supervisor external interrupt (PLIC context 1)
-    input              [63:0]               MTime,              // Machine timer (time/timeh CSRs)
+    input ExternalInterrupt,    // External hardware interrupt
+    input TimerInterrupt,       // Timer interrupt
+    input SoftwareInterrupt,    // Software interrupt
+    input SExternalInterrupt,   // Supervisor external interrupt (PLIC context 1)
+    input [63:0] MTime,         // Machine timer (time/timeh CSRs)
 
     // ─── AXI4 master port (I-cache and D side merged by axi_arbiter) ──────────
-    output logic       [ADDR_WIDTH-1:0]     MAWAddr,
-    output logic       [7:0]                MAWLen,
-    output logic       [CACHE_AXI_SIZE-1:0] MAWSize,
-    output axi_burst_t                      MAWBurst,
-    output logic                            MAWValid,
-    input  logic                            MAWReady,
-    output logic       [DATA_WIDTH-1:0]     MWData,
-    output logic       [(DATA_WIDTH/8)-1:0] MWStrb,
-    output logic                            MWLast,
-    output logic                            MWValid,
-    input  logic                            MWReady,
-    output logic                            MBReady,
-    input  axi_resp_t                       MBResp,
-    input  logic                            MBValid,
-    output logic       [ADDR_WIDTH-1:0]     MARAddr,
-    output logic       [7:0]                MARLen,
-    output logic       [CACHE_AXI_SIZE-1:0] MARSize,
-    output axi_burst_t                      MARBurst,
-    output logic                            MARValid,
-    input  logic                            MARReady,
-    output logic                            MRReady,
-    input  logic       [DATA_WIDTH-1:0]     MRRData,
-    input  axi_resp_t                       MRRResp,
-    input  logic                            MRRLast,
-    input  logic                            MRRValid
+    output logic [ADDR_WIDTH-1:0]     MAWAddr,
+    output logic [7:0]                MAWLen,
+    output logic [CACHE_AXI_SIZE-1:0] MAWSize,
+    output axi_burst_t                MAWBurst,
+    output logic                      MAWValid,
+    input  logic                      MAWReady,
+    output logic [DATA_WIDTH-1:0]     MWData,
+    output logic [(DATA_WIDTH/8)-1:0] MWStrb,
+    output logic                      MWLast,
+    output logic                      MWValid,
+    input  logic                      MWReady,
+    output logic                      MBReady,
+    input  axi_resp_t                 MBResp,
+    input  logic                      MBValid,
+    output logic [ADDR_WIDTH-1:0]     MARAddr,
+    output logic [7:0]                MARLen,
+    output logic [CACHE_AXI_SIZE-1:0] MARSize,
+    output axi_burst_t                MARBurst,
+    output logic                      MARValid,
+    input  logic                      MARReady,
+    output logic                      MRReady,
+    input  logic [DATA_WIDTH-1:0]     MRRData,
+    input  axi_resp_t                 MRRResp,
+    input  logic                      MRRLast,
+    input  logic                      MRRValid
 );
 
     localparam int  FLP_WIDTH          = (PRECISION == SINGLE) ? 32 : 64;   // FLEN
 
     // ─── Cache AXI channels in front of the arbiter ──────────────────────────
-    logic [ADDR_WIDTH-1:0]     IMAWAddr;
-    logic [7:0]                IMAWLen;
-    logic [CACHE_AXI_SIZE-1:0] IMAWSize;
+    logic [ADDR_WIDTH-1:0] IMAWAddr;
+    logic [7:0]            IMAWLen;
+    logic [CACHE_AXI_SIZE-1:0]   IMAWSize;
     axi_burst_t            IMAWBurst;
-    logic                      IMAWValid;
-    logic                      IMAWReady;
-    logic [DATA_WIDTH-1:0]     IMWData;
+    logic IMAWValid;
+    logic IMAWReady;
+    logic [DATA_WIDTH-1:0] IMWData;
     logic [(DATA_WIDTH/8)-1:0] IMWStrb;
-    logic                      IMWLast;
-    logic                      IMWValid;
-    logic                      IMWReady;
-    logic                      IMBReady;
+    logic IMWLast;
+    logic IMWValid;
+    logic IMWReady;
+    logic IMBReady;
     axi_resp_t             IMBResp;
-    logic                      IMBValid;
-    logic [ADDR_WIDTH-1:0]     IMARAddr;
-    logic [7:0]                IMARLen;
-    logic [CACHE_AXI_SIZE-1:0] IMARSize;
+    logic IMBValid;
+    logic [ADDR_WIDTH-1:0] IMARAddr;
+    logic [7:0]            IMARLen;
+    logic [CACHE_AXI_SIZE-1:0]   IMARSize;
     axi_burst_t            IMARBurst;
-    logic                  IMARValid;
-    logic                  IMARReady;
-    logic                  IMRReady;
+    logic IMARValid;
+    logic IMARReady;
+    logic IMRReady;
     logic [DATA_WIDTH-1:0] IMRRData;
     axi_resp_t             IMRRResp;
-    logic                      IMRRLast;
-    logic                      IMRRValid;
-    logic [ADDR_WIDTH-1:0]     DMAWAddr;
-    logic [7:0]                DMAWLen;
-    logic [CACHE_AXI_SIZE-1:0] DMAWSize;
+    logic IMRRLast;
+    logic IMRRValid;
+    logic [ADDR_WIDTH-1:0] DMAWAddr;
+    logic [7:0]            DMAWLen;
+    logic [CACHE_AXI_SIZE-1:0]   DMAWSize;
     axi_burst_t            DMAWBurst;
-    logic                      DMAWValid;
-    logic                      DMAWReady;
-    logic [DATA_WIDTH-1:0]     DMWData;
+    logic DMAWValid;
+    logic DMAWReady;
+    logic [DATA_WIDTH-1:0] DMWData;
     logic [(DATA_WIDTH/8)-1:0] DMWStrb;
-    logic                      DMWLast;
-    logic                      DMWValid;
-    logic                      DMWReady;
-    logic                      DMBReady;
+    logic DMWLast;
+    logic DMWValid;
+    logic DMWReady;
+    logic DMBReady;
     axi_resp_t             DMBResp;
-    logic                      DMBValid;
-    logic [ADDR_WIDTH-1:0]     DMARAddr;
-    logic [7:0]                DMARLen;
-    logic [CACHE_AXI_SIZE-1:0] DMARSize;
+    logic DMBValid;
+    logic [ADDR_WIDTH-1:0] DMARAddr;
+    logic [7:0]            DMARLen;
+    logic [CACHE_AXI_SIZE-1:0]   DMARSize;
     axi_burst_t            DMARBurst;
-    logic                  DMARValid;
-    logic                  DMARReady;
-    logic                  DMRReady;
+    logic DMARValid;
+    logic DMARReady;
+    logic DMRReady;
     logic [DATA_WIDTH-1:0] DMRRData;
     axi_resp_t             DMRRResp;
     logic DMRRLast;
     logic DMRRValid;
 
     // ─── IF stage interconnects ───────────────────────────────────────────────
-    wire [DATA_WIDTH-1:0] PCF;          // Program counter (fetch)
-    wire [DATA_WIDTH-1:0] PCPlus4F;     // PC + 4 (next sequential)
-    wire                  CacheHitF;    // Cache hit signal for stalling logic
-    wire                  StallF;       // Hold the PC
+    wire [DATA_WIDTH-1:0] PCF;             // Program counter (fetch)
+    wire [DATA_WIDTH-1:0] PCPlus4F;        // Next sequential PC (PC + 2 or PC + 4)
+    wire [DATA_WIDTH-1:0] FetchVAddrF;     // Address of the current fetch access (PCF or PCF + 2)
+    wire IsCompressedD, IsCompressedE, IsCompressedM;   // 16-bit instruction in IF/ID, ID/EX, EX/MEM
+    wire FetchExcHiD, FetchExcHiE;          // Fetch fault on the second parcel in IF/ID, ID/EX
+    wire CacheHitF;                     // Cache hit signal for stalling logic
+    wire StallF;                        // Hold the PC
 
     // ─── ID stage interconnects ───────────────────────────────────────────────
-    wire [DATA_WIDTH-1:0] PCPlus4D;             // PC+4 to decode
-    wire [INSTR_W-1:0]    InstructionD;         // Fetched instruction
-    wire                  ValidD;               // IF/ID holds a real instruction
-    wire                  FetchExcD, FetchExcE; // Fetch access fault in IF/ID, ID/EX
+    wire [DATA_WIDTH-1:0] PCPlus4D;        // PC+4 to decode
+    wire [INSTR_W-1:0] InstructionD;   // Fetched instruction
+    wire ValidD;                            // IF/ID holds a real instruction
+    wire FetchExcD, FetchExcE;              // Fetch access fault in IF/ID, ID/EX
     exc_cause_t FetchExcCauseD, FetchExcCauseE;
     wire DataExcM;                          // Data access fault of the M instruction
     exc_cause_t DataExcCauseM;
+    wire [DATA_WIDTH-1:0] DataTvalM;       // Faulting address of a data access (the part that faulted)
     wire StallD;                            // Stall decode stage
     wire FlushD;                            // Flush decode stage
     gpr_t Rs1D;                             // Source register 1 (decode)
     gpr_t Rs2D;                             // Source register 2 (decode)
 
     // ─── EX stage interconnects ───────────────────────────────────────────────
-    wire                         ValidE;    // ID/EX holds a real instruction
-    wire signed [DATA_WIDTH-1:0] RD1E;      // GPR rs1 value
-    wire signed [DATA_WIDTH-1:0] RD2E;      // GPR rs2 value
-    wire signed [DATA_WIDTH-1:0] SignImmE;  // Sign-extended immediate
-    wire        [DATA_WIDTH-1:0] PCBranchE; // PC + immediate
-    wire        [DATA_WIDTH-1:0] PCTargetE; // Branch/jump target (JALR included)
-    wire        [DATA_WIDTH-1:0] PCPlus4E;  // PC+4 to execute
-    wire                         JumpE;     // Jump instruction flag
-    wire                         JalrE;     // Jump target from rs1
-    wire                         ALUSrcE;   // ALU operand B select
-    wire                         AuipcE;    // ALU operand A is the PC
-    wire                         WordOpE;   // RV64 32-bit operation
-    wire                         AmoE;      // A extension instruction
+    wire ValidE;                            // ID/EX holds a real instruction
+    wire signed [DATA_WIDTH-1:0] RD1E;     // GPR rs1 value
+    wire signed [DATA_WIDTH-1:0] RD2E;     // GPR rs2 value
+    wire signed [DATA_WIDTH-1:0] SignImmE; // Sign-extended immediate
+    wire [DATA_WIDTH-1:0] PCBranchE;      // PC + immediate
+    wire [DATA_WIDTH-1:0] PCTargetE;      // Branch/jump target (JALR included)
+    wire [DATA_WIDTH-1:0] PCPlus4E;        // PC+4 to execute
+    wire JumpE;                             // Jump instruction flag
+    wire JalrE;                             // Jump target from rs1
+    wire ALUSrcE;                           // ALU operand B select
+    wire AuipcE;                            // ALU operand A is the PC
+    wire WordOpE;                           // RV64 32-bit operation
+    wire AmoE;                              // A extension instruction
     amo_op_t AmoOpE;                        // A extension operation
     wire [2:0] ForwardAE;                  // Forwarding select A
     wire [2:0] ForwardBE;                  // Forwarding select B
-    wire       StallE;                     // Hold execute stage
-    wire       FlushE;                     // Flush execute stage
-    wire       RegWriteE;                  // Register write enable
+    wire StallE;                            // Hold execute stage
+    wire FlushE;                            // Flush execute stage
+    wire RegWriteE;                        // Register write enable
     selector_t SelectorE;                  // Write-back select
     wire MemWriteE;                        // Memory write enable
     wire MemReadE;                         // Memory read enable
@@ -188,13 +192,13 @@ module riscv_processor
     gpr_t Rs2E;                             // Source register 2 (execute)
     gpr_t RdE;                              // Destination register
     alu_operation_t ALUControlE;            // ALU operation select
-    wire       BranchE;                    // Branch instruction flag
-    wire [2:0] funct3E;                    // funct3 field
-    wire       PCSrcE;                     // Branch/jump taken
-    wire       CsrAccessE;                 // CSR access enable
+    wire BranchE;                           // Branch instruction flag
+    wire [2:0] funct3E;                     // funct3 field
+    wire PCSrcE;                           // Branch/jump taken
+    wire CsrAccessE;                       // CSR access enable
     csr_t CsrOperationE;                   // CSR operation type
     csr_index_t CsrIndexE;                 // CSR register index
-    wire IllegaleInstructionE;             // Illegal instruction flag
+    wire IllegaleInstructionE;              // Illegal instruction flag
     wire MRetE;                            // MRET instruction flag
     wire SRetE;                            // SRET instruction flag
     wire FenceIE;                          // Instruction-fetch fence
@@ -202,106 +206,108 @@ module riscv_processor
     wire WfiE;                             // WFI instruction flag
     wire SFenceVmaE;                       // SFENCE.VMA instruction flag
     wire WfiStallE;                        // Hold EX after WFI until an interrupt is pending
-    wire EcallE;                           // ECALL instruction flag
-    wire EbreakE;                          // EBREAK instruction flag
+    wire EcallE;                            // ECALL instruction flag
+    wire EbreakE;                           // EBREAK instruction flag
     fpr_t RdFE;                             // FPR destination index
     wire [FLP_WIDTH-1:0] RD1FE;           // FPR rs1 value
     wire [FLP_WIDTH-1:0] RD2FE;           // FPR rs2 value
+    wire [FLP_WIDTH-1:0] RD3FE;           // FPR rs3 value
+    fpr_t Rs1FD;                            // FPR source 1 index (decode)
+    fpr_t Rs2FD;                            // FPR source 2 index (decode)
+    fpr_t Rs3FD;                            // FPR source 3 index (decode)
+    fpr_t Rs3FE;                            // FPR source 3 index
+    wire FpReadsD;                         // Decode instruction reads an FPR
+    wire FpLoadE;                          // FLW in EX
+    wire FpStoreE;                         // FSW in EX
+    wire FpLoadM;                          // FLW in MEM
+    fflags_t FpFlagsM;                     // FP exception flags in MEM (accrued inside execute_stage's CSR; kept as a tap)
+    logic    unused_bits;
+    wire [2:0] Frm;                        // fcsr.frm
+    wire FsOff;                            // mstatus.FS = Off
+    wire [1:0] ForwardFloatingCE;          // FPU forwarding select C
     fpu_operation_t FPUControlE;           // FPU operation type
     round_mode_t RoundModeE;               // Rounding mode
     wire FPURegWriteE;                     // FPR write enable
-    move_operation_t MoveOperationE;       // FPU move operation
-    fpr_t Rs1FE;                           // FPR source 1 index
-    fpr_t Rs2FE;                           // FPR source 2 index
+    move_operation_t MoveOperationE;        // FPU move operation
+    fpr_t Rs1FE;                            // FPR source 1 index
+    fpr_t Rs2FE;                            // FPR source 2 index
     wire [1:0] ForwardFloatingAE;          // FPU forwarding select A
     wire [1:0] ForwardFloatingBE;          // FPU forwarding select B
-    wire       FPUValidE;                  // Valid FPU operation
-    wire       FPUBusyE;                   // FPU busy flag
-    wire       FPUDoneE;                   // FPU result valid
-    wire       DivWaitE;                   // Divide in EX, result not ready
+    wire FPUValidE;                        // Valid FPU operation
+    wire FPUBusyE;                         // FPU busy flag
+    wire FPUDoneE;                         // FPU result valid
+    wire DivWaitE;                         // Divide in EX, result not ready
 
     // ─── MEM stage interconnects ──────────────────────────────────────────────
-    wire                         ValidM;            // EX/MEM holds a real instruction
-    wire                         FenceIM;           // Instruction-fetch fence in MEM
-    wire                         FenceIBusyM;       // FENCE.I maintenance in progress
-    wire                         FenceIRestartM;    // Refetch from PCPlus4M
-    wire                         CPUInvalidateAll;  // Invalidate I-cache after D-cache write-back
-    wire                         CPUInvalidateDone; // I-cache invalidation complete
-    wire                         StallM;            // Hold EX/MEM
-    wire                         FlushM;            // Bubble into EX/MEM
-    wire signed [DATA_WIDTH-1:0] ALUOutM;           // ALU result
-    wire signed [DATA_WIDTH-1:0] WriteDataM;        // Data to store
-    wire        [2:0]            funct3M;           // funct3 field
+    wire ValidM;                              // EX/MEM holds a real instruction
+    wire FenceIM;                             // Instruction-fetch fence in MEM
+    wire FenceIBusyM;                         // FENCE.I maintenance in progress
+    wire FenceIRestartM;                      // Refetch from PCPlus4M
+    wire CPUInvalidateAll;                   // Invalidate I-cache after D-cache write-back
+    wire CPUInvalidateDone;                  // I-cache invalidation complete
+    wire StallM;                              // Hold EX/MEM
+    wire FlushM;                              // Bubble into EX/MEM
+    wire signed [DATA_WIDTH-1:0] ALUOutM;    // ALU result
+    wire signed [DATA_WIDTH-1:0] WriteDataM; // Data to store
+    wire [2:0] funct3M;                        // funct3 field
     gpr_t RdM;                                // Destination register
     wire RegWriteM;                           // Register write enable
     wire MemWriteM;                           // Memory write enable
     wire MemReadM;                            // Memory read enable
     wire AmoM;                                // A extension instruction
     amo_op_t AmoOpM;                          // A extension operation
-    wire [DATA_WIDTH-1:0] CsrOutM;            // CSR read data
+    wire [DATA_WIDTH-1:0] CsrOutM;           // CSR read data
     selector_t SelectorM;                     // Write-back select
     wire [DATA_WIDTH-1:0] PCPlus4M;           // PC+4 to memory
     fpr_t RdFM;                               // FPR destination
-    wire                 OverflowM;          // FPU overflow flag
-    wire                 UnderflowM;         // FPU underflow flag
-    wire                 NaNM;               // FPU NaN flag
-    wire                 InfM;               // FPU infinity flag
-    wire                 ZeroM;              // FPU zero flag
-    wire                 InvalidDivM;        // Invalid division flag
     wire [FLP_WIDTH-1:0] FPUOutM;            // FPU result
-    wire                 FPURegWriteM;       // FPR write enable
+    wire FPURegWriteM;                        // FPR write enable
     move_operation_t MoveOperationM;          // FPU move operation
     wire CacheHitM;                           // Cache hit signal for stalling logic
 
     // ─── WB stage interconnects ───────────────────────────────────────────────
-    wire                         ValidW;      // MEM/WB holds a real instruction
-    wire                         FlushW;      // Bubble into MEM/WB
-    wire                         StallW;      // Hold MEM/WB
-    wire signed [DATA_WIDTH-1:0] ReadDataW;   // Loaded data from memory
+    wire ValidW;                              // MEM/WB holds a real instruction
+    wire FlushW;                              // Bubble into MEM/WB
+    wire StallW;                              // Hold MEM/WB
+    wire signed [DATA_WIDTH-1:0] ReadDataW;    // Loaded data from memory
     wire signed [DATA_WIDTH-1:0] ALUOutW;     // ALU result to WB
     wire signed [DATA_WIDTH-1:0] ResultW;     // Final write-back result
-    wire        [DATA_WIDTH-1:0] CsrOutW;     // CSR data to WB
+    wire [DATA_WIDTH-1:0] CsrOutW;            // CSR data to WB
     gpr_t RdW;                                // Destination register
     selector_t SelectorW;                     // Write-back select
-    wire                  RegWriteW;          // Register write enable
+    wire RegWriteW;                           // Register write enable
     wire [DATA_WIDTH-1:0] PCPlus4W;           // PC+4 to WB
     fpr_t RdFW;                               // FPR destination
     wire [FLP_WIDTH-1:0] FPUOutW;             // FPU result to WB
     move_operation_t MoveOperationW;          // FPU move operation
     wire FPURegWriteW;                        // FPR write enable
-    wire OverflowW;                           // FPU overflow flag
-    wire UnderflowW;                          // FPU underflow flag
-    wire NaNW;                                // FPU NaN flag
-    wire InfW;                                // FPU infinity flag
-    wire ZeroW;                               // FPU zero flag
-    wire InvalidDivW;                         // Invalid division flag
 
     // ─── Trap and control interconnects ──────────────────────────────────────
     wire TrapTakenM;
     wire TrapPendingM;
     priv_mode_t PrivMode, DataMode;
-    wire [7:0]           PmpCfg     [PMP_COUNT];
-    wire [PMPADDR_W-1:0] PmpAddr    [PMP_COUNT];
-    wire                 SerializeM;
+    wire [7:0] PmpCfg [PMP_COUNT];
+    wire [PMPADDR_W-1:0] PmpAddr [PMP_COUNT];
+    wire SerializeM;
     vm_mode_t SatpMode;                               // Translation controls (csr_file)
-    wire  [ASID_W-1:0]     SatpAsid;
-    wire  [PPN_W-1:0]      SatpPpn;
-    wire                   MStatusSUM, MStatusMXR;
-    wire                   TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid; // TLB flush request (csr_file)
-    wire  [VPN_W-1:0]      TLBFlushVPN;
-    wire  [ASID_W-1:0]     TLBFlushAsid;
-    wire                   ITLBMissF, ITLBWaitF, FaultClearI;        // Fetch-side walk handshake
-    wire                   PTWBusy;                                  // Walk freezes the pipeline
-    wire                   RefillI, FaultI, FaultAccI;               // Walker → ITLB
-    wire  [VPN_W-1:0]      RefillVPN;
-    wire  [PPN_W-1:0]      RefillPPN;
-    wire  [2:0]            RefillLevel;
-    wire  [6:0]            RefillFlags;
-    wire  [ASID_W-1:0]     RefillAsid;
-    logic                  RestartM;
-    logic [DATA_WIDTH-1:0] PCBranchSelE;                             // Restart target or branch/jump target
-    wire                   TrapIsSet;                                // Trap/MRET redirect this cycle
-    wire  [DATA_WIDTH-1:0] CsrOutPC;                                 // Trap vector or mepc
+    wire [ASID_W-1:0] SatpAsid;
+    wire [PPN_W-1:0] SatpPpn;
+    wire MStatusSUM, MStatusMXR;
+    wire TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid;    // TLB flush request (csr_file)
+    wire [VPN_W-1:0] TLBFlushVPN;
+    wire [ASID_W-1:0] TLBFlushAsid;
+    wire ITLBMissF, ITLBWaitF, FaultClearI;           // Fetch-side walk handshake
+    wire PTWBusy;                                     // Walk freezes the pipeline
+    wire RefillI, FaultI, FaultAccI;                  // Walker → ITLB
+    wire [VPN_W-1:0] RefillVPN;
+    wire [PPN_W-1:0] RefillPPN;
+    wire [2:0] RefillLevel;
+    wire [6:0] RefillFlags;
+    wire [ASID_W-1:0] RefillAsid;
+    logic RestartM;
+    logic [DATA_WIDTH-1:0] PCBranchSelE;       // Restart target or branch/jump target
+    wire TrapIsSet;                           // Trap/MRET redirect this cycle
+    wire [DATA_WIDTH-1:0] CsrOutPC;           // Trap vector or mepc
 
     // ─── riscv_processor: fetch_stage ─────────────────────────────────────────
     fetch_stage #(
@@ -359,7 +365,10 @@ module riscv_processor
         .ValidD(ValidD),
         .FetchExcD(FetchExcD),
         .FetchExcCauseD(FetchExcCauseD),
+        .IsCompressedD(IsCompressedD),
+        .FetchExcHiD(FetchExcHiD),
         .PCPlus4F(PCPlus4F),
+        .FetchVAddrF(FetchVAddrF),
         .CacheHitF(CacheHitF),
         .MAWAddr(IMAWAddr),
         .MAWLen(IMAWLen),
@@ -399,8 +408,12 @@ module riscv_processor
         .ValidD(ValidD),
         .FetchExcD(FetchExcD),
         .FetchExcCauseD(FetchExcCauseD),
+        .IsCompressedD(IsCompressedD),
+        .FetchExcHiD(FetchExcHiD),
         .FetchExcE(FetchExcE),
         .FetchExcCauseE(FetchExcCauseE),
+        .FetchExcHiE(FetchExcHiE),
+        .IsCompressedE(IsCompressedE),
         .FlushE(FlushE),
         .StallE(StallE),
         .RegWriteW(RegWriteW),
@@ -445,15 +458,25 @@ module riscv_processor
         .RdFW(RdFW),
         .FPUOutW(FPUOutW),
         .FPURegWriteW(FPURegWriteW),
+        .Frm(Frm),
+        .FsOff(FsOff),
         .RdFE(RdFE),
         .RD1FE(RD1FE),
         .RD2FE(RD2FE),
+        .RD3FE(RD3FE),
         .FPUControlE(FPUControlE),
         .RoundModeE(RoundModeE),
         .FPURegWriteE(FPURegWriteE),
         .MoveOperationE(MoveOperationE),
         .Rs1FE(Rs1FE),
         .Rs2FE(Rs2FE),
+        .Rs3FE(Rs3FE),
+        .Rs1FD(Rs1FD),
+        .Rs2FD(Rs2FD),
+        .Rs3FD(Rs3FD),
+        .FpReadsD(FpReadsD),
+        .FpLoadE(FpLoadE),
+        .FpStoreE(FpStoreE),
         .FPUValidE(FPUValidE)
     );
 
@@ -481,8 +504,12 @@ module riscv_processor
         .ValidE(ValidE),
         .FetchExcE(FetchExcE),
         .FetchExcCauseE(FetchExcCauseE),
+        .FetchExcHiE(FetchExcHiE),
+        .IsCompressedE(IsCompressedE),
+        .IsCompressedM(IsCompressedM),
         .DataExcM(DataExcM),
         .DataExcCauseM(DataExcCauseM),
+        .DataTvalM(DataTvalM),
         .RD1E(RD1E),
         .RD2E(RD2E),
         .SignImmE(SignImmE),
@@ -552,17 +579,16 @@ module riscv_processor
         .RdFE(RdFE),
         .RD1FE(RD1FE),
         .RD2FE(RD2FE),
+        .RD3FE(RD3FE),
+        .FpLoadE(FpLoadE),
+        .FpStoreE(FpStoreE),
         .FPUControlE(FPUControlE),
         .RoundModeE(RoundModeE),
         .MoveOperationE(MoveOperationE),
         .FPURegWriteE(FPURegWriteE),
         .RdFM(RdFM),
-        .OverflowM(OverflowM),
-        .UnderflowM(UnderflowM),
-        .NaNM(NaNM),
-        .InfM(InfM),
-        .ZeroM(ZeroM),
-        .InvalidDivM(InvalidDivM),
+        .FpFlagsM(FpFlagsM),
+        .FpLoadM(FpLoadM),
         .FPUOutM(FPUOutM),
         .FPURegWriteM(FPURegWriteM),
         .MoveOperationM(MoveOperationM),
@@ -570,10 +596,13 @@ module riscv_processor
         .Rs2FE(Rs2FE),
         .ForwardFloatingAE(ForwardFloatingAE),
         .ForwardFloatingBE(ForwardFloatingBE),
+        .ForwardFloatingCE(ForwardFloatingCE),
         .FPUValidE(FPUValidE),
         .FPUBusyE(FPUBusyE),
         .FPUDoneE(FPUDoneE),
-        .DivWaitE(DivWaitE)
+        .DivWaitE(DivWaitE),
+        .FsOff(FsOff),
+        .Frm(Frm)
     );
 
     // ─── riscv_processor: memory_stage ─────────────────────────────────────────
@@ -612,7 +641,7 @@ module riscv_processor
         .TLBFlushVPN(TLBFlushVPN),
         .TLBFlushAsid(TLBFlushAsid),
         .ITLBMissF(ITLBMissF),
-        .VAddrI(PCF),
+        .VAddrI(FetchVAddrF),
         .FaultClearI(FaultClearI),
         .PTWBusy(PTWBusy),
         .ITLBWaitF(ITLBWaitF),
@@ -650,6 +679,7 @@ module riscv_processor
         .TrapPendingM(TrapPendingM),
         .DataExcM(DataExcM),
         .DataExcCauseM(DataExcCauseM),
+        .DataTvalM(DataTvalM),
         .CacheHitM(CacheHitM),
         .ValidW(ValidW),
         .ReadDataW(ReadDataW),
@@ -659,22 +689,11 @@ module riscv_processor
         .CsrOutW(CsrOutW),
         .ALUOutW(ALUOutW),
         .RdFM(RdFM),
-        .OverflowM(OverflowM),
-        .UnderflowM(UnderflowM),
-        .NaNM(NaNM),
-        .InfM(InfM),
-        .ZeroM(ZeroM),
-        .InvalidDivM(InvalidDivM),
         .FPUOutM(FPUOutM),
         .FPURegWriteM(FPURegWriteM),
+        .FpLoadM(FpLoadM),
         .MoveOperationM(MoveOperationM),
         .RdFW(RdFW),
-        .OverflowW(OverflowW),
-        .UnderflowW(UnderflowW),
-        .NaNW(NaNW),
-        .InfW(InfW),
-        .ZeroW(ZeroW),
-        .InvalidDivW(InvalidDivW),
         .FPUOutW(FPUOutW),
         .FPURegWriteW(FPURegWriteW),
         .MoveOperationW(MoveOperationW),
@@ -850,15 +869,29 @@ module riscv_processor
         .SelectorE(SelectorE),
         .ForwardFloatingAE(ForwardFloatingAE),
         .ForwardFloatingBE(ForwardFloatingBE),
+        .ForwardFloatingCE(ForwardFloatingCE),
         .RdFM(RdFM),
         .RdFW(RdFW),
         .Rs1FE(Rs1FE),
         .Rs2FE(Rs2FE),
+        .Rs3FE(Rs3FE),
+        .RdFE(RdFE),
+        .Rs1FD(Rs1FD),
+        .Rs2FD(Rs2FD),
+        .Rs3FD(Rs3FD),
+        .FpLoadE(FpLoadE),
+        .FpReadsD(FpReadsD),
         .FPURegWriteM(FPURegWriteM),
         .FPURegWriteW(FPURegWriteW),
         .FPUValidE(FPUValidE || DivWaitE),  // A waiting divide holds EX like an FP op
         .FPUDoneE(FPUDoneE),
         .WfiStallE(WfiStallE)
     );
+
+    // Execute-stage outputs read only by testbench taps
+    always_comb
+    begin
+        unused_bits = ^{FpFlagsM, IsCompressedM};
+    end
 
 endmodule

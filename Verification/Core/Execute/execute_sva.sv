@@ -6,30 +6,39 @@
 //   bind execute_stage execute_sva ExecuteSva (.FpuIssue(FPU.valid), .DivIssue(DIVIDER.start), .*);
 // FPU and CSR timing live in fpu_sva.sv / csr_sva.sv.
 // A extension: AmoM / AmoOpM travel through EX/MEM like the other controls;
-// a misaligned LR faults as a load, a misaligned SC / AMO* as a store/AMO.
+// a misaligned LR faults as a load, a misaligned SC / AMO* as a store/AMO
+// (access faults, Unpriv §13.2, §13.4). Plain misaligned loads and stores do
+// not trap in EX (Unpriv §2.6).
 // =============================================================================
 import uvm_pkg::*;
 import shared_pkg::*;
 
 module execute_sva (
-    input logic                              clk, rst,
-    input logic                              StallE, StallM, FlushM,
-    input logic                              ValidE, ValidM, PCSrcE, TrapIsSet,
-    input gpr_t                              RdE, RdM,
-    input logic                              RegWriteE, RegWriteM, MemWriteE, MemWriteM, MemReadE, MemReadM, FPURegWriteM,
-    input logic       [FINAL_DATA_WIDTH-1:0] ResultE, ALUOutM,
+    input logic clk, rst,
+    input logic StallE, StallM, FlushM,
+    input logic ValidE, ValidM, PCSrcE, TrapIsSet,
+    input gpr_t RdE, RdM,
+    input logic RegWriteE, RegWriteM, MemWriteE, MemWriteM, MemReadE, MemReadM, FPURegWriteM,
+    input logic [FINAL_DATA_WIDTH-1:0] ResultE, ALUOutM,
 
     // ── A extension ─────────────────────────────────────────────────────────────
-    input logic                              AmoE, AmoM, IllegaleInstructionE,
-    input amo_op_t                           AmoOpE, AmoOpM,
-    input logic       [2:0]                  funct3E,
-    input logic       [FINAL_DATA_WIDTH-1:0] AddressE,
-    input logic                              ExcValidE, ExcValidM, CsrAccessM, MRetM, SRetM, WfiM,
-    input exc_cause_t                        ExcCauseE,
-    input logic                              FpuIssue, DivIssue
+    input logic AmoE, AmoM, IllegaleInstructionE,
+    input amo_op_t AmoOpE, AmoOpM,
+    input logic [2:0] funct3E,
+    input logic [FINAL_DATA_WIDTH-1:0] AddressE,
+    input logic ExcValidE, ExcValidM, CsrAccessM, MRetM, SRetM, WfiM,
+    input exc_cause_t ExcCauseE,
+    input logic FpuIssue, DivIssue
 );
     logic AmoMisalignedE;   // .W needs 4-byte, .D 8-byte alignment
-    assign AmoMisalignedE = (load_store_t'(funct3E) == D) ? (|AddressE[2:0]) : (|AddressE[1:0]);
+    logic PlainMisalignedE;
+    logic [FINAL_DATA_WIDTH-1:0] AccessMaskE;
+    always_comb
+    begin
+        AmoMisalignedE = (load_store_t'(funct3E) == D) ? (|AddressE[2:0]) : (|AddressE[1:0]);
+        AccessMaskE = (FINAL_DATA_WIDTH'(1) << funct3E[1:0]) - 1'b1;
+        PlainMisalignedE = |(AddressE & AccessMaskE);
+    end
     default clocking @(posedge clk);
     endclocking
     default disable iff ($sampled(rst) !== 1'b1);   // reset as the flops saw it at this edge
@@ -65,11 +74,18 @@ module execute_sva (
     // ── A extension ─────────────────────────────────────────────────────────────
     a_amo_trap: assert property (AmoE && !IllegaleInstructionE |->
                                  (ExcValidE == AmoMisalignedE &&
-                                  (!AmoMisalignedE || ExcCauseE == (MemWriteE ? StoreAddrMisaligned : LoadAddrMisaligned))))
+                                  (!AmoMisalignedE || ExcCauseE == (MemWriteE ? StoreAccessFault : LoadAccessFault))))
         else uvm_report_error("SVA_EXECUTE", "LR/SC/AMO* misalignment trap wrong");
     a_amo_trap_cover: cover property (AmoE && !IllegaleInstructionE |->
                                  (ExcValidE == AmoMisalignedE &&
-                                  (!AmoMisalignedE || ExcCauseE == (MemWriteE ? StoreAddrMisaligned : LoadAddrMisaligned))));
+                                  (!AmoMisalignedE || ExcCauseE == (MemWriteE ? StoreAccessFault : LoadAccessFault))));
     c_amo_misaligned_load: cover property (ValidE && AmoE && !IllegaleInstructionE && AmoMisalignedE && !MemWriteE);
     c_amo_misaligned_store: cover property (ValidE && AmoE && !IllegaleInstructionE && AmoMisalignedE && MemWriteE);
+
+    // A plain misaligned load or store never raises a misalignment trap in EX.
+    a_plain_misaligned: assert property (ValidE && !AmoE && (MemReadE || MemWriteE) && PlainMisalignedE |->
+                                        !(ExcValidE && (ExcCauseE inside {LoadAddrMisaligned, StoreAddrMisaligned})))
+        else uvm_report_error("SVA_EXECUTE", "plain misaligned load/store raised a misalignment trap");
+    c_plain_misaligned_load: cover property (ValidE && !AmoE && MemReadE && PlainMisalignedE && !ExcValidE);
+    c_plain_misaligned_store: cover property (ValidE && !AmoE && MemWriteE && PlainMisalignedE && !ExcValidE);
 endmodule

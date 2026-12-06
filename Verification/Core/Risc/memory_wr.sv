@@ -13,85 +13,76 @@ import shared_pkg::*;
 
 interface memory_wr 
 (
-    input                                         clk,
-    input                                         rst,
-    input priv_mode_t                             DataMode,
-    input logic            [7:0]                  PmpCfg          [PMP_ENTRIES],
-    input logic            [PMP_ADDR_W-1:0]       PmpAddr         [PMP_ENTRIES],
-    input                                         ValidM,
-    input                                         TrapPendingM,
-    input                                         FlushW,
-    input                                         MemReadM,
-    input                                         StallW,
-    input logic                                   CacheHitM,
-    input logic                                   DataExcM,
-    input exc_cause_t                             DataExcCauseM,
-    input signed           [FINAL_DATA_WIDTH-1:0] ALUOutM,
-    input signed           [FINAL_DATA_WIDTH-1:0] WriteDataM,
-    input                  [FINAL_DATA_WIDTH-1:0] PCPlus4M,
-    input gpr_t                                   RdM,
-    input logic            [2:0]                  funct3M,
-    input                                         RegWriteM,
-    input logic            [FINAL_DATA_WIDTH-1:0] CsrOutM,
-    input selector_t                              SelectorM,
-    input                                         MemWriteM,
-    input fpr_t                                   RdFM,
-    input logic                                   OverflowM,
-    input logic                                   UnderflowM,
-    input logic                                   NaNM,
-    input logic                                   InfM,
-    input logic                                   ZeroM,
-    input logic                                   InvalidDivM,
-    input logic            [FINAL_FLP_WIDTH-1:0]  FPUOutM,
-    input move_operation_t                        MoveOperationM,
-    input                                         FPURegWriteM,
-    input                                         AmoM,
-    input amo_op_t                                AmoOpM,
-    input vm_mode_t                               SatpMode,
-    input logic            [MMU_ASID_W-1:0]       SatpAsid,
-    input logic            [MMU_PPN_W-1:0]        SatpPpn,
-    input logic                                   MStatusSUM,
-    input logic                                   MStatusMXR,
-    input logic                                   TLBFlush,
-    input logic                                   TLBFlushAnyVA,
-    input logic                                   TLBFlushAnyAsid,
-    input logic            [MMU_VPN_W-1:0]        TLBFlushVPN,
-    input logic            [MMU_ASID_W-1:0]       TLBFlushAsid,
-    input logic                                   FenceIM,
-    input logic                                   ITLBMissF,
-    input logic            [FINAL_DATA_WIDTH-1:0] VAddrI,
-    input logic                                   FaultClearI,
-    input logic                                   PTWBusy,
-    input logic                                   ITLBWaitF,
-    input logic                                   RefillI,
-    input logic            [MMU_VPN_W-1:0]        RefillVPN,
-    input logic            [MMU_PPN_W-1:0]        RefillPPN,
-    input logic            [2:0]                  RefillLevel,
-    input logic            [6:0]                  RefillFlags,
-    input logic            [MMU_ASID_W-1:0]       RefillAsid,
-    input logic                                   DTLBHit,
-    input logic                                   DTLBVAFault,
-    input logic                                   FaultI,
-    input logic                                   FaultAccI,
+    input clk,
+    input rst,
+    input priv_mode_t DataMode,
+    input logic [7:0] PmpCfg [PMP_ENTRIES],
+    input logic [PMP_ADDR_W-1:0] PmpAddr [PMP_ENTRIES],
+    input ValidM,
+    input TrapPendingM,
+    input FlushW,
+    input MemReadM,
+    input StallW,
+    input logic CacheHitM,
+    input logic DataExcM,
+    input exc_cause_t DataExcCauseM,
+    input logic [FINAL_DATA_WIDTH-1:0] DataTvalM,
+    input mis_state_t MisState,
+    input signed [FINAL_DATA_WIDTH-1:0] ALUOutM,
+    input signed [FINAL_DATA_WIDTH-1:0] WriteDataM,
+    input [FINAL_DATA_WIDTH-1:0] PCPlus4M,
+    input gpr_t RdM,
+    input logic [2:0] funct3M,
+    input RegWriteM,
+    input logic [FINAL_DATA_WIDTH-1:0] CsrOutM,
+    input selector_t SelectorM,
+    input MemWriteM,
+    input fpr_t RdFM,
+    input logic [FINAL_FLP_WIDTH-1:0] FPUOutM,
+    input move_operation_t MoveOperationM,
+    input FPURegWriteM,
+    input FpLoadM,
+    input AmoM,
+    input amo_op_t AmoOpM,
+    input vm_mode_t SatpMode,
+    input logic [MMU_ASID_W-1:0] SatpAsid,
+    input logic [MMU_PPN_W-1:0] SatpPpn,
+    input logic MStatusSUM,
+    input logic MStatusMXR,
+    input logic TLBFlush,
+    input logic TLBFlushAnyVA,
+    input logic TLBFlushAnyAsid,
+    input logic [MMU_VPN_W-1:0] TLBFlushVPN,
+    input logic [MMU_ASID_W-1:0] TLBFlushAsid,
+    input logic FenceIM,
+    input logic ITLBMissF,
+    input logic [FINAL_DATA_WIDTH-1:0] VAddrI,
+    input logic FaultClearI,
+    input logic PTWBusy,
+    input logic ITLBWaitF,
+    input logic RefillI,
+    input logic [MMU_VPN_W-1:0] RefillVPN,
+    input logic [MMU_PPN_W-1:0] RefillPPN,
+    input logic [2:0] RefillLevel,
+    input logic [6:0] RefillFlags,
+    input logic [MMU_ASID_W-1:0] RefillAsid,
+    input logic DTLBHit,
+    input logic DTLBVAFault,
+    input logic FaultI,
+    input logic FaultAccI,
     
-    input logic                                   ValidW,
-    input logic signed     [FINAL_DATA_WIDTH-1:0] ReadDataW,
-    input gpr_t                                   RdW,
-    input logic                                   RegWriteW,
-    input selector_t                              SelectorW,
-    input logic            [FINAL_DATA_WIDTH-1:0] PCPlus4W,
-    input logic            [FINAL_DATA_WIDTH-1:0] CsrOutW,
-    input logic signed     [FINAL_DATA_WIDTH-1:0] ALUOutW,
-    input fpr_t                                   RdFW,
-    input logic                                   OverflowW,
-    input logic                                   UnderflowW,
-    input logic                                   NaNW,
-    input logic                                   InfW,
-    input logic                                   ZeroW,
-    input logic                                   InvalidDivW,
-    input logic            [FINAL_FLP_WIDTH-1:0]  FPUOutW,
-    input move_operation_t                        MoveOperationW,
-    input logic                                   FPURegWriteW
+    input logic ValidW,
+    input logic signed [FINAL_DATA_WIDTH-1:0] ReadDataW,
+    input gpr_t RdW,
+    input logic RegWriteW,
+    input selector_t SelectorW,
+    input logic [FINAL_DATA_WIDTH-1:0] PCPlus4W,
+    input logic [FINAL_DATA_WIDTH-1:0] CsrOutW,
+    input logic signed [FINAL_DATA_WIDTH-1:0] ALUOutW,
+    input fpr_t RdFW,
+    input logic [FINAL_FLP_WIDTH-1:0] FPUOutW,
+    input move_operation_t MoveOperationW,
+    input logic FPURegWriteW
 );
     mem_interface mem_intf 
     (
@@ -111,6 +102,8 @@ interface memory_wr
         mem_intf.CacheHitM = CacheHitM;
         mem_intf.DataExcM = DataExcM;
         mem_intf.DataExcCauseM = DataExcCauseM;
+        mem_intf.DataTvalM = DataTvalM;
+        mem_intf.MisPart = MisState;
         mem_intf.ALUOutM = ALUOutM;
         mem_intf.WriteDataM = WriteDataM;
         mem_intf.PCPlus4M = PCPlus4M;
@@ -121,15 +114,10 @@ interface memory_wr
         mem_intf.SelectorM = SelectorM;
         mem_intf.MemWriteM = MemWriteM;
         mem_intf.RdFM = RdFM;
-        mem_intf.OverflowM = OverflowM;
-        mem_intf.UnderflowM = UnderflowM;
-        mem_intf.NaNM = NaNM;
-        mem_intf.InfM = InfM;
-        mem_intf.ZeroM = ZeroM;
-        mem_intf.InvalidDivM = InvalidDivM;
         mem_intf.FPUOutM = FPUOutM;
         mem_intf.MoveOperationM = MoveOperationM;
         mem_intf.FPURegWriteM = FPURegWriteM;
+        mem_intf.FpLoadM = FpLoadM;
         mem_intf.AmoM = AmoM;
         mem_intf.AmoOpM = AmoOpM;
         mem_intf.SatpMode = SatpMode;
@@ -171,12 +159,6 @@ interface memory_wr
         mem_intf.CsrOutW = CsrOutW;
         mem_intf.ALUOutW = ALUOutW;
         mem_intf.RdFW = RdFW;
-        mem_intf.OverflowW = OverflowW;
-        mem_intf.UnderflowW = UnderflowW;
-        mem_intf.NaNW = NaNW;
-        mem_intf.InfW = InfW;
-        mem_intf.ZeroW = ZeroW;
-        mem_intf.InvalidDivW = InvalidDivW;
         mem_intf.FPUOutW = FPUOutW;
         mem_intf.MoveOperationW = MoveOperationW;
         mem_intf.FPURegWriteW = FPURegWriteW;

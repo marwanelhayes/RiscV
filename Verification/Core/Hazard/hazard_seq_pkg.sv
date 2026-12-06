@@ -55,6 +55,11 @@ package hazard_seq_pkg;
                 Rs2FE inside {f1, f2, f3};
                 RdFM  inside {f1, f2, f3};
                 RdFW  inside {f1, f2, f3};
+                Rs3FE inside {f1, f2, f3};
+                RdFE  inside {f1, f2, f3};
+                Rs1FD inside {f1, f2, f3};
+                Rs2FD inside {f1, f2, f3};
+                Rs3FD inside {f1, f2, f3};
             };
         endfunction:randomize_item
 

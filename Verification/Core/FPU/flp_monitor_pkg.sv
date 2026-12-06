@@ -32,6 +32,7 @@ package flp_monitor_pkg;
         flp_item decoupled_item, decoupled_item_clone;
         flp_item monitor_queue[$];
         bit done_prev;      // done is held high while the consumer stalls (hold)
+        int held_cycles;    // cycles done was high with hold before the result was taken
 
         virtual task run_phase (uvm_phase phase);
             forever
@@ -43,6 +44,7 @@ package flp_monitor_pkg;
                         `uvm_fatal(get_type_name(),"Failed to clone the monitor item")
                     monitor_queue.delete();
                     done_prev = 0;
+                    held_cycles = 0;
                     mon_port.write(cloned_item);
                 end
                 else
@@ -54,12 +56,16 @@ package flp_monitor_pkg;
                         monitor_queue.push_back(cloned_item);
                         `uvm_info(get_type_name(), {$sformatf("Valid item received and stored in queue. Queue size: %0d", monitor_queue.size()), cloned_item.convert2str()}, UVM_HIGH)
                     end
-                    // One completion per operation: the rising edge of done
+                    if(mon_item.done && mon_item.hold)
+                        held_cycles++;
+                    // One completion per operation: the cycle the consumer takes the result (done and not hold)
                     if(vif.checkifdone(mon_item) && !done_prev)
                     begin
                         if(monitor_queue.size() == 0)
                             `uvm_fatal(get_type_name(),"Monitor queue is empty when a done item is received - possible missing valid item - Major Design Flaw")
                         decoupled_item = monitor_queue.pop_front();
+                        mon_item.held = held_cycles;
+                        held_cycles = 0;
                         decoupled_item.copy_outputs(mon_item);
                         if(!$cast(decoupled_item_clone, decoupled_item.clone()))
                             `uvm_fatal(get_type_name(),"Failed to clone the decoupled item")

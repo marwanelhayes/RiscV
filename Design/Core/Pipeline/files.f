@@ -9,5 +9,5 @@ alu_decoder.sv
 risc_alu.sv
 non_restoring_divider.sv
 risc_reg_file.sv
-pc_adder.sv
 hazard_unit.sv
+c_expander.sv

@@ -25,12 +25,16 @@ module decode_top;
         .ValidD(intf.ValidD),
         .FetchExcD(intf.FetchExcD),
         .FetchExcCauseD(intf.FetchExcCauseD),
+        .IsCompressedD(intf.IsCompressedD),
+        .FetchExcHiD(intf.FetchExcHiD),
         .RdW(intf.RdW),
         .RegWriteW(intf.RegWriteW),
         .ResultW(intf.ResultW),
         .RdFW(intf.RdFW),
         .FPUOutW(intf.FPUOutW),
         .FPURegWriteW(intf.FPURegWriteW),
+        .Frm(intf.Frm),
+        .FsOff(intf.FsOff),
         .FlushE(intf.FlushE),
         .StallE(intf.StallE),
         .Rs1E(intf.Rs1E),
@@ -43,6 +47,8 @@ module decode_top;
         .ValidE(intf.ValidE),
         .FetchExcE(intf.FetchExcE),
         .FetchExcCauseE(intf.FetchExcCauseE),
+        .IsCompressedE(intf.IsCompressedE),
+        .FetchExcHiE(intf.FetchExcHiE),
         .JumpE(intf.JumpE),
         .JalrE(intf.JalrE),
         .ALUControlE(intf.ALUControlE),
@@ -80,7 +86,15 @@ module decode_top;
         .MoveOperationE(intf.MoveOperationE),
         .Rs1FE(intf.Rs1FE),
         .Rs2FE(intf.Rs2FE),
-        .FPUValidE(intf.FPUValidE)
+        .FPUValidE(intf.FPUValidE),
+        .Rs1FD(intf.Rs1FD),
+        .Rs2FD(intf.Rs2FD),
+        .Rs3FD(intf.Rs3FD),
+        .Rs3FE(intf.Rs3FE),
+        .RD3FE(intf.RD3FE),
+        .FpReadsD(intf.FpReadsD),
+        .FpLoadE(intf.FpLoadE),
+        .FpStoreE(intf.FpStoreE)
     );
 
     // Timing assertions (Verification/Core/<unit>/<unit>_sva.sv)

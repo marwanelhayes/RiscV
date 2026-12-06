@@ -34,8 +34,8 @@ module csr_top;
         .Wfi(intf.Wfi),
         .SfenceVma(intf.SfenceVma),
         .SfenceAsid(intf.SfenceAsid),
-        .FpOp(intf.FpOp),
         .FpRegWrite(intf.FpRegWrite),
+        .FpFlags(intf.FpFlags),
         .MTime(intf.MTime),
         .TimerInterrupt(intf.TimerInterrupt),
         .ExternalInterrupt(intf.ExternalInterrupt),
@@ -60,7 +60,8 @@ module csr_top;
         .TLBFlush(intf.TLBFlush),
         .TLBFlushAnyVA(intf.TLBFlushAnyVA),
         .TLBFlushAnyAsid(intf.TLBFlushAnyAsid),
-        .WfiStall(intf.WfiStall)
+        .WfiStall(intf.WfiStall),
+        .FsOff(intf.FsOff)
     );
 
     // Timing assertions (Verification/Core/<unit>/<unit>_sva.sv)

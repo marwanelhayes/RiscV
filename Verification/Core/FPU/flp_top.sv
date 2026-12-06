@@ -15,32 +15,28 @@ module flp_top;
 
     flp_interface intf (clk);
 
-    risc_fpu #(.PRECISION(FINAL_PRECISION), .STAGES(FINAL_FPU_STAGES)) DUT 
+    risc_fpu #(.PRECISION(FINAL_PRECISION), .STAGES(FINAL_FPU_STAGES), .DATA_WIDTH(FINAL_DATA_WIDTH)) DUT 
     (
         .clk(intf.clk),
         .rst(intf.rst),
         .valid(intf.valid),
-        .hold(1'b0),                  // stand-alone: the result is always taken
+        .hold(intf.hold),
         .InA(intf.InA),
         .InB(intf.InB),
-        .RdF(intf.RdF),
-        .RegWrite(intf.RegWrite),
+        .InC(intf.InC),
+        .IntA(intf.IntA),
         .round_mode(intf.round_mode),
         .operation(intf.operation),
         .busy(intf.busy),
         .done(intf.done),
-        .Overflow(intf.Overflow),
-        .Underflow(intf.Underflow),
-        .NaN(intf.NaN),
-        .Inf(intf.Inf),
-        .Zero(intf.Zero),
-        .InvalidDiv(intf.InvalidDiv),
-        .MoveOperation(intf.MoveOperation),
         .Result(intf.Result),
-        .RdFOut(intf.RdFOut),
-        .RegWriteOut(intf.RegWriteOut),
-        .MoveOperationOut(intf.MoveOperationOut)
+        .IntResult(intf.IntResult),
+        .Fflags(intf.Fflags)
         );
+
+    // The unit's accept point (an operation enters only when the unit takes it, not on every valid)
+    // Request accepted per the port protocol (valid while not busy), derived from the ports, not from the DUT
+    assign intf.Accept = intf.valid && !intf.busy;
 
     // Timing assertions (Verification/Core/<unit>/<unit>_sva.sv)
     bind risc_fpu fpu_sva #(.WIDTH(WIDTH)) FpuSva (.*);

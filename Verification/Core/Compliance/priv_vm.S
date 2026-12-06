@@ -162,7 +162,7 @@ _start:
     WRM(sstatus, SUM, SUM | MXR)
     WRM(sstatus, MXR, SUM | MXR)
     csrw mstatus, zero
-    WR(medeleg, -1, 0x8B3FF)
+    WR(medeleg, -1, 0x8B3FE)
     csrw medeleg, zero
 
     # TVM: satp and SFENCE.VMA are illegal in S with TVM = 1, legal with TVM = 0 and in M;
@@ -444,7 +444,7 @@ _start:
     DEL(13, VAD, EPC_STUB, lw t2, 0(t1))
     DEL(15, VAD, EPC_STUB, sw zero, 0(t1))
     DEL(12, VAC, EPC_VAC, li t1, VAC; jr t1)
-    WR(medeleg, -1, 0x8B3FF)
+    WR(medeleg, -1, 0x8B3FE)
     csrw medeleg, zero
 #endif
 
