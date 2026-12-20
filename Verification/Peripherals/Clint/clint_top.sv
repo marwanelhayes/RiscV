@@ -1,11 +1,5 @@
-// =============================================================================
-// clint_top.sv
-// -----------------------------------------------------------------------------
-// CLINT top-level testbench module for UVM verification. TIMEBASE_DIV = 3 so the
-// tick divider is exercised (the SoC runs DIV = 1); the predictor gets the same
-// value through the config db.
-// =============================================================================
-module clint_top #(parameter int TIMEBASE_DIV = 3);
+// Used by regress.sh as the Questa top module of the CLINT bench.
+module clint_top;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
@@ -16,10 +10,12 @@ module clint_top #(parameter int TIMEBASE_DIV = 3);
 
     clint_interface intf (clk);
 
-    clint #(.TIMEBASE_DIV(TIMEBASE_DIV)) DUT
+    clint DUT
     (
         .clk(intf.clk),
         .rst(intf.rst),
+        .rtc_i(intf.rtc_i),
+        .PSplit(intf.PSplit),
         .PSel(intf.PSel),
         .PEnable(intf.PEnable),
         .PWrite(intf.PWrite),
@@ -34,9 +30,22 @@ module clint_top #(parameter int TIMEBASE_DIV = 3);
         .MTime(intf.MTime)
     );
 
-    // Timing and register assertions (Verification/Peripherals/Clint/clint_sva.sv)
-    bind clint clint_sva #(.TIMEBASE_DIV(TIMEBASE_DIV)) ClintSva (.*);
+    bind clint clint_sva ClintSva (.*);
 
+    // Keep rtc_i high through reset, then drive both levels for at least two sampling edges.
+    initial
+    begin
+        wait (intf.rst === 1'b1);
+        forever
+        begin
+            repeat (intf.ratio / 2) @(negedge clk);
+            intf.rtc_i = 0;
+            repeat (intf.ratio - intf.ratio / 2) @(negedge clk);
+            intf.rtc_i = 1;
+        end
+    end
+
+    // Drive the APB sampling clock.
     initial
     begin
         clk = 0;
@@ -46,9 +55,9 @@ module clint_top #(parameter int TIMEBASE_DIV = 3);
         end
     end
 
+    // Registers the interface in the UVM config database and starts the test.
     initial
     begin
-        uvm_config_db #(int)::set(null, "*", "TIMEBASE_DIV", TIMEBASE_DIV);
         uvm_config_db #(virtual clint_interface)::set(null, "", "INTF", intf);
         run_test("clint_test");
     end

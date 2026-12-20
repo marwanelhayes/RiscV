@@ -1,147 +1,52 @@
-// =============================================================================
-// decode_stage.sv
-// -----------------------------------------------------------------------------
-// Instruction Decode stage of the RISC-V 5-stage pipeline.
-//
-// Responsibilities:
-//   - Decode instruction fields (opcode, funct3, funct7, registers, immediates)
-//   - Generate control signals for execution stage
-//   - Read from integer and floating-point register files
-//   - Compute PC-relative targets (branches, JAL, AUIPC) at XLEN width
-//   - Handle special instructions: CSR, ECALL, EBREAK, MRET, WFI
-//   - Flag illegal encodings (opcode, funct3/funct7, SYSTEM, read-only CSR writes)
-//
-// Instantiates:
-//   - risc_control_unit: generates control signals based on instruction
-//   - risc_reg_file: integer register file
-//   - fp_reg_file: floating-point register file
-// =============================================================================
 import shared_pkg::*;
+import pipe_pkg::*;
 
+// Instantiated in riscv_processor as Decode and in decode_top as DUT.
 module decode_stage
 #(
-    parameter int DATA_WIDTH = 32,                  // XLEN
-    parameter int ADDR_WIDTH = 32,                  // Physical address width (unused here)
+    parameter int DATA_WIDTH = 32,
     parameter int ALU_SUB_CONTROL_WIDTH = 2,
-    parameter int FLP_WIDTH = 32,                   // FLEN
-    parameter int INSTR_W = 32,                 // Instructions are 32-bit at any XLEN
-    parameter int REG_ADDR_W = 5                // Register index width (32 integer / 32 FP registers)
+    parameter int FLP_WIDTH = 64,
+    parameter int REG_ADDR_W = 5
 )
 (
-    // ─── Clock and reset ───────────────────────────────────────────────────────
     input clk,
     input rst,
 
-    // ── ID/EX register inputs ─────────────────────────────────────────────────
-    input [DATA_WIDTH-1:0] PCPlus4D,        // Next sequential PC from fetch stage
-    input IsCompressedD,                    // The instruction is 16 bits long
-    input FetchExcHiD,                      // Its fetch fault hit the second parcel
-    input [INSTR_W-1:0] InstructionD,   // Fetched instruction
-    input ValidD,                           // IF/ID holds a real instruction
-    input FetchExcD,                        // IF/ID holds a fetch access fault
-    input exc_cause_t FetchExcCauseD,       // Cause of that fault
+    input ifid_t IfIdD,
 
-    // ── Write-back data from WB stage ────────────────────────────────────────
-    input gpr_t RdW,                        // Destination register (GPR)
-    input RegWriteW,                        // GPR write enable
-    input signed [DATA_WIDTH-1:0] ResultW, // GPR write-back data
-    input fpr_t RdFW,                       // Destination register (FPR)
-    input [FLP_WIDTH-1:0] FPUOutW,         // FPR write-back data
-    input FPURegWriteW,                     // FPR write enable
-    input [2:0] Frm,                        // Dynamic rounding mode (fcsr.frm)
-    input FsOff,                            // mstatus.FS = Off
+    input gpr_t RdW,
+    input RegWriteW,
+    input signed [DATA_WIDTH-1:0] ResultW,
+    input fpr_t RdFW,
+    input [FLP_WIDTH-1:0] FPUOutW,
+    input FPURegWriteW,
+    input [2:0] Frm,
+    input FsOff,
 
-    // ── Pipeline control ─────────────────────────────────────────────────────
-    input FlushE,                           // Load a bubble into ID/EX
-    input StallE,                           // Hold ID/EX
+    input FlushE,
+    input StallE,
 
-    // ── GPR outputs to execute stage ─────────────────────────────────────────
-    output gpr_t Rs1E,                      // Source register 1 index
-    output gpr_t Rs2E,                      // Source register 2 index
-    output gpr_t Rs1D,                      // Current instruction rs1 (x0 if unused)
-    output gpr_t Rs2D,                      // Current instruction rs2 (x0 if unused)
-    output gpr_t RdE,                       // Destination register index
-    output logic signed [DATA_WIDTH-1:0] RD1E,  // GPR rs1 value
-    output logic signed [DATA_WIDTH-1:0] RD2E,  // GPR rs2 value
-
-    // ── Control signals to execute stage ────────────────────────────────────
-    output logic ValidE,                    // ID/EX holds a real instruction
-    output logic FetchExcE,                 // ID/EX holds a fetch access fault
-    output exc_cause_t FetchExcCauseE,      // Cause of that fault
-    output logic FetchExcHiE,               // ... on the second parcel (tval = PC + 2)
-    output logic IsCompressedE,             // ID/EX instruction is 16 bits long
-    output logic JumpE,                     // Jump instruction flag
-    output logic JalrE,                     // Jump target from rs1 (JALR)
-    output alu_operation_t ALUControlE,     // ALU operation select
-    output logic signed [DATA_WIDTH-1:0] SignImmE,  // Sign-extended immediate
-    output logic [DATA_WIDTH-1:0] PCBranchE,        // PC + immediate (branch/JAL target, AUIPC)
-    output logic RegWriteE,                 // Register write enable
-    output selector_t SelectorE,             // Write-back data select
-    output logic MemWriteE,                 // Memory write enable
-    output logic MemReadE,                  // Memory read enable
-    output logic BranchE,                   // Branch instruction flag
-    output logic ALUSrcE,                   // ALU second operand select
-    output logic AuipcE,                    // ALU first operand is the PC
-    output logic WordOpE,                   // RV64 32-bit operation
-    output logic AmoE,                      // A extension instruction
-    output amo_op_t AmoOpE,                 // A extension operation (funct5)
-
-    // ── CSR interface ─────────────────────────────────────────────────────────
-    output csr_t CsrOperationE,             // CSR operation type
-    output csr_index_t CsrIndexE,          // CSR register address
-    output logic CsrAccessE,               // CSR access enable
-
-    // ── Special instruction flags ────────────────────────────────────────────
-    output logic EcallE,                    // ECALL instruction flag
-    output logic EbreakE,                   // EBREAK instruction flag
-    output logic MRetE,                     // MRET instruction flag
-    output logic SRetE,                     // SRET instruction flag
-    output logic FenceIE,                   // Instruction-fetch fence
-    output logic WfiE,                      // WFI instruction flag
-    output logic SFenceVmaE,                // SFENCE.VMA instruction flag
-    output logic IllegaleInstructionE,      // Illegal instruction flag
-
-    // ── Function field passthrough ───────────────────────────────────────────
-    output logic [2:0] funct3E,             // funct3 field
-    output logic [DATA_WIDTH-1:0] PCPlus4E,   // PC+4 to next stage
-
-    // ── FPR outputs to execute stage ─────────────────────────────────────────
-    output fpr_t RdFE,                      // FPR destination index
-    output logic [FLP_WIDTH-1:0] RD1FE,   // FPR rs1 value
-    output logic [FLP_WIDTH-1:0] RD2FE,   // FPR rs2 value
-    output fpu_operation_t FPUControlE,   // FPU operation type
-    output round_mode_t RoundModeE,        // Floating-point rounding mode
-    output logic FPURegWriteE,             // FPR write enable
-    output move_operation_t MoveOperationE,  // FPU move operation type
-    output fpr_t Rs1FE,                    // FPR source register 1 index
-    output fpr_t Rs2FE,                    // FPR source register 2 index
-    output logic FPUValidE,                // Valid FPU operation flag
-    output fpr_t Rs1FD,                    // Current instruction FPR rs1
-    output fpr_t Rs2FD,                    // Current instruction FPR rs2
-    output fpr_t Rs3FD,                    // Current instruction FPR rs3 (fused multiply-add)
-    output fpr_t Rs3FE,                    // FPR source register 3 index
-    output logic [FLP_WIDTH-1:0] RD3FE,    // FPR rs3 value
-    output logic FpReadsD,                 // Current instruction reads an FPR
-    output logic FpLoadE,                  // FLW
-    output logic FpStoreE                  // FSW
+    output idex_t IdExE,
+    output gpr_t Rs1D,
+    output gpr_t Rs2D,
+    output fpr_t Rs1FD,
+    output fpr_t Rs2FD,
+    output fpr_t Rs3FD,
+    output logic FpReadsD
 );
 
-    // ─── Internal wires and registers – ID stage ─────────────────────────────
-    // GPR read data (combinational)
     logic signed [DATA_WIDTH-1:0] RD1D;
     logic signed [DATA_WIDTH-1:0] RD2D;
 
-    // FPR read data (combinational)
     logic [FLP_WIDTH-1:0] RD1FD;
     logic [FLP_WIDTH-1:0] RD2FD;
     logic [FLP_WIDTH-1:0] RD3FD;
 
-    // Immediate and branch computation
-    logic signed [DATA_WIDTH-1:0] SignImmD;        // Sign-extended immediate
-    logic [DATA_WIDTH-1:0] PCD;                    // PC of the decoded instruction
-    logic [DATA_WIDTH-1:0] PCBranchD;             // PC + immediate
+    logic signed [DATA_WIDTH-1:0] SignImmD;
+    logic [DATA_WIDTH-1:0] PCD;
+    logic [DATA_WIDTH-1:0] PCBranchD;
 
-    // Control signals from control unit
     logic RegWriteD;
     selector_t SelectorD;
     logic MemWriteD;
@@ -161,6 +66,7 @@ module decode_stage
     fpr_t RdFD;
     alu_operation_t ALUControlD;
     fpu_operation_t FPUControlD;
+    flp_t FmtD;
     opcode_t opcodeD;
     logic JumpD;
     logic JalrD;
@@ -175,49 +81,49 @@ module decode_stage
     logic WfiD;
     logic SFenceVmaD;
     logic FenceID;
-    logic SystemIllegalD;                  // Unknown SYSTEM (funct3 = 000) encoding
+    logic SystemIllegalD;
     logic IllegaleInstructionD;
-    logic CsrReadOnlyWriteD;               // CSR write to the read-only address space
+    logic CsrReadOnlyWriteD;
     round_mode_t RoundModeD;
     move_operation_t MoveOperationD;
     logic FPURegWriteD;
-    logic FPURegWriteCU;                   // FPR write from the FPU decoder
+    logic FPURegWriteCU;
     logic FPUValidD;
     logic FpLoadD;
     logic FpStoreD;
-    logic FPUD;                            // OP-FP or fused multiply-add
-    logic FpInsnD;                         // Every F opcode
+    logic FPUD;
+    logic FpInsnD;
 
-    // Instruction fields, split once (Unprivileged §2.2 base formats, §2.3 immediates)
     logic [6:0]  Opcode;
     logic [4:0]  Rd;
     logic [2:0]  Funct3;
     logic [4:0]  Rs1;
     logic [4:0]  Rs2;
     logic [6:0]  Funct7;
-    logic [4:0]  Funct5;                   // AMO funct5 (A extension, Instr[31:27])
-    logic [11:0] CsrAddr;                  // SYSTEM csr field, Instr[31:20]
+    logic [4:0]  Funct5;
+    logic [11:0] CsrAddr;
     logic [11:0] ImmI;
     logic [11:0] ImmS;
     logic [12:0] ImmB;
     logic [19:0] ImmU;
     logic [20:0] ImmJ;
 
+    // Extracts the instruction fields and the I, S, B, U and J immediate bit fields from InstructionD.
     always_comb
     begin
-        Opcode = InstructionD[6:0];
-        Rd     = InstructionD[11:7];
-        Funct3 = InstructionD[14:12];
-        Rs1    = InstructionD[19:15];
-        Rs2    = InstructionD[24:20];
-        Funct7 = InstructionD[31:25];
-        Funct5 = InstructionD[31:27];
-        CsrAddr = InstructionD[31:20];
-        ImmI   = InstructionD[31:20];
-        ImmS   = {InstructionD[31:25], InstructionD[11:7]};
-        ImmB   = {InstructionD[31], InstructionD[7], InstructionD[30:25], InstructionD[11:8], 1'b0};
-        ImmU   = InstructionD[31:12];
-        ImmJ   = {InstructionD[31], InstructionD[19:12], InstructionD[20], InstructionD[30:21], 1'b0};
+        Opcode = IfIdD.InstructionD[6:0];
+        Rd     = IfIdD.InstructionD[11:7];
+        Funct3 = IfIdD.InstructionD[14:12];
+        Rs1    = IfIdD.InstructionD[19:15];
+        Rs2    = IfIdD.InstructionD[24:20];
+        Funct7 = IfIdD.InstructionD[31:25];
+        Funct5 = IfIdD.InstructionD[31:27];
+        CsrAddr = IfIdD.InstructionD[31:20];
+        ImmI   = IfIdD.InstructionD[31:20];
+        ImmS   = {IfIdD.InstructionD[31:25], IfIdD.InstructionD[11:7]};
+        ImmB   = {IfIdD.InstructionD[31], IfIdD.InstructionD[7], IfIdD.InstructionD[30:25], IfIdD.InstructionD[11:8], 1'b0};
+        ImmU   = IfIdD.InstructionD[31:12];
+        ImmJ   = {IfIdD.InstructionD[31], IfIdD.InstructionD[19:12], IfIdD.InstructionD[20], IfIdD.InstructionD[30:21], 1'b0};
     end
 
     risc_control_unit #(.ALU_SUB_CONTROL_WIDTH(ALU_SUB_CONTROL_WIDTH),.DATA_WIDTH(DATA_WIDTH)) CU(
@@ -247,6 +153,7 @@ module decode_stage
         .FenceID(FenceID),
         .IllegaleInstructionD(IllegaleInstructionD),
         .FPUControlD(FPUControlD),
+        .FmtD(FmtD),
         .MoveOperationD(MoveOperationD),
         .FPURegWriteD(FPURegWriteCU),
         .FPUValidD(FPUValidD),
@@ -254,7 +161,7 @@ module decode_stage
         .FpStoreD(FpStoreD)
     );
 
-    risc_reg_file #(.DATA_WIDTH(DATA_WIDTH),.ADDR_WIDTH(REG_ADDR_W)) RF(
+    risc_reg_file #(.DATA_WIDTH(DATA_WIDTH)) RF(
         .clk(clk),
         .rst(rst),
         .Rs1(Rs1D),
@@ -280,187 +187,85 @@ module decode_stage
         .RD3(RD3FD)
     );
 
+    // Registers the decoded controls, operands and immediates into the ID/EX pipeline register, with forwarding of the write-back result.
     always_ff @(posedge clk or negedge rst)
     begin
         if(!rst)
         begin
-            ValidE <= 1'b0;
-            FetchExcE <= 1'b0;
-            FetchExcCauseE <= InstrAccessFault;
-            FetchExcHiE <= 1'b0;
-            IsCompressedE <= 1'b0;
-            Rs1E <= zero;
-            Rs2E <= zero;
-            RdE <= zero;
-            ALUControlE <= ADD;
-            RD1E <= 'b0;
-            RD2E <= 'b0;
-            SignImmE <= 'b0;
-            PCBranchE <= 'b0;
-            funct3E <= 'b0;
-            RegWriteE <= 'b0;
-            SelectorE <= ALUToReg; // Default selector
-            MemWriteE <= 'b0;
-            MemReadE <= 'b0;
-            BranchE <= 'b0;
-            ALUSrcE <= 'b0;
-            AuipcE <= 'b0;
-            WordOpE <= 'b0;
-            AmoE <= 'b0;
-            AmoOpE <= AMO_ADD;
-            JumpE <= 'b0;
-            JalrE <= 'b0;
-            CsrOperationE <= csrrw; // Default value for CSR operation
-            CsrAccessE <= 0; // Default value for CSR access
-            CsrIndexE <= mstatus; // Default CSR index
-            PCPlus4E <= 'b0; // Default PCPlus4 value
-            MRetE <= 0;
-            SRetE <= 0;
-            FenceIE <= 0;
-            WfiE <= 0;
-            SFenceVmaE <= 0;
-            EcallE <= 0;
-            EbreakE <= 0;
-            IllegaleInstructionE <= 0;
-            RdFE <= f0;
-            RD1FE <= 'b0;
-            RD2FE <= 'b0;
-            RD3FE <= 'b0;
-            Rs3FE <= f0;
-            FpLoadE <= 1'b0;
-            FpStoreE <= 1'b0;
-            FPUControlE <= NOOPERATION;
-            RoundModeE <= RNE;
-            MoveOperationE <= FPUToFPU;
-            FPURegWriteE <= 1'b0;
-            Rs1FE <= f0;
-            Rs2FE <= f0;
-            FPUValidE <= 1'b0;
+            IdExE <= IDEX_RESET;
         end
         else if(FlushE)
         begin
-            ValidE <= 1'b0;
-            FetchExcE <= 1'b0;
-            FetchExcHiE <= 1'b0;
-            IsCompressedE <= 1'b0;
-            Rs1E <= zero;
-            Rs2E <= zero;
-            RdE <= zero;
-            ALUControlE <= ADD;
-            RD1E <= 'b0;
-            RD2E <= 'b0;
-            SignImmE <= 'b0;
-            PCBranchE <= 'b0;
-            funct3E <= 'b0;
-            RegWriteE <= 'b0;
-            SelectorE <= ALUToReg;
-            MemWriteE <= 'b0;
-            MemReadE <= 'b0;
-            BranchE <= 'b0;
-            ALUSrcE <= 'b0;
-            AuipcE <= 'b0;
-            WordOpE <= 'b0;
-            AmoE <= 'b0;
-            AmoOpE <= AMO_ADD;
-            CsrIndexE <= mstatus; // Reset CSR index
-            JumpE <= 'b0;
-            JalrE <= 'b0;
-            CsrOperationE <= csrrw; // Reset CSR operation
-            CsrAccessE <= 0; // Reset CSR access
-            PCPlus4E <= 'b0;
-            MRetE <= 0;
-            SRetE <= 0;
-            FenceIE <= 0;
-            WfiE <= 0;
-            SFenceVmaE <= 0;
-            EcallE <= 0;
-            EbreakE <= 0;
-            IllegaleInstructionE <= 0;
-            RdFE <= f0;
-            RD1FE <= 'b0;
-            RD2FE <= 'b0;
-            RD3FE <= 'b0;
-            Rs3FE <= f0;
-            FpLoadE <= 1'b0;
-            FpStoreE <= 1'b0;
-            FPUControlE <= NOOPERATION;
-            RoundModeE <= RNE;
-            MoveOperationE <= FPUToFPU;
-            FPURegWriteE <= 1'b0;
-            Rs1FE <= f0;
-            Rs2FE <= f0;
-            FPUValidE <= 1'b0;
+            IdExE <= IDEX_RESET;
+            IdExE.FetchExcCauseE <= IdExE.FetchExcCauseE;
         end
         else if(!StallE)
         begin
-            ValidE <= ValidD;
-            FetchExcE <= FetchExcD;
-            FetchExcCauseE <= FetchExcCauseD;
-            FetchExcHiE <= FetchExcHiD;
-            IsCompressedE <= IsCompressedD;
-            Rs1E <= Rs1D;
-            Rs2E <= Rs2D;
-            RdE <= RdD;
-            ALUControlE <= ALUControlD;
-            RD1E <= RD1D;
-            RD2E <= RD2D;
-            SignImmE <= SignImmD;
-            PCBranchE <= PCBranchD;
-            funct3E <= funct3D;
-            RegWriteE <= RegWriteD;
-            SelectorE <= SelectorD;
-            MemWriteE <= MemWriteD;
-            MemReadE <= MemReadD;
-            BranchE <= BranchD;
-            ALUSrcE <= ALUSrcD;
-            AuipcE <= AuipcD;
-            WordOpE <= WordOpD;
-            AmoE <= AmoD;
-            AmoOpE <= AmoOpD;
-            JumpE <= JumpD;
-            JalrE <= JalrD;
-            CsrOperationE <= CsrOperationD; // Pass CSR operation to the next stage
-            CsrAccessE <= CsrAccessD; // Pass CSR access to the next stage
-            CsrIndexE <= CsrIndexD; // Pass CSR index to the next stage
-            PCPlus4E <= PCPlus4D;
-            MRetE <= MRetD;
-            SRetE <= SRetD;
-            FenceIE <= FenceID;
-            WfiE <= WfiD;
-            SFenceVmaE <= SFenceVmaD;
-            EcallE <= EcallD;
-            EbreakE <= EbreakD;
-            IllegaleInstructionE <= IllegaleInstructionD || SystemIllegalD || CsrReadOnlyWriteD || (FpInsnD && FsOff);   // Priv §3.1.6.7
-            RdFE <= RdFD;
-            RD1FE <= RD1FD;
-            RD2FE <= RD2FD;
-            RD3FE <= RD3FD;
-            Rs3FE <= Rs3FD;
-            FpLoadE <= FpLoadD;
-            FpStoreE <= FpStoreD;
-            FPUControlE <= FPUControlD;
-            RoundModeE <= RoundModeD;
-            MoveOperationE <= MoveOperationD;
-            FPURegWriteE <= FPURegWriteD;
-            Rs1FE <= Rs1FD;
-            Rs2FE <= Rs2FD;
-            FPUValidE <= FPUValidD;
+            IdExE.ValidE <= IfIdD.ValidD;
+            IdExE.FetchExcE <= IfIdD.FetchExcD;
+            IdExE.FetchExcCauseE <= IfIdD.FetchExcCauseD;
+            IdExE.FetchExcHiE <= IfIdD.FetchExcHiD;
+            IdExE.IsCompressedE <= IfIdD.IsCompressedD;
+            IdExE.Rs1E <= Rs1D;
+            IdExE.Rs2E <= Rs2D;
+            IdExE.RdE <= RdD;
+            IdExE.ALUControlE <= ALUControlD;
+            IdExE.RD1E <= RD1D;
+            IdExE.RD2E <= RD2D;
+            IdExE.SignImmE <= SignImmD;
+            IdExE.PCBranchE <= PCBranchD;
+            IdExE.funct3E <= funct3D;
+            IdExE.RegWriteE <= RegWriteD;
+            IdExE.SelectorE <= SelectorD;
+            IdExE.MemWriteE <= MemWriteD;
+            IdExE.MemReadE <= MemReadD;
+            IdExE.BranchE <= BranchD;
+            IdExE.ALUSrcE <= ALUSrcD;
+            IdExE.AuipcE <= AuipcD;
+            IdExE.WordOpE <= WordOpD;
+            IdExE.AmoE <= AmoD;
+            IdExE.AmoOpE <= AmoOpD;
+            IdExE.JumpE <= JumpD;
+            IdExE.JalrE <= JalrD;
+            IdExE.CsrOperationE <= CsrOperationD;
+            IdExE.CsrAccessE <= CsrAccessD;
+            IdExE.CsrIndexE <= CsrIndexD;
+            IdExE.PCPlus4E <= IfIdD.PCPlus4D;
+            IdExE.MRetE <= MRetD;
+            IdExE.SRetE <= SRetD;
+            IdExE.FenceIE <= FenceID;
+            IdExE.WfiE <= WfiD;
+            IdExE.SFenceVmaE <= SFenceVmaD;
+            IdExE.EcallE <= EcallD;
+            IdExE.EbreakE <= EbreakD;
+            IdExE.IllegaleInstructionE <= IllegaleInstructionD || SystemIllegalD || CsrReadOnlyWriteD || (FpInsnD && FsOff);
+            IdExE.RdFE <= RdFD;
+            IdExE.RD1FE <= RD1FD;
+            IdExE.RD2FE <= RD2FD;
+            IdExE.RD3FE <= RD3FD;
+            IdExE.Rs3FE <= Rs3FD;
+            IdExE.FpLoadE <= FpLoadD;
+            IdExE.FpStoreE <= FpStoreD;
+            IdExE.FPUControlE <= FPUControlD;
+            IdExE.FmtE <= FmtD;
+            IdExE.RoundModeE <= RoundModeD;
+            IdExE.MoveOperationE <= MoveOperationD;
+            IdExE.FPURegWriteE <= FPURegWriteD;
+            IdExE.Rs1FE <= Rs1FD;
+            IdExE.Rs2FE <= Rs2FD;
+            IdExE.FPUValidE <= FPUValidD;
         end
         else
         begin
-            // Held in EX: follow write-back, so the operands stay right after the
-            // producer leaves WB and forwarding ends (an instruction held behind WFI)
-            if(RegWriteW && (RdW != zero) && (RdW == Rs1E))
-                RD1E <= ResultW;
-            if(RegWriteW && (RdW != zero) && (RdW == Rs2E))
-                RD2E <= ResultW;
+            if(RegWriteW && (RdW != zero) && (RdW == IdExE.Rs1E))
+                IdExE.RD1E <= ResultW;
+            if(RegWriteW && (RdW != zero) && (RdW == IdExE.Rs2E))
+                IdExE.RD2E <= ResultW;
         end
     end
     
     
-    // Register fields. rs1/rs2 read as x0 when the format has no such field
-    // (the bits belong to an immediate), so no false forwarding or stall can
-    // come from them. FPR indices are always the raw fields.
+    // Selects the register fields, reading x0 for rs1 or rs2 when the format has no such field.
     always_comb
     begin
         Rs1D = gpr_t'(Rs1);
@@ -478,7 +283,7 @@ module decode_stage
     end
 
 
-    // FPR write: FPU results and FLW; FPR read: FPU operations and FSW (Unpriv §20)
+    // Selects FPR write for FPU results, FLW and FLD and FPR read for FPU operations, FSW and FSD.
     always_comb
     begin
         FPUD = (opcodeD == FLOATING_PT) || (opcodeD inside {FMADD, FMSUB, FNMSUB, FNMADD});
@@ -488,7 +293,7 @@ module decode_stage
     end
 
 
-    // Immediates per format, sign-extended to XLEN
+    // Selects the sign-extended immediate of the instruction format.
     always_comb
     begin
         SignImmD = '0;
@@ -504,23 +309,21 @@ module decode_stage
             SignImmD = {{(DATA_WIDTH-21){ImmJ[20]}}, ImmJ};
     end
 
-    // PC-relative target: branches, JAL and AUIPC use PC + immediate
+    // Computes the PC of the instruction and its branch, JAL and AUIPC target as PC plus immediate.
     always_comb
     begin
-        if (IsCompressedD)
+        if (IfIdD.IsCompressedD)
         begin
-            PCD = PCPlus4D - DATA_WIDTH'(2);
+            PCD = IfIdD.PCPlus4D - DATA_WIDTH'(2);
         end
         else
         begin
-            PCD = PCPlus4D - DATA_WIDTH'(4);
+            PCD = IfIdD.PCPlus4D - DATA_WIDTH'(4);
         end
         PCBranchD = PCD + SignImmD;
     end
 
-    // Writing a read-only CSR (address bits [11:10] == 2'b11) is an illegal
-    // instruction. CSRRW/CSRRWI always write; the set/clear forms write only
-    // when rs1 / uimm is non-zero.
+    // Flags a CSR instruction that writes a read-only CSR as illegal.
     always_comb
     begin
         CsrReadOnlyWriteD = CsrAccessD && (CsrAddr[11:10] == 2'b11) &&
@@ -531,6 +334,7 @@ module decode_stage
                             );
     end
 
+    // Casts the instruction fields to the opcode, funct, AMO, CSR and rounding-mode enumerations.
     always_comb
     begin
         opcodeD = opcode_t'(Opcode);
@@ -538,14 +342,11 @@ module decode_stage
         funct7D = Funct7;
         AmoOpD = amo_op_t'(Funct5);
         CsrOperationD = csr_t'(Funct3);
-        CsrIndexD = csr_index_t'(CsrAddr); // Extract CSR index from instruction
+        CsrIndexD = csr_index_t'(CsrAddr);
         RoundModeD = round_mode_t'(Funct3);
     end
 
-    // SYSTEM with funct3 = 000: ECALL, EBREAK, MRET, SRET and WFI;
-    // rs1 and rd must be zero, any other encoding is illegal. SFENCE.VMA
-    // (rs1, rs2 ignored: always a full flush) only needs rd = 0; its
-    // privilege rules are checked in csr_file.
+    // Decodes SYSTEM with funct3 = 000 into ECALL, EBREAK, MRET, SRET, WFI and SFENCE.VMA and flags illegal encodings.
     always_comb
     begin
         MRetD = 0;

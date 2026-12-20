@@ -1,32 +1,94 @@
-// =============================================================================
-// decode_top.sv
-// -----------------------------------------------------------------------------
-// Decode stage testbench top: decode_stage DUT, decode_interface, timing
-// assertions, and run_test(decode_test).
-// =============================================================================
+// Used by sim_decode.do as the simulation top.
 module decode_top;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
     import uvm_pkg::uvm_cmdline_processor;
     import shared_pkg::*;
+    import pipe_pkg::*;
     import decode_test_pkg::*;
 
     bit clk;
 
     decode_interface intf (clk);
 
-    decode_stage #(.DATA_WIDTH(FINAL_DATA_WIDTH),.ADDR_WIDTH(FINAL_ADDR_WIDTH),.ALU_SUB_CONTROL_WIDTH(FINAL_ALU_SUB_CONTROL_WIDTH),.FLP_WIDTH(FINAL_FLP_WIDTH),.INSTR_W(INSTR_WIDTH),.REG_ADDR_W(REG_ADDR_WIDTH)) DUT 
+    ifid_t IfIdD;
+    idex_t IdExE;
+
+    // Packs the interface IF/ID signals into the IF/ID register input of the decode stage.
+    always_comb
+    begin
+        IfIdD.PCPlus4D       = intf.PCPlus4D;
+        IfIdD.InstructionD   = intf.InstructionD;
+        IfIdD.ValidD         = intf.ValidD;
+        IfIdD.FetchExcD      = intf.FetchExcD;
+        IfIdD.FetchExcCauseD = intf.FetchExcCauseD;
+        IfIdD.IsCompressedD  = intf.IsCompressedD;
+        IfIdD.FetchExcHiD    = intf.FetchExcHiD;
+    end
+
+    // Copies the ID/EX register members onto the interface signals the monitor samples.
+    always_comb
+    begin
+        intf.Rs1E                 = IdExE.Rs1E;
+        intf.Rs2E                 = IdExE.Rs2E;
+        intf.RdE                  = IdExE.RdE;
+        intf.RD1E                 = IdExE.RD1E;
+        intf.RD2E                 = IdExE.RD2E;
+        intf.ValidE               = IdExE.ValidE;
+        intf.FetchExcE            = IdExE.FetchExcE;
+        intf.FetchExcCauseE       = IdExE.FetchExcCauseE;
+        intf.IsCompressedE        = IdExE.IsCompressedE;
+        intf.FetchExcHiE          = IdExE.FetchExcHiE;
+        intf.JumpE                = IdExE.JumpE;
+        intf.JalrE                = IdExE.JalrE;
+        intf.ALUControlE          = IdExE.ALUControlE;
+        intf.SignImmE             = IdExE.SignImmE;
+        intf.PCBranchE            = IdExE.PCBranchE;
+        intf.RegWriteE            = IdExE.RegWriteE;
+        intf.SelectorE            = IdExE.SelectorE;
+        intf.MemWriteE            = IdExE.MemWriteE;
+        intf.MemReadE             = IdExE.MemReadE;
+        intf.BranchE              = IdExE.BranchE;
+        intf.ALUSrcE              = IdExE.ALUSrcE;
+        intf.AuipcE               = IdExE.AuipcE;
+        intf.WordOpE              = IdExE.WordOpE;
+        intf.AmoE                 = IdExE.AmoE;
+        intf.AmoOpE               = IdExE.AmoOpE;
+        intf.CsrOperationE        = IdExE.CsrOperationE;
+        intf.CsrIndexE            = IdExE.CsrIndexE;
+        intf.CsrAccessE           = IdExE.CsrAccessE;
+        intf.EcallE               = IdExE.EcallE;
+        intf.EbreakE              = IdExE.EbreakE;
+        intf.MRetE                = IdExE.MRetE;
+        intf.SRetE                = IdExE.SRetE;
+        intf.WfiE                 = IdExE.WfiE;
+        intf.SFenceVmaE           = IdExE.SFenceVmaE;
+        intf.IllegaleInstructionE = IdExE.IllegaleInstructionE;
+        intf.funct3E              = IdExE.funct3E;
+        intf.PCPlus4E             = IdExE.PCPlus4E;
+        intf.RdFE                 = IdExE.RdFE;
+        intf.RD1FE                = IdExE.RD1FE;
+        intf.RD2FE                = IdExE.RD2FE;
+        intf.FPUControlE          = IdExE.FPUControlE;
+        intf.FmtE                 = IdExE.FmtE;
+        intf.RoundModeE           = IdExE.RoundModeE;
+        intf.FPURegWriteE         = IdExE.FPURegWriteE;
+        intf.MoveOperationE       = IdExE.MoveOperationE;
+        intf.Rs1FE                = IdExE.Rs1FE;
+        intf.Rs2FE                = IdExE.Rs2FE;
+        intf.FPUValidE            = IdExE.FPUValidE;
+        intf.Rs3FE                = IdExE.Rs3FE;
+        intf.RD3FE                = IdExE.RD3FE;
+        intf.FpLoadE              = IdExE.FpLoadE;
+        intf.FpStoreE             = IdExE.FpStoreE;
+    end
+
+    decode_stage #(.DATA_WIDTH(FINAL_DATA_WIDTH),.ALU_SUB_CONTROL_WIDTH(FINAL_ALU_SUB_CONTROL_WIDTH),.FLP_WIDTH(FINAL_FLP_WIDTH),.REG_ADDR_W(REG_ADDR_WIDTH)) DUT
     (
         .clk(intf.clk),
         .rst(intf.rst),
-        .PCPlus4D(intf.PCPlus4D),
-        .InstructionD(intf.InstructionD),
-        .ValidD(intf.ValidD),
-        .FetchExcD(intf.FetchExcD),
-        .FetchExcCauseD(intf.FetchExcCauseD),
-        .IsCompressedD(intf.IsCompressedD),
-        .FetchExcHiD(intf.FetchExcHiD),
+        .IfIdD(IfIdD),
         .RdW(intf.RdW),
         .RegWriteW(intf.RegWriteW),
         .ResultW(intf.ResultW),
@@ -37,78 +99,28 @@ module decode_top;
         .FsOff(intf.FsOff),
         .FlushE(intf.FlushE),
         .StallE(intf.StallE),
-        .Rs1E(intf.Rs1E),
-        .Rs2E(intf.Rs2E),
         .Rs1D(intf.Rs1D),
         .Rs2D(intf.Rs2D),
-        .RdE(intf.RdE),
-        .RD1E(intf.RD1E),
-        .RD2E(intf.RD2E),
-        .ValidE(intf.ValidE),
-        .FetchExcE(intf.FetchExcE),
-        .FetchExcCauseE(intf.FetchExcCauseE),
-        .IsCompressedE(intf.IsCompressedE),
-        .FetchExcHiE(intf.FetchExcHiE),
-        .JumpE(intf.JumpE),
-        .JalrE(intf.JalrE),
-        .ALUControlE(intf.ALUControlE),
-        .SignImmE(intf.SignImmE),
-        .PCBranchE(intf.PCBranchE),
-        .RegWriteE(intf.RegWriteE),
-        .SelectorE(intf.SelectorE),
-        .MemWriteE(intf.MemWriteE),
-        .MemReadE(intf.MemReadE),
-        .BranchE(intf.BranchE),
-        .ALUSrcE(intf.ALUSrcE),
-        .AuipcE(intf.AuipcE),
-        .WordOpE(intf.WordOpE),
-        .AmoE(intf.AmoE),
-        .AmoOpE(intf.AmoOpE),
-        .CsrOperationE(intf.CsrOperationE),
-        .CsrIndexE(intf.CsrIndexE),
-        .CsrAccessE(intf.CsrAccessE),
-        .EcallE(intf.EcallE),
-        .EbreakE(intf.EbreakE),
-        .MRetE(intf.MRetE),
-        .SRetE(intf.SRetE),
-        .WfiE(intf.WfiE),
-        .SFenceVmaE(intf.SFenceVmaE),
-        .FenceIE(),
-        .IllegaleInstructionE(intf.IllegaleInstructionE),
-        .funct3E(intf.funct3E),
-        .PCPlus4E(intf.PCPlus4E),
-        .RdFE(intf.RdFE),
-        .RD1FE(intf.RD1FE),
-        .RD2FE(intf.RD2FE),
-        .FPUControlE(intf.FPUControlE),
-        .RoundModeE(intf.RoundModeE),
-        .FPURegWriteE(intf.FPURegWriteE),
-        .MoveOperationE(intf.MoveOperationE),
-        .Rs1FE(intf.Rs1FE),
-        .Rs2FE(intf.Rs2FE),
-        .FPUValidE(intf.FPUValidE),
+        .IdExE(IdExE),
         .Rs1FD(intf.Rs1FD),
         .Rs2FD(intf.Rs2FD),
         .Rs3FD(intf.Rs3FD),
-        .Rs3FE(intf.Rs3FE),
-        .RD3FE(intf.RD3FE),
-        .FpReadsD(intf.FpReadsD),
-        .FpLoadE(intf.FpLoadE),
-        .FpStoreE(intf.FpStoreE)
+        .FpReadsD(intf.FpReadsD)
     );
 
-    // Timing assertions (Verification/Core/<unit>/<unit>_sva.sv)
     bind decode_stage decode_sva DecodeSva (.*);
 
-    initial 
+    // Generates the clock by toggling clk every half CLK_PERIOD.
+    initial
     begin
         clk = 0;
-        forever 
+        forever
         begin
             #(CLK_PERIOD/2) clk = !clk;
         end
     end
 
+    // Publishes the interface to the UVM config database and starts the test named by +UVM_TESTNAME.
     initial
     begin
         string test_name;

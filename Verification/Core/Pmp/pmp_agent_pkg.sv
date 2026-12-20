@@ -1,10 +1,4 @@
-// =============================================================================
-// pmp_agent_pkg.sv
-// -----------------------------------------------------------------------------
-// PMP agent: driver and sequencer when active, monitor always.
-//
-// All behaviour is inherited from tb_base_pkg::base_agent.
-// =============================================================================
+// Used by pmp_env_pkg.
 package pmp_agent_pkg;
 
     import uvm_pkg::*;
@@ -15,13 +9,12 @@ package pmp_agent_pkg;
     import pmp_config_pkg::*;
     import pmp_item_pkg::*;
 
-    // =========================================================================
-    // pmp_agent: PMP driver, sequencer and monitor
-    // =========================================================================
+    // Used by pmp_env_pkg.
     class pmp_agent extends base_agent #(pmp_item, pmp_driver, pmp_monitor, pmp_config);
 
         `uvm_component_utils(pmp_agent)
 
+        // Constructs the pmp_agent object and passes its name and parent to the base class.
         function new (string name = "pmp_agent", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

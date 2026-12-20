@@ -1,23 +1,11 @@
-// =============================================================================
-// mem_top.sv
-// -----------------------------------------------------------------------------
-// Memory stage top-level testbench module for UVM verification.
-//
-// Connected like fetch_top:
-//   - The DUT's AXI4 master (cache refill / write-back) drives a reusable
-//     axi_interface and a REAL data_memory AXI slave, so loads and stores are
-//     verified end-to-end through the actual cache/AXI path against the
-//     memory contents.
-//   - AXI_Assertions is bound into the DUT to check the AXI stream protocol.
-//   - The *M inputs, *W outputs, and CacheHitM stall response use the
-//     transaction-level mem_interface.
-// =============================================================================
+// Used by the memory simulation flow as the top-level module.
 module mem_top;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
     import uvm_pkg::uvm_cmdline_processor;
     import shared_pkg::*;
+    import pipe_pkg::*;
     import mem_test_pkg::*;
     import mem_item_pkg::CASES;
 
@@ -25,19 +13,65 @@ module mem_top;
 
     mem_interface intf (clk);
 
-    // PMA map: bench map (all RAM cacheable) plus an I/O window over the top 4 KiB of RAM
-    // (uncached, no AMO / LR / SC); the window is still RAM, so the flat predictor stays valid.
+    logic [PMP_ADDR_W:0] PmpNapotMask [PMP_ENTRIES];
+    // Derives the NAPOT mask of each PMP entry from its address register.
+    always_comb
+    begin
+        for (int i = 0; i < PMP_ENTRIES; i++)
+        begin
+            PmpNapotMask[i] = ~({1'b0, intf.PmpAddr[i]} ^ ({1'b0, intf.PmpAddr[i]} + 1'b1));
+        end
+    end
+
     localparam pma_map_t PMA_MAP = '{MemBase: BENCH_MAP.MemBase, MemLog2: BENCH_MAP.MemLog2,
                                      RomBase: BENCH_MAP.RomBase, RomLog2: BENCH_MAP.RomLog2,
                                      IoBase:  mem_item_pkg::IO_BASE, IoLimit: mem_item_pkg::IO_LIMIT};
 
-    // Probe trapped FENCE.I in every run. +MEM_FENCEI also exercises actual
-    // maintenance, with I-cache invalidate acknowledged one cycle later.
     bit   fencei_en;
     logic FenceIM, FenceIBusyM, InvalidateAll, InvalidateDone;
+    // Reads the MEM_FENCEI plusarg to enable fence.i stress.
     initial fencei_en = $test$plusargs("MEM_FENCEI");
     assign FenceIM = (fencei_en || intf.TrapPendingM) && !intf.MemReadM && !intf.MemWriteM && !intf.AmoM &&
                      (intf.ALUOutM[4:0] == 5'd0);
+    exmem_t ExMemM;
+    memwb_t MemWbW;
+    // Builds the EX/MEM register from the interface signals and copies the MEM/WB register back to them.
+    always_comb
+    begin
+        ExMemM                = EXMEM_RESET;
+        ExMemM.ValidM         = intf.ValidM;
+        ExMemM.FenceIM        = FenceIM;
+        ExMemM.RegWriteM      = intf.RegWriteM;
+        ExMemM.SelectorM      = intf.SelectorM;
+        ExMemM.MemWriteM      = intf.MemWriteM;
+        ExMemM.MemReadM       = intf.MemReadM;
+        ExMemM.AmoM           = intf.AmoM;
+        ExMemM.AmoOpM         = intf.AmoOpM;
+        ExMemM.ALUOutM        = intf.ALUOutM;
+        ExMemM.WriteDataM     = intf.WriteDataM;
+        ExMemM.RdM            = intf.RdM;
+        ExMemM.funct3M        = intf.funct3M;
+        ExMemM.PCPlus4M       = intf.PCPlus4M;
+        ExMemM.FpLoadM        = intf.FpLoadM;
+        ExMemM.FpStoreDataM   = intf.FpStoreDataM;
+        ExMemM.RdFM           = intf.RdFM;
+        ExMemM.FPUOutM        = intf.FPUOutM;
+        ExMemM.FPURegWriteM   = intf.FPURegWriteM;
+        ExMemM.MoveOperationM = intf.MoveOperationM;
+        intf.ValidW           = MemWbW.ValidW;
+        intf.ReadDataW        = MemWbW.ReadDataW;
+        intf.RegWriteW        = MemWbW.RegWriteW;
+        intf.SelectorW        = MemWbW.SelectorW;
+        intf.RdW              = MemWbW.RdW;
+        intf.ALUOutW          = MemWbW.ALUOutW;
+        intf.PCPlus4W         = MemWbW.PCPlus4W;
+        intf.CsrOutW          = MemWbW.CsrOutW;
+        intf.RdFW             = MemWbW.RdFW;
+        intf.FPUOutW          = MemWbW.FPUOutW;
+        intf.MoveOperationW   = MemWbW.MoveOperationW;
+        intf.FPURegWriteW     = MemWbW.FPURegWriteW;
+    end
+
     axi_interface #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) axi_intf (clk);
 
     memory_stage #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(FINAL_ADDR_WIDTH),
@@ -46,7 +80,6 @@ module mem_top;
     .CACHE_LINE_WORDS(CACHE_LINE_WORDS),
     .CACHE_READ_ONLY(DCACHE_READ_ONLY),
     .CACHE_AXI_SIZE(CACHE_AXI_SIZE),
-    .FLP_WIDTH(FINAL_FLP_WIDTH),
     .PMA_MAP(PMA_MAP),
     .TLB_COUNT(TLB_ENTRIES),
     .PMP_COUNT(PMP_ENTRIES),
@@ -60,11 +93,11 @@ module mem_top;
     (
         .clk(intf.clk),
         .rst(intf.rst),
-        .ValidM(intf.ValidM),
         .TrapPendingM(intf.TrapPendingM),
         .DataMode(intf.DataMode),
         .PmpCfg(intf.PmpCfg),
         .PmpAddr(intf.PmpAddr),
+        .PmpNapotMask(PmpNapotMask),
         .SatpMode(intf.SatpMode),
         .SatpAsid(intf.SatpAsid),
         .SatpPpn(intf.SatpPpn),
@@ -89,41 +122,14 @@ module mem_top;
         .FaultI(intf.FaultI),
         .FaultAccI(intf.FaultAccI),
         .FlushW(intf.FlushW),
-        .FenceIM(FenceIM),
         .CPUInvalidateDone(InvalidateDone),
         .CPUInvalidateAll(InvalidateAll),
         .FenceIBusyM(FenceIBusyM),
         .FenceIRestartM(),
-        .ALUOutM(intf.ALUOutM),
-        .WriteDataM(intf.WriteDataM),
-        .PCPlus4M(intf.PCPlus4M),
-        .RdM(intf.RdM),
-        .funct3M(intf.funct3M),
-        .RegWriteM(intf.RegWriteM),
+        .ExMemM(ExMemM),
         .CsrOutM(intf.CsrOutM),
-        .SelectorM(intf.SelectorM),
-        .MemWriteM(intf.MemWriteM),
-        .MemReadM(intf.MemReadM),
-        .AmoM(intf.AmoM),
-        .AmoOpM(intf.AmoOpM),
         .StallW(intf.StallW),
-        .ValidW(intf.ValidW),
-        .ReadDataW(intf.ReadDataW),
-        .RdW(intf.RdW),
-        .RegWriteW(intf.RegWriteW),
-        .SelectorW(intf.SelectorW),
-        .PCPlus4W(intf.PCPlus4W),
-        .CsrOutW(intf.CsrOutW),
-        .ALUOutW(intf.ALUOutW),
-        .RdFM(intf.RdFM),
-        .FPUOutM(intf.FPUOutM),
-        .MoveOperationM(intf.MoveOperationM),
-        .FPURegWriteM(intf.FPURegWriteM),
-        .FpLoadM(intf.FpLoadM),
-        .RdFW(intf.RdFW),
-        .FPUOutW(intf.FPUOutW),
-        .MoveOperationW(intf.MoveOperationW),
-        .FPURegWriteW(intf.FPURegWriteW),
+        .MemWbW(MemWbW),
         .MAWAddr(axi_intf.MAWAddr),
         .MAWLen(axi_intf.MAWLen),
         .MAWSize(axi_intf.MAWSize),
@@ -155,11 +161,6 @@ module mem_top;
         .DataTvalM(intf.DataTvalM)
     );
 
-    // ── Real data memory AXI slave: services cache refills / write-backs so
-    //    loads and stores are exercised end-to-end (the predictor's single-
-    //    cycle golden is the reference the whole path must match).
-    // +AXI_STALL_PCT / +AXI_BRESP_ERR_PCT: back-pressure and write-response
-    // errors between the D-cache and the data memory (transparent by default).
     axi_interface #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) ram_bus (clk);
     axi_random_stall #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) DataStalls
     (
@@ -254,21 +255,14 @@ module mem_top;
 
     bind cache cache_sva #(.DATA_WIDTH(DATA_WIDTH), .ADDR_WIDTH(ADDR_WIDTH), .TOTAL_LINES(TOTAL_LINES), .WAY(WAY), .LINE_WORDS(LINE_WORDS)) CacheSva (.*);
 
-    // Hazard-unit contract for a stand-alone MEM stage: a D-cache miss
-    // freezes the pipeline, so MEM/WB holds until the access completes.
-    // ExtraStall stands in for the other freeze source (an I-cache miss): MEM
-    // is held although its own access is done, which an SC / AMO* must not
-    // repeat.
     bit ExtraStall;
+    // Randomly toggles the extra stall each clock.
     always @(posedge clk)
         ExtraStall <= ($urandom_range(0, 9) == 0);
 
-    // ITLB stand-in (fetch_stage): a miss on a random canonical VA of mem_test's tables (upper
-    // segments 0, one random special entry at a random level, a page 0-31 below) while
-    // translation is on, held until its refill, after which the ITLB hits, or until a walk
-    // fault, which is held until a random FaultClearI (FlushD)
     logic ReqIh;
 
+    // Returns a random instruction virtual address at a random table level for the mode.
     function automatic logic [FINAL_DATA_WIDTH-1:0] ivaddr (vm_mode_t mode);
         logic [63:0] va;
         int tl;
@@ -280,6 +274,7 @@ module mem_top;
         return FINAL_DATA_WIDTH'(va);
     endfunction:ivaddr
 
+    // Resets the instruction-side request registers when reset is asserted.
     always_ff @(posedge clk or negedge intf.rst)
     begin
         if (!intf.rst)
@@ -301,11 +296,10 @@ module mem_top;
         end
     end
 
-    // Coverage-only view of the DTLB (never compared): the lowest entry that hits, else the lowest
-    // entry whose VPN matches under another ASID; and a PTE read the PMP denied
-    localparam int DTLB_ENTRIES = TLB_ENTRIES;  // matches the DTLB's ENTRIES
+    localparam int DTLB_ENTRIES = TLB_ENTRIES;
     logic [MMU_VPN_W-1:0] LookupVpn;
     logic                 VpnMatch;
+    // Drives the DUT translation and status signals onto the interface.
     always_comb
     begin
         intf.DTLBHit     = DUT.DTLBHit;
@@ -313,6 +307,7 @@ module mem_top;
         intf.IoM         = !DUT.PTWBusy && !DUT.DTLBMissM && !DUT.DataPageM && DUT.DataPmaExists && !DUT.DataPmaCacheable;
         intf.UncachedM   = DUT.UncachedM;
         intf.UcDone      = DUT.UcDone;
+        intf.CacheHitC   = DUT.CacheHitC;
         intf.MisPart     = DUT.MisState;
         intf.PtePmpFault = DUT.PTWBusy && !DUT.DataPmpAllow && ((DUT.PtwAddr >> FINAL_ADDR_WIDTH) == 0);
         intf.HitLevel    = '0;
@@ -340,24 +335,48 @@ module mem_top;
         end
     end
 
+    // Model the pipeline stall and squash writeback when a pending trap or data fault commits.
     always_comb
     begin
         axi_intf.rst = intf.rst;
         intf.FenceIM = FenceIM;
         intf.ITLBMissF = ReqIh && !intf.FaultI && (intf.SatpMode != Bare);
-        intf.StallW  = !intf.CacheHitM || ExtraStall || FenceIBusyM || intf.PTWBusy;   // a walk freezes the pipeline
-        intf.FlushW  = intf.ValidM && intf.TrapPendingM && !intf.StallW;
+        intf.StallW  = !intf.CacheHitM || ExtraStall || FenceIBusyM || intf.PTWBusy;
+        intf.FlushW  = intf.ValidM && (intf.TrapPendingM || intf.DataExcM) && !intf.StallW;
     end
 
+    // Latches the invalidate-done flag each clock and clears it on reset.
     always_ff @(posedge clk or negedge intf.rst)
         if(!intf.rst)
             InvalidateDone <= 1'b0;
         else
             InvalidateDone <= InvalidateAll;
 
-    // Timing assertions (Verification/Core/<unit>/<unit>_sva.sv)
-    bind memory_stage memory_sva MemorySva (.*);
+    bind memory_stage memory_sva MemorySva
+    (
+        .*,
+        .ValidM(ExMemM.ValidM),
+        .FenceIM(ExMemM.FenceIM),
+        .RegWriteM(ExMemM.RegWriteM),
+        .MemWriteM(ExMemM.MemWriteM),
+        .MemReadM(ExMemM.MemReadM),
+        .AmoM(ExMemM.AmoM),
+        .AmoOpM(ExMemM.AmoOpM),
+        .ALUOutM(ExMemM.ALUOutM),
+        .WriteDataM(ExMemM.WriteDataM),
+        .RdM(ExMemM.RdM),
+        .funct3M(ExMemM.funct3M),
+        .FpLoadM(ExMemM.FpLoadM),
+        .ValidW(MemWbW.ValidW),
+        .ReadDataW(MemWbW.ReadDataW),
+        .RegWriteW(MemWbW.RegWriteW),
+        .RdW(MemWbW.RdW),
+        .ALUOutW(MemWbW.ALUOutW),
+        .FPUOutW(MemWbW.FPUOutW),
+        .FPURegWriteW(MemWbW.FPURegWriteW)
+    );
 
+    // Generates the simulation clock.
     initial
     begin
         clk = 0;
@@ -367,6 +386,7 @@ module mem_top;
         end
     end
 
+    // Selects the test name, falling back to mem_test, and starts the UVM run.
     initial
     begin
         string test_name;

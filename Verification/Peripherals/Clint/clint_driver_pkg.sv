@@ -1,11 +1,4 @@
-// =============================================================================
-// clint_driver_pkg.sv
-// -----------------------------------------------------------------------------
-// CLINT driver: APB master. Each clint_item becomes one APB transfer (setup
-// phase, access phase, Gap idle cycles) through clint_interface::drv2intf.
-//
-// All behaviour is inherited from tb_base_pkg::base_driver.
-// =============================================================================
+// Used by clint_agent_pkg.
 package clint_driver_pkg;
 
     import uvm_pkg::*;
@@ -13,13 +6,12 @@ package clint_driver_pkg;
     import tb_base_pkg::*;
     import clint_item_pkg::*;
 
-    // =========================================================================
-    // clint_driver: drive CLINT APB transfers through the virtual interface
-    // =========================================================================
+    // Used by clint_agent as the driver.
     class clint_driver extends base_driver #(clint_item, virtual clint_interface);
 
         `uvm_component_utils(clint_driver)
 
+        // Constructs the driver component.
         function new (string name = "clint_driver", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

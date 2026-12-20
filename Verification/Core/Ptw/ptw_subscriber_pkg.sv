@@ -1,19 +1,4 @@
-// =============================================================================
-// ptw_subscriber_pkg.sv
-// -----------------------------------------------------------------------------
-// PTW functional coverage: one covergroup sampled on every completed walk.
-//
-// Covers the served side, the outcome, satp mode, ASID, request priority (data
-// first, instruction second), latency and fault hold time, and one cross-like
-// coverpoint over {mode, outcome, level, side}: refill at every page size,
-// each fault rule at every level it can occur at (V=0, R0W1, pointer at level 0,
-// non-leaf D/A/U, misaligned superpage per level, N / PBMT / reserved bits on RV64,
-// PTE-read access fault per level). The case list is built per XLEN with a
-// `with` clause: Sv32 only on RV32, Sv39/48/57 only on RV64, levels below the
-// mode's level count, no N/PBMT/reserved on RV32.
-// The walker does not check permission, A/D or PPN range: those are TLB and PMP
-// rules (B5.1, B5.3).
-// =============================================================================
+// Used by ptw_env_pkg.
 package ptw_subscriber_pkg;
 
     import uvm_pkg::*;
@@ -21,6 +6,7 @@ package ptw_subscriber_pkg;
     import shared_pkg::*;
     import ptw_item_pkg::*;
 
+    // Used by ptw_env_pkg.
     class ptw_subscriber extends uvm_subscriber #(ptw_item);
 
         `uvm_component_utils(ptw_subscriber)
@@ -73,11 +59,13 @@ package ptw_subscriber_pkg;
 
         endgroup:cvr_grp
 
+        // Constructs the ptw_subscriber object and passes its name and parent to the base class.
         function new (string name = "ptw_subscriber", uvm_component parent = null);
             super.new(name,parent);
             cvr_grp = new();
         endfunction
 
+        // Derives the walk outcome of each observed item and samples coverage.
         virtual function void write (T t);
             sub_item = t;
             sub_item.derive();

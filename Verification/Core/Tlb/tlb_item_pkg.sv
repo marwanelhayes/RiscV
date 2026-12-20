@@ -1,25 +1,19 @@
-// =============================================================================
-// tlb_item_pkg.sv
-// -----------------------------------------------------------------------------
-// TLB sequence item: one cycle of lookup, refill and flush inputs plus the
-// sampled outputs. Addresses are built from per-level index chunks drawn from
-// a small pool so lookups, refills and superpage overlaps collide often; ASIDs
-// come from a pool of four. SatpMode follows the XLEN: Sv32 on RV32,
-// Sv39/Sv48/Sv57 on RV64 (Bare is rare).
-// =============================================================================
+// Used by tlb_agent_pkg and tlb_driver_pkg and tlb_interface and tlb_monitor_pkg and tlb_predictor_pkg and tlb_scoreboard_pkg and tlb_seq_pkg and tlb_subscriber_pkg and tlb_test_pkg and tlb_top.
 package tlb_item_pkg;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
     import shared_pkg::*;
 
-    localparam int TLB_MAX_LEVEL = (FINAL_DATA_WIDTH == 64) ? 4 : 1;   // Sv57 leaf / Sv32 megapage
-    localparam int VPN_CHUNKS    = MMU_VPN_W / MMU_IDX_W;              // VPN levels: 5 / 2
+    localparam int TLB_MAX_LEVEL = (FINAL_DATA_WIDTH == 64) ? 4 : 1;
+    localparam int VPN_CHUNKS    = MMU_VPN_W / MMU_IDX_W;
 
+    // Used by tlb_agent_pkg and tlb_driver_pkg and tlb_interface and tlb_monitor_pkg and tlb_predictor_pkg and tlb_scoreboard_pkg and tlb_seq_pkg and tlb_subscriber_pkg.
     class tlb_item extends uvm_sequence_item;
 
         `uvm_object_utils(tlb_item)
 
+        // Constructs the tlb_item object and passes its name to the base class.
         function new (string name = "tlb_item");
             super.new(name);
         endfunction: new
@@ -44,8 +38,8 @@ package tlb_item_pkg;
         rand logic FlushAnyAsid;
         rand logic [FINAL_DATA_WIDTH-1:0] FlushVA;
         rand logic [MMU_ASID_W-1:0] FlushAsid;
-        rand bit          Canon;            // helper: force a canonical VAddr for SatpMode
-        rand bit          Chunk [VPN_CHUNKS];   // helper: dummy array to unroll the pool constraint
+        rand bit          Canon;
+        rand bit          Chunk [VPN_CHUNKS];
 
         logic TLBHit;
         logic [MMU_PA_W-1:0] PAddr;
@@ -88,7 +82,6 @@ package tlb_item_pkg;
                 RefillVPN[k*MMU_IDX_W +: MMU_IDX_W]    dist {0:=4, 1:=1, MMU_IDX_W'(9'h155):=1, {MMU_IDX_W{1'b1}}:=4};
             }
         }
-        // VAddr[63:va_bits-1] all equal: the arithmetic shift leaves 0 or -1
         constraint CanonVa
         {
             (Canon && SatpMode == Sv39) -> (($signed(VAddr) >>> 38) inside {0, -1});
@@ -99,11 +92,12 @@ package tlb_item_pkg;
         constraint FlagBias
         {
             foreach (RefillFlags[i]) RefillFlags[i] dist {1:=3, 0:=1};
-            RefillFlags[6] dist {1:=1, 0:=3};       // G
+            RefillFlags[6] dist {1:=1, 0:=3};
             RefillLevel inside {[0:TLB_MAX_LEVEL]};
             RefillLevel dist {0:=3, [1:TLB_MAX_LEVEL]:/3};
         }
 
+        // Formats the item inputs as text.
         virtual function string convert2str();
             return $sformatf("Inputs: rst = %0b | VAddr = %0h | IsFetch = %0b | IsStore = %0b | Mode = %s | Sum = %0b | Mxr = %0b | SatpMode = %s | SatpAsid = %0h | RefillEn = %0b | RefillVPN = %0h | RefillPPN = %0h | RefillLevel = %0d | RefillFlags = %07b | RefillAsid = %0h | FlushEn = %0b | FlushAnyVA = %0b | FlushAnyAsid = %0b | FlushVA = %0h | FlushAsid = %0h
             Outputs: TLBHit = %0b | PAddr = %0h | PageFault = %0b | VAFault = %0b | HitIdx = %0d | HitFlags = %06b | HitLevel = %0d",
@@ -111,7 +105,7 @@ package tlb_item_pkg;
             TLBHit,PAddr,PageFault,VAFault,HitIdx,HitFlags,HitLevel);
         endfunction: convert2str
 
-        // PAddr and PageFault are only defined on a hit; VAFault always
+        // Compares the item fields with another item and returns true when they match.
         virtual function bit do_compare(uvm_object rhs, uvm_comparer comparer);
             tlb_item other;
             bit ok;
@@ -138,6 +132,7 @@ package tlb_item_pkg;
             return ok;
         endfunction:do_compare
 
+        // Copies all item fields from another item.
         virtual function void do_copy (uvm_object rhs);
             tlb_item other;
             if(!$cast(other, rhs)) begin
@@ -161,6 +156,7 @@ package tlb_item_pkg;
             this.FlushMissN = other.FlushMissN;
         endfunction:do_copy
 
+        // Copies only the input fields from another item.
         virtual function void copy_inputs (uvm_object rhs);
             tlb_item other;
             if(!$cast(other, rhs)) begin

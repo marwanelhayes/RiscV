@@ -1,72 +1,43 @@
-// =============================================================================
-// flp_sqrt.sv
-// -----------------------------------------------------------------------------
-// Floating-point square root unit for RISC-V FPU.
-//
-// Responsibilities:
-//   - Perform the IEEE 754 square root, correctly rounded in every rounding
-//     mode (RNE, RTZ, RDN, RUP, RMM)
-//   - Handle special cases: NaN -> canonical NaN, -0/+0 -> itself, negative
-//     -> canonical NaN, +inf -> +inf
-//   - Accept subnormal operands (normalised first)
-//   - Multi-cycle restoring digit recurrence, one result bit per cycle
-//   - Provide busy/done handshake for flow control
-//
-// The integer root of the scaled significand is exact, and its remainder
-// supplies the sticky bit, so a single final rounding gives the IEEE result.
-//
-// Parameters:
-//   - PRECISION: SINGLE (32-bit) or DOUBLE (64-bit)
-//   - WIDTH: Total bit width (32 or 64)
-//   - EXP_BITS: Exponent bits (8 for single, 11 for double)
-//   - FRAC_BITS: Fraction bits (23 for single, 52 for double)
-//   - BIAS: Exponent bias (127 for single, 1023 for double)
-//   - STAGES: Kept for interface compatibility (unused)
-// =============================================================================
 import shared_pkg::*;
 
+// Used by no unit in the current file lists; flp_divsqrt implements division and square root.
 module flp_sqrt
 #(
     parameter flp_t PRECISION   = SINGLE,
-    parameter int   STAGES      = 4,
-    localparam int  WIDTH       = (PRECISION == SINGLE) ? 32 : 64   // FLEN; fixed by PRECISION, not overridable
+    localparam int  WIDTH       = (PRECISION == SINGLE) ? 32 : 64
 )(
-    // ─── Clock and reset ───────────────────────────────────────────────────────
-    input   logic clk,                       // Clock signal
-    input   logic rst,                       // Asynchronous reset
+    input   logic clk,
+    input   logic rst,
 
-    // ─── Control and operand inputs ─────────────────────────────────────────
-    input   logic valid,                     // Operation valid (start)
-    input   logic [WIDTH-1:0] a,             // Input operand (radicand)
-    input   round_mode_t round_mode,         // Rounding mode
+    input   logic valid,
+    input   logic [WIDTH-1:0] a,
+    input   round_mode_t round_mode,
 
-    // ─── Status outputs ─────────────────────────────────────────────────────
-    output  logic busy,                      // Operation in progress
-    output  logic done,                      // Operation complete
-    output  fflags_t Fflags,                 // IEEE exception flags (Unpriv F, fflags)
+    output  logic busy,
+    output  logic done,
+    output  fflags_t Fflags,
 
-    // ─── Result output ─────────────────────────────────────────────────────
-    output  logic [WIDTH-1:0] result         // Floating-point result
+    output  logic [WIDTH-1:0] result
 );
 
 
     localparam int  EXP_BITS    = (PRECISION == SINGLE) ? 8  : 11;
     localparam int  FRAC_BITS   = (PRECISION == SINGLE) ? 23 : 52;
     localparam int  BIAS        = (PRECISION == SINGLE) ? 127: 1023;
-    localparam int SIG_W  = FRAC_BITS + 1;   // significand incl. hidden bit
-    localparam int ROOT_W = SIG_W + 2;   // root bits: significand + guard + 1
-    localparam int RAD_W  = 2 * ROOT_W;   // radicand bits
+    localparam int SIG_W  = FRAC_BITS + 1;
+    localparam int ROOT_W = SIG_W + 2;
+    localparam int RAD_W  = 2 * ROOT_W;
     localparam logic [WIDTH-1:0] CANONICAL_NAN = {1'b0, {EXP_BITS{1'b1}}, 1'b1, {(FRAC_BITS-1){1'b0}}};
 
     flp_sqrt_state_t state_reg, state_next;
     round_mode_t round_mode_reg, round_mode_next;
     logic [WIDTH-1:0] a_reg, a_next;
-    logic [RAD_W-1:0] rad_reg, rad_next;             // radicand, consumed 2 bits per step
-    logic [ROOT_W-1:0] root_reg, root_next;          // partial root
-    logic [ROOT_W+1:0] rem_reg, rem_next;            // partial remainder
+    logic [RAD_W-1:0] rad_reg, rad_next;
+    logic [ROOT_W-1:0] root_reg, root_next;
+    logic [ROOT_W+1:0] rem_reg, rem_next;
     logic [$clog2(ROOT_W+1)-1:0] count_reg, count_next;
-    int unsigned scale_reg, scale_next;              // radicand scale (exponent offset)
-    logic signed [EXP_BITS+1:0] exp_reg, exp_next;   // unbiased exponent of the operand
+    int unsigned scale_reg, scale_next;
+    logic signed [EXP_BITS+1:0] exp_reg, exp_next;
     fflags_t Fflags_reg, Fflags_next;
     logic [WIDTH-1:0] result_reg, result_next;
 
@@ -79,6 +50,7 @@ module flp_sqrt
     logic [SIG_W:0] res_sig;
     logic g, s, up;
 
+    // Classifies an operand as zero, infinity, NaN or subnormal from its exponent and fraction.
     function automatic logic [3:0] classify_value(
         input logic [EXP_BITS-1:0] exp,
         input logic [FRAC_BITS-1:0] frac
@@ -91,6 +63,7 @@ module flp_sqrt
         classify_value = classification;
     endfunction: classify_value
 
+    // Registers the FSM state, operand, rounding mode, root iteration state, flags and result.
     always_ff @(posedge clk or negedge rst)
     begin
         if (!rst)
@@ -123,11 +96,11 @@ module flp_sqrt
         end
     end
 
-    // IEEE 754 fields of the input operand and of the held operand
     logic SignIn;
     logic [EXP_BITS-1:0] ExpIn, ExpA;
     logic [FRAC_BITS-1:0] FracIn, FracA;
 
+    // Splits the input and the operand register into sign, exponent and fraction.
     always_comb
     begin
         SignIn = a[WIDTH-1];
@@ -137,6 +110,7 @@ module flp_sqrt
         FracA  = a_reg[FRAC_BITS-1:0];
     end
 
+    // Computes the next FSM state: special-case results, normalisation, root iteration, rounding and result output.
     always_comb
     begin: comb
         state_next = state_reg;
@@ -167,6 +141,7 @@ module flp_sqrt
         Fflags = Fflags_reg;
         result = result_reg;
 
+        // Steps the square-root FSM through init, idle, normalise, iterate, round and done.
         case (state_reg)
             SQRT_INIT,
             SQRT_IDLE:
@@ -181,21 +156,21 @@ module flp_sqrt
                     state_next = SQRT_DONE;
                     if (class_in[2])
                     begin
-                        result_next = CANONICAL_NAN;             // sqrt(NaN), Unpriv §20.3
-                        Fflags_next.NV = !FracIn[FRAC_BITS-1];   // NV only for a signaling NaN (Unpriv §20.2)
+                        result_next = CANONICAL_NAN;
+                        Fflags_next.NV = !FracIn[FRAC_BITS-1];
                     end
                     else if (class_in[0])
                     begin
-                        result_next = a;                         // sqrt(+-0) = +-0, exact
+                        result_next = a;
                     end
                     else if (SignIn)
                     begin
-                        result_next = CANONICAL_NAN;             // negative non-zero operand (Unpriv §20.2)
+                        result_next = CANONICAL_NAN;
                         Fflags_next.NV = 1'b1;
                     end
                     else if (class_in[1])
                     begin
-                        result_next = a;                         // sqrt(+inf) = +inf, exact
+                        result_next = a;
                     end
                     else
                     begin
@@ -204,9 +179,6 @@ module flp_sqrt
                 end
             end
 
-            // Normalise the significand and scale it so that the scaled
-            // exponent is even: value = sig * 2^(exp - FRAC_BITS) and the
-            // radicand is sig << scale with (exp - FRAC_BITS - scale) even.
             SQRT_NORM:
             begin
                 if (ExpA == '0)
@@ -239,7 +211,6 @@ module flp_sqrt
                 state_next = SQRT_ITER;
             end
 
-            // One root bit per cycle (restoring recurrence)
             SQRT_ITER:
             begin
                 rem_next = {rem_reg[ROOT_W-1:0], rad_reg[RAD_W-1 -: 2]};
@@ -259,8 +230,6 @@ module flp_sqrt
                     state_next = SQRT_ROUND;
             end
 
-            // root = floor(sqrt(radicand)); its top bit is ROOT_W-1 or ROOT_W-2.
-            // sqrt(value) = root * 2^((exp - FRAC_BITS - scale) / 2).
             SQRT_ROUND:
             begin
                 res_exp = (exp_reg - FRAC_BITS - $signed(scale_reg)) / 2;
@@ -278,11 +247,12 @@ module flp_sqrt
                     s = (rem_reg != 0);
                     res_exp = res_exp + (ROOT_W - 2);
                 end
+                // Rounds the root significand up for the rounding mode from the guard and sticky bits.
                 case (round_mode_reg)
-                    RTZ, RDN: up = 1'b0;                          // result is positive
+                    RTZ, RDN: up = 1'b0;
                     RUP:      up = g | s;
                     RMM:      up = g;
-                    default:  up = g & (s | res_sig[0]);          // RNE
+                    default:  up = g & (s | res_sig[0]);
                 endcase
                 res_sig = res_sig + up;
                 if (res_sig[SIG_W])
@@ -291,8 +261,6 @@ module flp_sqrt
                     res_exp = res_exp + 1;
                 end
                 result_next = {1'b0, EXP_BITS'(res_exp + BIAS), res_sig[FRAC_BITS-1:0]};
-                // The root of a finite positive value is always a normal number well inside the
-                // exponent range, so OF and UF cannot occur; NX when the root was inexact.
                 Fflags_next = '0;
                 Fflags_next.NX = g | s;
                 state_next = SQRT_DONE;

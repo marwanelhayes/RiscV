@@ -15,9 +15,12 @@
 # link_soc.ld at 0x8000_0000, finisher-terminated; contract in Verification/Soc/README.md):
 #   binary1.txt, program_info.txt, and uart.expect / uart.rx copied from <name>.expect / <name>.rx
 #
+# --image <bin> writes one program directory, <dir> itself, from a raw binary at 0x8000_0000 (a system
+# image): binary1.txt, program_info.txt and image.hex (one XLEN-bit word per line, the +IMAGE file).
+#
 # Usage:
 #   python3 build_tests.py --xlen 32 --out <dir> [--riscv-tests <path>]
-#                          [--suites ui um ua uf uc mi si | --fence-i | --soc [DIR]]
+#                          [--suites ui um ua uf ud uc mi si | --fence-i | --soc [DIR]]
 # Prints one line per test: "<name> <dir>" when built, "SKIP <name> <reason>"
 # when it does not link (too large for the memories).
 # =============================================================================
@@ -36,6 +39,17 @@ COMPLIANCE = os.path.join(REPO, "Verification", "Core", "Compliance")   # link.l
 PREFIX = "riscv64-unknown-elf-"
 MEM_BYTES = 131072                  # 2**FINAL_ADDR_WIDTH
 SOC_TESTS = os.path.join(REPO, "Verification", "Soc", "tests")      # soc_test.h, link_soc.ld, *.S
+
+SOC_DRAM_BYTES = 1 << 26            # 2**SOC_DRAM_LOG2
+
+
+def write_words(path, image, word, fmt):
+    """One little-endian <word>-byte word of image per line, formatted with fmt (032b: $readmemb, 08x: $readmemh)."""
+    with open(path, "w") as f:
+        for i in range(0, len(image), 1 << 16):
+            chunk = image[i:i + (1 << 16)]
+            f.write("".join(f"{int.from_bytes(chunk[j:j + word], 'little'):{fmt}}\n" for j in range(0, len(chunk), word)))
+
 
 def suite_tests(isa_dir, suite):
     """Test names of one suite, from its Makefrag (<suite>_sc_tests)."""
@@ -77,12 +91,8 @@ def build(isa_dir, env_dir, name, source, xlen, out_dir, virt=False, rvc=False):
     word = xlen // 8
     image += bytes(-len(image) % word)
 
-    with open(os.path.join(tdir, "binary1.txt"), "w") as f:
-        for i in range(0, len(image), 4):
-            f.write(f"{int.from_bytes(image[i:i + 4], 'little'):032b}\n")
-    with open(os.path.join(tdir, "dmem.hex"), "w") as f:
-        for i in range(0, len(image), word):
-            f.write(f"{int.from_bytes(image[i:i + word], 'little'):0{2 * word}x}\n")
+    write_words(os.path.join(tdir, "binary1.txt"), image, 4, "032b")
+    write_words(os.path.join(tdir, "dmem.hex"), image, word, f"0{2 * word}x")
     with open(os.path.join(tdir, "program_info.txt"), "w") as f:
         f.write(f"{len(image) // 4}\n")
 
@@ -110,9 +120,7 @@ def build_soc(name, source, xlen, out_dir):
     subprocess.run([PREFIX + "objcopy", "-O", "binary", elf, elf + ".bin"], check=True)
     image = open(elf + ".bin", "rb").read()
     image += bytes(-len(image) % 4)
-    with open(os.path.join(tdir, "binary1.txt"), "w") as f:
-        for i in range(0, len(image), 4):
-            f.write(f"{int.from_bytes(image[i:i + 4], 'little'):032b}\n")
+    write_words(os.path.join(tdir, "binary1.txt"), image, 4, "032b")
     with open(os.path.join(tdir, "program_info.txt"), "w") as f:
         f.write(f"{len(image) // 4}\n")
     for ext, copy in ((".expect", "uart.expect"), (".rx", "uart.rx")):
@@ -121,16 +129,35 @@ def build_soc(name, source, xlen, out_dir):
     return tdir, None
 
 
+def build_image(binary, xlen, out_dir):
+    """A raw binary loaded at 0x8000_0000 (a system image) as a SoC program directory:
+    binary1.txt and program_info.txt as build_soc, plus image.hex = the DRAM image for +IMAGE
+    (one XLEN-bit little-endian word per line, $readmemh)."""
+    image = open(binary, "rb").read()
+    assert len(image) <= SOC_DRAM_BYTES, f"{binary}: {len(image)} bytes do not fit the {SOC_DRAM_BYTES}-byte DRAM"
+    image += bytes(-len(image) % (xlen // 8))
+    os.makedirs(out_dir, exist_ok=True)
+    write_words(os.path.join(out_dir, "binary1.txt"), image, 4, "032b")
+    write_words(os.path.join(out_dir, "image.hex"), image, xlen // 8, f"0{xlen // 4}x")
+    with open(os.path.join(out_dir, "program_info.txt"), "w") as f:
+        f.write(f"{len(image) // 4}\n")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--xlen", type=int, choices=(32, 64), required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--riscv-tests", default=os.path.join(REPO, "ThirdParty", "riscv-tests"))
+    ap.add_argument("--riscv-tests", default=os.environ.get("RISCV_TESTS", os.path.join(REPO, "ThirdParty", "riscv-tests")))
     selection = ap.add_mutually_exclusive_group()
-    selection.add_argument("--suites", nargs="+", default=["ui", "um", "ua", "uf", "uc", "mi", "si"])
+    selection.add_argument("--suites", nargs="+", default=["ui", "um", "ua", "uf", "ud", "uc", "mi", "si"])
     selection.add_argument("--fence-i", action="store_true", help="build only the two FENCE.I tests")
     selection.add_argument("--soc", nargs="?", const=SOC_TESTS, help="build the SoC directed tests (*.S in DIR)")
+    selection.add_argument("--image", help="raw binary loaded at 0x8000_0000: write it to --out as one SoC program directory")
     args = ap.parse_args()
+
+    if args.image:
+        build_image(args.image, args.xlen, args.out)
+        return
 
     if args.soc:
         for source in sorted(glob.glob(os.path.join(args.soc, "*.S"))):
@@ -160,7 +187,7 @@ def main():
         suite = f"rv{args.xlen}{s}"
         names = ["fence_i"] if args.fence_i else suite_tests(isa_dir, suite)
         tests.extend((f"{suite}-p-{name}", os.path.join(isa_dir, suite, name + ".S")) for name in names)
-        if virt and s in ("ui", "um", "ua", "uf", "uc"):
+        if virt and s in ("ui", "um", "ua", "uf", "ud", "uc"):
             tests.extend((f"{suite}-v-{name}", os.path.join(isa_dir, suite, name + ".S")) for name in names)
         if s == "ui":
             tests.append((f"{suite}-p-fence_i_smc", os.path.join(COMPLIANCE, "fence_i_smc.S")))
@@ -173,6 +200,7 @@ def main():
             tests.append((f"{suite}-p-priv_pmp", os.path.join(COMPLIANCE, "priv_pmp.S")))
             tests.append((f"{suite}-p-priv_vm", os.path.join(COMPLIANCE, "priv_vm.S")))
             tests.append((f"{suite}-p-priv_sstc", os.path.join(COMPLIANCE, "priv_sstc.S")))
+            tests.append((f"{suite}-p-priv_counters", os.path.join(COMPLIANCE, "priv_counters.S")))
             tests.append((f"{suite}-p-f_state", os.path.join(COMPLIANCE, "f_state.S")))
 
     for name, source in tests:

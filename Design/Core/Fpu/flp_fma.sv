@@ -1,66 +1,27 @@
-// =============================================================================
-// flp_fma.sv
-// -----------------------------------------------------------------------------
-// Fused multiply-add for the RISC-V F extension: one rounding of
-//     (-1)^NegProduct * A * B  +  (-1)^NegAddend * C
-//
-// Spec (RISC-V Unprivileged ISA, F extension chapter):
-//   - 20.2  Floating-Point Control and Status Register (rounding modes, accrued flags NV/DZ/OF/UF/NX)
-//   - 20.3  NaN Generation and Propagation (canonical NaN, invalid operation)
-//   - 20.4  Subnormal Arithmetic (tininess detected after rounding)
-//   - 20.6  Single-Precision Floating-Point Computational Instructions (FMADD/FMSUB/FNMSUB/FNMADD,
-//           FADD/FSUB/FMUL; infinity times zero is invalid even with a quiet NaN addend)
-//   - IEEE 754 6.3: an exact zero sum of opposite signs is +0, or -0 when rounding down
-//
-// Operations (FADD = fma(A, ONE, B), FSUB = fma(A, ONE, B) with NegAddend, FMUL = fma(A, B, -) with NoAddend):
-//   FMADD   NegProduct=0 NegAddend=0 NoAddend=0     A*B + C
-//   FMSUB   NegProduct=0 NegAddend=1 NoAddend=0     A*B - C
-//   FNMSUB  NegProduct=1 NegAddend=0 NoAddend=0    -A*B + C
-//   FNMADD  NegProduct=1 NegAddend=1 NoAddend=0    -A*B - C
-//   FMUL    NoAddend=1                              A*B (C ignored, the sign is the product's own)
-//
-// Datapath: the exact product (2*(FRAC_BITS+1) bits) and the addend are placed in one
-// 3*(FRAC_BITS+1)+3 bit window; the operand that is far smaller is shifted right and its lost
-// bits are OR-ed into bit 0 (sticky). Add or subtract, count leading zeros, normalize (stopping
-// at the minimum exponent), then round once. Tininess uses its own rounding with unbounded exponent.
-//
-// Timing: valid starts an operation (accepted while busy and done are low). One state per step, every
-// intermediate value registered:
-//   SPLIT  unpack, classify, special-case decision, product exponent
-//   MUL    exact significand product from booth_multiplier_seq, spread over STAGES cycles
-//   ALIGN  align the addend to the product, add or subtract (registers the sum and its sign)
-//   NORM   count leading zeros, normalize, round once, pack Result and Fflags
-//   DONE   done is high for one cycle; Result/Fflags hold until the next operation
-//
-// Parameters:
-//   - PRECISION: SINGLE (32-bit) or DOUBLE (64-bit)
-//   - STAGES: cycles of the iterative multiplier (default 4); total latency is STAGES + 6
-// =============================================================================
 import shared_pkg::*;
 
+// Instantiated in risc_fpu as fma_unit.
 module flp_fma
 #(
     parameter flp_t PRECISION   = SINGLE,
     parameter int   STAGES      = 4,
-    localparam int  WIDTH       = (PRECISION == SINGLE) ? 32 : 64   // FLEN; fixed by PRECISION, not overridable
+    localparam int  WIDTH       = (PRECISION == SINGLE) ? 32 : 64
 )(
-    // ─── Clock and reset ───────────────────────────────────────────────────────
-    input  logic clk,                       // Clock signal
-    input  logic rst,                       // Asynchronous active-low reset
+    input  logic clk,
+    input  logic rst,
 
-    // ─── Operand inputs ───────────────────────────────────────────────────────
-    input  logic valid,                     // Operation valid (start)
-    input  logic [WIDTH-1:0] InA,           // Multiplicand
-    input  logic [WIDTH-1:0] InB,           // Multiplier
-    input  logic [WIDTH-1:0] InC,           // Addend
-    input  logic NegProduct,                // Negate the product (FNMSUB, FNMADD)
-    input  logic NegAddend,                 // Negate the addend (FMSUB, FNMADD, FSUB)
-    input  logic NoAddend,                  // Ignore C (FMUL)
-    input  round_mode_t RoundMode,          // Static rounding mode (RNE, RTZ, RDN, RUP, RMM)
+    input  logic valid,
+    input  logic [WIDTH-1:0] InA,
+    input  logic [WIDTH-1:0] InB,
+    input  logic [WIDTH-1:0] InC,
+    input  logic NegProduct,
+    input  logic NegAddend,
+    input  logic NoAddend,
+    input  logic Narrow,
+    input  round_mode_t RoundMode,
 
-    // ─── Status outputs ───────────────────────────────────────────────────
-    output logic busy,                      // Operation in progress
-    output logic done,                      // Operation complete (one cycle)
+    output logic busy,
+    output logic done,
     output logic [WIDTH-1:0] Result,
     output fflags_t Fflags
 );
@@ -68,11 +29,11 @@ module flp_fma
     localparam int EXP_BITS   = (PRECISION == SINGLE) ? 8  : 11;
     localparam int FRAC_BITS  = (PRECISION == SINGLE) ? 23 : 52;
     localparam int BIAS       = (PRECISION == SINGLE) ? 127: 1023;
-    localparam int MANT_BITS  = FRAC_BITS + 1;                  // significand with hidden bit
+    localparam int MANT_BITS  = FRAC_BITS + 1;
     localparam int PROD_BITS  = 2 * MANT_BITS;
-    localparam int PROD_LSB   = MANT_BITS + 2;                  // window index of the product LSB
-    localparam int SUM_BITS   = 3 * MANT_BITS + 3;              // product + addend window with carry bit
-    localparam int TOP_BIAS   = SUM_BITS - 1 - (2 * FRAC_BITS) - PROD_LSB;   // biased exponent of window MSB = base + TOP_BIAS
+    localparam int PROD_LSB   = MANT_BITS + 2;
+    localparam int SUM_BITS   = 3 * MANT_BITS + 3;
+    localparam int TOP_BIAS   = SUM_BITS - 1 - (2 * FRAC_BITS) - PROD_LSB;
     localparam int EXP_MAX    = (2 ** EXP_BITS) - 1;
 
     typedef enum logic [2:0]
@@ -85,7 +46,6 @@ module flp_fma
         DONE_FMA  = 3'b101
     } fma_state_t;
 
-    // ─── Registers ─────────────────────────────────────────────────────────────
     fma_state_t state_reg, state_next;
     logic [WIDTH-1:0] A_reg, A_next;
     logic [WIDTH-1:0] B_reg, B_next;
@@ -94,7 +54,6 @@ module flp_fma
     logic NegAddend_reg, NegAddend_next;
     logic NoAddend_reg, NoAddend_next;
     round_mode_t RoundMode_reg, RoundMode_next;
-    // SPLIT results
     logic [MANT_BITS-1:0] MantA_reg, MantA_next;
     logic [MANT_BITS-1:0] MantB_reg, MantB_next;
     logic [MANT_BITS-1:0] MantC_reg, MantC_next;
@@ -107,14 +66,13 @@ module flp_fma
     logic ResIsInf_reg, ResIsInf_next;
     logic ResInfSign_reg, ResInfSign_next;
     logic BoothStart_reg, BoothStart_next;
-    // ALIGN results
     logic [SUM_BITS-1:0] SumMag_reg, SumMag_next;
     logic SignSum_reg, SignSum_next;
     int BaseExp_reg, BaseExp_next;
-    // NORM results
     logic [WIDTH-1:0] Result_reg, Result_next;
     fflags_t Fflags_reg, Fflags_next;
 
+    // Registers the FSM state, operands, operation flags, rounding mode, unpacked mantissas and the intermediate sum fields.
     always_ff @(posedge clk or negedge rst)
     begin
         if (!rst)
@@ -175,8 +133,7 @@ module flp_fma
         end
     end
 
-    // ─── Functions ─────────────────────────────────────────────────────────────
-    // Right shift by n >= 0; every bit shifted out is OR-ed into bit 0.
+    // Shifts right by Amount and ORs every discarded bit into bit zero as a sticky jam.
     function automatic logic [SUM_BITS-1:0] ShiftJam
     (
         input logic [SUM_BITS-1:0] x,
@@ -200,7 +157,7 @@ module flp_fma
         ShiftJam = shifted;
     endfunction: ShiftJam
 
-    // Increment decision of a rounding mode (Unpriv 20.2) for a magnitude with LSB lsb, round bit rb, sticky st.
+    // Increment decision of a rounding mode for a magnitude with LSB lsb, round bit rb, sticky st.
     function automatic logic RoundUp
     (
         input logic lsb,
@@ -209,16 +166,16 @@ module flp_fma
         input logic negative,
         input round_mode_t mode
     );
+        // Selects the round-up condition of the rounding mode from the round, sticky and sign bits.
         case (mode)
             RTZ:     RoundUp = 1'b0;
             RDN:     RoundUp = (rb | st) & negative;
             RUP:     RoundUp = (rb | st) & !negative;
             RMM:     RoundUp = rb;
-            default: RoundUp = rb & (st | lsb);     // RNE
+            default: RoundUp = rb & (st | lsb);
         endcase
     endfunction: RoundUp
 
-    // ─── Operand fields ────────────────────────────────────────────────────────
     logic SignA, SignB, SignC;
     logic [EXP_BITS-1:0] ExpA, ExpB, ExpC;
     logic [FRAC_BITS-1:0] FracA, FracB, FracC;
@@ -227,9 +184,10 @@ module flp_fma
     logic AIsInf, BIsInf, CIsInf;
     logic AIsZero, BIsZero;
     logic [MANT_BITS-1:0] MantA, MantB, MantC;
-    int EffExpA, EffExpB, EffExpC;          // biased exponent; subnormals use 1
-    logic SignP, SignAdd;                   // effective product and addend signs
+    int EffExpA, EffExpB, EffExpC;
+    logic SignP, SignAdd;
 
+    // Splits the operand registers into sign, exponent and fraction and zeroes the addend when there is none.
     always_comb
     begin: unpack
         SignA = A_reg[WIDTH-1];
@@ -286,7 +244,6 @@ module flp_fma
         end
     end: unpack
 
-    // ─── Special cases (Unpriv 20.3, 20.6) ─────────────────────────────────────
     logic InfTimesZero;
     logic ProdIsInf;
     logic InfMinusInf;
@@ -295,6 +252,7 @@ module flp_fma
     logic ResIsInf;
     logic ResInfSign;
 
+    // Detects NaN, infinity and invalid-operation results of the fused operation.
     always_comb
     begin: special
         InfTimesZero = (AIsInf && BIsZero) || (AIsZero && BIsInf);
@@ -310,17 +268,16 @@ module flp_fma
         end
     end: special
 
-    // ─── ALIGN: exact product (from the Booth multiplier), alignment, add / subtract ───
     logic BoothDone;
-    logic BoothBusy;                        // the state machine waits on BoothDone; busy is not needed
-    logic unused_bits;
     logic [PROD_BITS-1:0] Product;
     logic [SUM_BITS-1:0] ProdWin, AddWin;
     logic [SUM_BITS-1:0] SumMag;
     logic SignSum;
+    logic SubOp, Neg;
+    logic [SUM_BITS:0] SumExt;
     logic ProdIsZero;
-    int ProdExp;                            // biased exponent of the product (value Product * 2^(ProdExp-BIAS-2*FRAC_BITS))
-    int BaseExp;                            // ProdExp-equivalent exponent of the window origin
+    int ProdExp;
+    int BaseExp;
     int AlignShift;
 
     booth_multiplier_seq #(.FRAC_BITS(FRAC_BITS), .STAGES(STAGES)) MantMul
@@ -330,29 +287,24 @@ module flp_fma
         .start(BoothStart_reg),
         .mant_a(MantA_reg),
         .mant_b(MantB_reg),
-        .busy(BoothBusy),
         .done(BoothDone),
         .product(Product)
     );
 
-    always_comb
-    begin
-        unused_bits = ^{BoothBusy};
-    end
-
+    // Computes the product exponent, with the minimum exponent for a zero product.
     always_comb
     begin: product_exp
         ProdIsZero = AIsZero || BIsZero;
         ProdExp = EffExpA + EffExpB - BIAS;
         if (ProdIsZero)
         begin
-            ProdExp = 1 - BIAS;             // lowest exponent: the addend is never shifted away
+            ProdExp = 1 - BIAS;
         end
     end: product_exp
 
+    // Aligns the product and the addend by the exponent difference with sticky jam, then adds or subtracts them.
     always_comb
     begin: align
-        // Addend LSB sits AlignShift product-LSB positions above the product LSB.
         AlignShift = EffExpC_reg - ProdExp_reg + FRAC_BITS;
         ProdWin = SUM_BITS'(Product) << PROD_LSB;
         AddWin  = SUM_BITS'(MantC_reg) << (PROD_LSB + MANT_BITS);
@@ -367,23 +319,23 @@ module flp_fma
             AddWin = ShiftJam(AddWin, MANT_BITS - AlignShift);
         end
 
-        SumMag = ProdWin + AddWin;
-        SignSum = SignP_reg;
-        if (SignP_reg != SignAdd_reg)
+        SubOp = (SignP_reg != SignAdd_reg);
+        SumExt = {1'b0, ProdWin} + {1'b0, AddWin ^ {SUM_BITS{SubOp}}} + (SUM_BITS+1)'(SubOp);
+        Neg = 1'b0;
+        if (SubOp)
         begin
-            if (ProdWin >= AddWin)
-            begin
-                SumMag = ProdWin - AddWin;
-            end
-            else
-            begin
-                SumMag = AddWin - ProdWin;
-                SignSum = SignAdd_reg;
-            end
+            Neg = ~SumExt[SUM_BITS];
+        end
+
+        SumMag = SumExt[SUM_BITS-1:0];
+        SignSum = SignP_reg;
+        if (Neg)
+        begin
+            SumMag = -SumExt[SUM_BITS-1:0];
+            SignSum = SignAdd_reg;
         end
     end: align
 
-    // ─── NORM: normalize ───────────────────────────────────────────────────────
     logic [$clog2(SUM_BITS)-1:0] Lz;
     logic SumIsZero;
 
@@ -395,10 +347,11 @@ module flp_fma
     );
 
     logic [SUM_BITS-1:0] Norm;
-    int ExpTop;                             // biased exponent if the window MSB were the leading one
-    int NormShift;                          // left shift, negative = right shift (subnormal result)
-    int ExpNorm;                            // biased exponent of Norm's MSB, never below 1
+    int ExpTop;
+    int NormShift;
+    int ExpNorm;
 
+    // Normalises the sum by its leading-zero count, limited by the exponent so that subnormals stay denormalised.
     always_comb
     begin: normalize
         ExpTop = BaseExp_reg + TOP_BIAS;
@@ -418,7 +371,6 @@ module flp_fma
         end
     end: normalize
 
-    // ─── Round, pack, flags ────────────────────────────────────────────────────
     logic [MANT_BITS-1:0] Mant;
     logic RoundBit, Sticky;
     logic [MANT_BITS-1:0] MantAlt;
@@ -431,6 +383,7 @@ module flp_fma
     logic [WIDTH-1:0] ResultCalc;
     fflags_t FflagsCalc;
 
+    // Rounds the normalised sum and detects inexact, underflow and overflow.
     always_comb
     begin: round_pack
         Mant        = Norm[SUM_BITS-1 -: MANT_BITS];
@@ -440,10 +393,9 @@ module flp_fma
         RoundBitAlt = Norm[SUM_BITS-2-MANT_BITS];
         StickyAlt   = |Norm[SUM_BITS-3-MANT_BITS:0];
 
-        Up      = RoundUp(Mant[0], RoundBit, Sticky, SignSum_reg, RoundMode_reg);
+        Up      = !Narrow && RoundUp(Mant[0], RoundBit, Sticky, SignSum_reg, RoundMode_reg);
         UpAlt   = RoundUp(MantAlt[0], RoundBitAlt, StickyAlt, SignSum_reg, RoundMode_reg);
         Inexact = RoundBit | Sticky;
-        // Unpriv 20.4: tiny if the result rounded with unbounded exponent is still below the minimum normal
         Tiny    = !Norm[SUM_BITS-1] && !((&MantAlt) && UpAlt);
 
         Quot   = {1'b0, Mant} + (MANT_BITS+1)'(Up);
@@ -454,6 +406,7 @@ module flp_fma
             ExpOut = ExpNorm + 1;
         end
 
+        // Selects overflow to infinity or to the largest finite value for the rounding mode.
         case (RoundMode_reg)
             RTZ:     ToInf = 1'b0;
             RDN:     ToInf = SignSum_reg;
@@ -473,7 +426,7 @@ module flp_fma
         FflagsCalc.UF = Tiny && Inexact;
         if (!Quot[FRAC_BITS])
         begin
-            ResultCalc = {SignSum_reg, {EXP_BITS{1'b0}}, Quot[FRAC_BITS-1:0]};     // subnormal or zero
+            ResultCalc = {SignSum_reg, {EXP_BITS{1'b0}}, Quot[FRAC_BITS-1:0]};
         end
         else if (ExpOut >= EXP_MAX)
         begin
@@ -491,7 +444,7 @@ module flp_fma
 
         if (ResIsNan_reg)
         begin
-            ResultCalc = {1'b0, {EXP_BITS{1'b1}}, 1'b1, {(FRAC_BITS-1){1'b0}}};    // canonical NaN
+            ResultCalc = {1'b0, {EXP_BITS{1'b1}}, 1'b1, {(FRAC_BITS-1){1'b0}}};
             FflagsCalc = '0;
             FflagsCalc.NV = Invalid_reg;
         end
@@ -507,7 +460,7 @@ module flp_fma
         end
     end: round_pack
 
-    // ─── Control ───────────────────────────────────────────────────────────────
+    // Computes the next FSM state and register inputs of the fused multiply-add sequence.
     always_comb
     begin: control
         state_next = state_reg;
@@ -541,6 +494,7 @@ module flp_fma
         Result = Result_reg;
         Fflags = Fflags_reg;
 
+        // Steps the FSM through idle, split, multiply, align, normalise and done.
         case (state_reg)
             IDLE_FMA:
             begin

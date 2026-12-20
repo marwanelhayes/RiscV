@@ -1,24 +1,16 @@
-// =============================================================================
-// csr_item_pkg.sv
-// -----------------------------------------------------------------------------
-// CSR sequence item package for UVM verification.
-//
-// Stimulus covers every implemented CSR, a few unknown addresses (illegal),
-// all six CSR operations, synchronous exceptions, MRET, WFI and the interrupt
-// lines, with Commit (the M instruction advances) mostly high. MTime is a
-// new random 64-bit value every cycle. MRET with the reset MPP (U) enters
-// U-mode; any trap returns to M, so both modes are exercised.
-// =============================================================================
+// Used by csr_agent_pkg, csr_driver_pkg, csr_monitor_pkg, csr_predictor_pkg, csr_scoreboard_pkg, csr_seq_pkg, csr_subscriber_pkg and csr_interface.
 package csr_item_pkg;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
     import shared_pkg::*;
 
+    // Used by csr_seq, csr_driver, csr_monitor and csr_predictor as the transaction type.
     class csr_item extends uvm_sequence_item;
 
         `uvm_object_utils(csr_item)
 
+        // Constructs the CSR item with the given name.
         function new (string name = "csr_item");
             super.new(name);
         endfunction: new
@@ -27,7 +19,7 @@ package csr_item_pkg;
         rand csr_t                         CsrOperation;
         rand gpr_t                         Rs;
         rand logic                         ExcValid;
-        rand logic [4:0]                   ExcCause;   // Raw stimulus includes the legacy cause-10 test
+        rand logic [4:0]                   ExcCause;
         rand logic                         mret;
         rand logic                         sret;
         rand logic [FINAL_DATA_WIDTH-1:0]  PC;
@@ -37,10 +29,10 @@ package csr_item_pkg;
         rand logic                         Commit;
         rand logic                         Wfi;
         rand logic                         SfenceVma;
-        rand logic [MMU_ASID_W-1:0]        SfenceAsid;   // SFENCE.VMA rs2 value (ASID bits)
-        rand logic                         FpRegWrite;    // the M instruction writes an FPR (FLW, FP result)
-        rand logic [4:0]                   FpFlagsRaw;    // flags the M instruction raised, fflags bit order
-        fflags_t                           FpFlags;       // FpFlagsRaw as the port type (post_randomize)
+        rand logic [MMU_ASID_W-1:0]        SfenceAsid;
+        rand logic                         FpRegWrite;
+        rand logic [4:0]                   FpFlagsRaw;
+        fflags_t                           FpFlags;
         rand logic [63:0]                  MTime;
         rand logic                         TimerInterrupt;
         rand logic                         ExternalInterrupt;
@@ -62,7 +54,7 @@ package csr_item_pkg;
         logic [MMU_PPN_W-1:0]              SatpPpn;
         logic                              MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid;
 
-        bit chk_csrout = 1;     // CsrOut is predictable (not a cycle-counter read)
+        bit chk_csrout = 1;
 
         constraint LowResetProb { rst dist {0:=5,1:=400}; }
         constraint CommitProb   { Commit dist {0:=15,1:=85}; }
@@ -71,8 +63,6 @@ package csr_item_pkg;
             if(CsrAccess)
                 CsrOperation inside {csrrw,csrrs,csrrc,csrrwi,csrrsi,csrrci};
         }
-        // One instruction is either a CSR access, an MRET, an SRET, a WFI, an SFENCE.VMA
-        // or an FP instruction (FPR write and/or flags; it may also trap, which commits neither)
         constraint DirectedTraffic
         {
             ExcValid dist {0 := 80, 1 := 20};
@@ -101,8 +91,6 @@ package csr_item_pkg;
                 sepc := 4, scause := 4, stval := 4, sip := 4, satp := 3, medelegh := 1, pmpcfg0 := 3, pmpaddr0 := 3
             };
         }
-        // MTime and the stimecmp write value (B7 Sstc): common edge values so that time lands below, on and above
-        // stimecmp, in the high word and across the RV32 halves, as well as anywhere in the 64-bit range
         constraint MTimeEdges
         {
             MTime dist {64'h0 := 2, 64'h1 := 2, 64'h0000_0000_FFFF_FFFF := 2, 64'h0000_0001_0000_0000 := 2,
@@ -114,9 +102,6 @@ package csr_item_pkg;
                 CsrIn dist {'0 := 2, FINAL_DATA_WIDTH'(1) := 2, FINAL_DATA_WIDTH'(32'hFFFF_FFFF) := 2, '1 := 2,
                             [0:{FINAL_DATA_WIDTH{1'b1}}] :/ 8};
         }
-        // A rand enum only takes its named values, so CSR numbers csr_index_t
-        // does not name (mhpm*, mcountinhibit, unknown, S/H-level) are drawn
-        // as raw numbers and cast in post_randomize.
         rand bit          raw_csr;
         rand logic [11:0] raw_index;
         constraint RawCsr
@@ -129,6 +114,7 @@ package csr_item_pkg;
                 12'h3A4 := 1, 12'h3AE := 1, 12'h3C0 := 1, 12'h3EF := 1, 12'h747 := 1, 12'h757 := 1
             };
         }
+        // Derives CsrIndex and FpFlags from their raw fields and applies the SFENCE zeroing.
         function void post_randomize();
             if(raw_csr)
                 CsrIndex = csr_index_t'(raw_index);
@@ -142,11 +128,7 @@ package csr_item_pkg;
             SoftwareInterrupt dist {0:=8,1:=1};
             SExternalInterrupt dist {0:=8,1:=1};
         }
-        // With IALIGN = 16 only bit 0 of an instruction address is always zero
-        // (Priv §3.1.14); bit 1 is meaningful and may be written to mepc/sepc.
         constraint Alignment { PC[0] == 1'b0; }
-        // satp write value (B5.4): every legal MODE, unsupported MODEs and the all-ones / zero ASID all
-        // occur, and the MODE repeats often enough for the same-MODE write (no flush) to be hit
         constraint SatpWrite
         {
             if(CsrAccess && CsrIndex == satp)
@@ -163,9 +145,8 @@ package csr_item_pkg;
                 }
             }
         }
-        // SFENCE.VMA operands: rs1 value zero (all addresses) and rs2 ASID bits zero (all ASIDs) both occur.
-        // CsrIn is otherwise free here because an instruction is either a CSR access or an SFENCE.VMA.
         rand bit SfenceZeroVa, SfenceZeroAsid;
+        // Zeroes the SFENCE operands selected by the zero-VA and zero-ASID bits.
         function void post_randomize_sfence();
             if(SfenceVma && SfenceZeroVa)
                 CsrIn = '0;
@@ -173,6 +154,7 @@ package csr_item_pkg;
                 SfenceAsid = '0;
         endfunction
 
+        // Formats the input and output fields of the item as a string.
         virtual function string convert2str();
             return $sformatf("\tInputs: rst = %0d | Commit = %0d | CsrOp = %s | Rs = %s | ExcValid = %0d | ExcCause = %0d | mret = %0d | PC = %0h | Addr = %0h | CsrAccess = %0d | CsrIn = %0h | Wfi = %0d | MTime = %0h | TI = %0d | EI = %0d | SI = %0d | CsrIdx = %s
             Outputs: CsrOutPC = %0h | CsrOut = %0h | TrapIsSet = %0d | TrapTaken = %0d | InterruptPending = %0d | RoundingMode = %s | PrivMode = %s | WfiStall = %0d | FsOff = %0d",
@@ -180,6 +162,7 @@ package csr_item_pkg;
             CsrOutPC,CsrOut,TrapIsSet,TrapTaken,InterruptPending,RoundingMode.name(),PrivMode.name(),WfiStall,FsOff);
         endfunction: convert2str
 
+        // Compares two 64-bit values, reports a mismatch, and returns the result.
         function bit chk(string name, logic [63:0] act, logic [63:0] exp);
             if(act !== exp)
             begin
@@ -189,7 +172,7 @@ package csr_item_pkg;
             return 1'b1;
         endfunction:chk
 
-        // this = actual, rhs = expected
+        // Compares this item (actual) against rhs (expected) field by field.
         virtual function bit do_compare(uvm_object rhs, uvm_comparer comparer);
             csr_item e;
             bit ok;
@@ -203,7 +186,7 @@ package csr_item_pkg;
             ok &= chk("InterruptPending", InterruptPending, e.InterruptPending);
             ok &= chk("RoundingMode", RoundingMode, e.RoundingMode);
             ok &= chk("PrivMode", PrivMode, e.PrivMode) & chk("WfiStall", WfiStall, e.WfiStall);
-            ok &= chk("FsOff", FsOff, e.FsOff);                 // mstatus.FS = Off (Priv §3.1.6.7)
+            ok &= chk("FsOff", FsOff, e.FsOff);
             ok &= chk("DataMode", DataMode, e.DataMode);
             ok &= chk("TLBFlush", TLBFlush, e.TLBFlush);
             ok &= chk("TLBFlushAnyVA", TLBFlushAnyVA, e.TLBFlushAnyVA) & chk("TLBFlushAnyAsid", TLBFlushAnyAsid, e.TLBFlushAnyAsid);
@@ -216,6 +199,7 @@ package csr_item_pkg;
             return ok;
         endfunction:do_compare
 
+        // Copies all fields of rhs into this item.
         virtual function void do_copy (uvm_object rhs);
             csr_item o;
             if(!$cast(o, rhs))
@@ -246,6 +230,7 @@ package csr_item_pkg;
             this.chk_csrout = o.chk_csrout;
         endfunction:do_copy
 
+        // Copies the input fields of rhs into this item.
         virtual function void copy_inputs (uvm_object rhs);
             csr_item o;
             if(!$cast(o, rhs))

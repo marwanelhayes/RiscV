@@ -1,24 +1,23 @@
-// =============================================================================
-// mem_reg_block_pkg.sv
-// -----------------------------------------------------------------------------
-// UVM RAL model of the data memory used by mem_top (backdoor only).
-// =============================================================================
+// Used by mem_env_pkg and mem_ral_checker_pkg.
 package mem_reg_block_pkg;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
     import shared_pkg::*;
 
+    // Instantiated in mem_env as reg_block.
     class mem_reg_block extends uvm_reg_block;
         `uvm_object_utils(mem_reg_block)
 
-        localparam int DEPTH = 2**(FINAL_ADDR_WIDTH - $clog2(FINAL_DATA_WIDTH/8));   // one entry per XLEN word, as risc_data_memory
+        localparam int DEPTH = 2**(FINAL_ADDR_WIDTH - $clog2(FINAL_DATA_WIDTH/8));
         uvm_mem data_memory;
 
+        // Constructs the register block with the given name.
         function new(string name = "mem_reg_block");
             super.new(name, UVM_NO_COVERAGE);
         endfunction
 
+        // Creates the default map and data memory, and sets the HDL root path.
         virtual function void build();
             configure(null);
             default_map = create_map("default_map", 0, FINAL_DATA_WIDTH/8,

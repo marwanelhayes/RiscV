@@ -1,15 +1,4 @@
-// =============================================================================
-// execute_item_pkg.sv
-// -----------------------------------------------------------------------------
-// Execute stage sequence item package for UVM verification.
-//
-// Stimulus is drawn per instruction kind, and the EX control fields of each
-// kind follow the decode contract (which the Decode env checks against the
-// ISA), so the execute stage is exercised the way decode can drive it. The
-// data fields are random with a bias toward aligned addresses and the
-// arithmetic corner values. Compare masks (chk_*) on the expected item drop
-// fields whose value is not architecturally defined (e.g. a counter read).
-// =============================================================================
+// Used by execute_agent_pkg, execute_driver_pkg, execute_monitor_pkg, execute_predictor_pkg, execute_scoreboard_pkg, execute_seq_pkg, execute_subscriber_pkg and execute_interface.
 package execute_item_pkg;
 
     import uvm_pkg::*;
@@ -17,12 +6,14 @@ package execute_item_pkg;
     import shared_pkg::*;
 
     typedef enum {K_BUBBLE, K_ALU, K_ALUI, K_W, K_WI, K_LOAD, K_STORE, K_BRANCH, K_JAL, K_JALR,
-                  K_LUI, K_AUIPC, K_CSR, K_ECALL, K_EBREAK, K_MRET, K_SRET, K_ILLEGAL, K_NOP, K_FP, K_WFI, K_SFENCE, K_AMO, K_FLW, K_FSW} ex_kind_t;
+                  K_LUI, K_AUIPC, K_CSR, K_ECALL, K_EBREAK, K_MRET, K_SRET, K_ILLEGAL, K_NOP, K_FP, K_WFI, K_SFENCE, K_AMO, K_FLW, K_FSW, K_FLD, K_FSD} ex_kind_t;
 
+    // Used by execute_agent_pkg, execute_driver_pkg, execute_monitor_pkg, execute_predictor_pkg, execute_scoreboard_pkg, execute_seq_pkg, execute_subscriber_pkg and execute_interface.
     class execute_item extends uvm_sequence_item;
 
         `uvm_object_utils(execute_item)
 
+        // Constructs the execute_item object with its name.
         function new (string name = "execute_item");
             super.new(name);
         endfunction: new
@@ -64,8 +55,8 @@ package execute_item_pkg;
         rand logic                                EbreakE;
         rand logic                                FetchExcE;
         rand exc_cause_t                          FetchExcCauseE;
-        rand logic                                FetchExcHiE;   // fetch fault hit the second parcel
-        rand logic                                IsCompressedE; // instruction is 16 bits long
+        rand logic                                FetchExcHiE;
+        rand logic                                IsCompressedE;
         rand logic                                DataExcM;
         rand exc_cause_t                          DataExcCauseM;
         rand logic [FINAL_DATA_WIDTH-1:0]          DataTvalM;
@@ -74,6 +65,7 @@ package execute_item_pkg;
         rand logic [FINAL_FLP_WIDTH-1:0]          RD1FE;
         rand logic [FINAL_FLP_WIDTH-1:0]          RD2FE;
         rand fpu_operation_t                      FPUControlE;
+        rand flp_t                                FmtE;
         rand round_mode_t                         RoundModeE;
         rand logic                                FPURegWriteE;
         rand logic                                FPUValidE;
@@ -121,6 +113,7 @@ package execute_item_pkg;
         logic                                     FsOff;
         logic [2:0]                               Frm;
         logic [FINAL_FLP_WIDTH-1:0]               FPUOutM;
+        logic [FINAL_FLP_WIDTH-1:0]               FpStoreDataM;
         logic                                     FPURegWriteM;
         move_operation_t                          MoveOperationM;
         logic                                     FPUBusyE;
@@ -132,26 +125,16 @@ package execute_item_pkg;
         logic [MMU_VPN_W-1:0]                     TLBFlushVPN;
         logic                                     MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid;
 
-        // ── Compare masks (set by the predictor on the expected item) ───────
-        bit chk_flush_op = 1; // TLBFlushVPN / TLBFlushAsid are defined (an SFENCE.VMA is in M)
-        bit chk_csrout = 1;   // CsrOutM is predictable (not a cycle-counter read)
+        bit chk_flush_op = 1;
+        bit chk_csrout = 1;
 
         localparam bit IS_RV64 = (FINAL_DATA_WIDTH == 64);
 
-        // A WFI with no enabled interrupt (mie = 0) holds EX forever, so the
-        // predictor publishes whether a wake source is enabled; WFI is only
-        // drawn then (the generator rule: enable a wake source before WFI).
-        // ponytail: one-cycle-old model state; a CSR write to mie between draw
-        // and retire can still park EX until the next random reset.
         static bit wfi_can_wake = 0;
 
-        // FS Off makes decode flag every F opcode illegal (Priv §3.1.6.7), so no legal FP, FLW or FSW
-        // reaches EX while FS is Off; the predictor publishes the model's FS state like wfi_can_wake.
         static bit fs_off = 0;
 
         constraint LowResetProb { rst dist {0:=2, 1:=1000}; }
-        // A fetch fault reaches EX as a NOP carrying the fault; a data fault of the M instruction is
-        // a load or store access fault (a free input here: the memory stage is not part of this env)
         constraint AccessFaults
         {
             FetchExcE dist {0:=1, 1:=1};
@@ -173,41 +156,39 @@ package execute_item_pkg;
         {
             kind dist {K_BUBBLE := 5, K_ALU := 14, K_ALUI := 10, K_W := 5, K_WI := 4, K_LOAD := 9,
                        K_STORE := 9, K_BRANCH := 10, K_JAL := 4, K_JALR := 5, K_LUI := 3, K_AUIPC := 3,
-                       K_CSR := 9, K_ECALL := 2, K_EBREAK := 1, K_MRET := 3, K_SRET := 2, K_ILLEGAL := 1, K_NOP := 3, K_FP := 8, K_WFI := 2, K_SFENCE := 4, K_AMO := 4, K_FLW := 5, K_FSW := 5};
+                       K_CSR := 9, K_ECALL := 2, K_EBREAK := 1, K_MRET := 3, K_SRET := 2, K_ILLEGAL := 1, K_NOP := 3, K_FP := 8, K_WFI := 2, K_SFENCE := 4, K_AMO := 4, K_FLW := 5, K_FSW := 5, K_FLD := 5, K_FSD := 5};
             !IS_RV64 -> !(kind inside {K_W, K_WI});
             !wfi_can_wake -> (kind != K_WFI);
-            fs_off -> !(kind inside {K_FP, K_FLW, K_FSW});
+            fs_off -> !(kind inside {K_FP, K_FLW, K_FSW, K_FLD, K_FSD});
         }
         constraint Forwarding
         {
-            ForwardAE inside {3'b000, 3'b001, 3'b010};       // RF, WB, MEM (hazard_unit codes)
+            ForwardAE inside {3'b000, 3'b001, 3'b010};
             ForwardBE inside {3'b000, 3'b001, 3'b010};
             ForwardFloatingAE inside {2'b00, 2'b01, 2'b10};
             ForwardFloatingBE inside {2'b00, 2'b01, 2'b10};
             ForwardFloatingCE inside {2'b00, 2'b01, 2'b10};
         }
-        // Data addresses: aligned dominates, misaligned ones still occur. A plain load or
-        // store succeeds misaligned in main memory (Unpriv §2.6); LR/SC/AMO* take an
-        // access fault when misaligned (Unpriv §13.2, §13.4).
-        // With IALIGN = 16 an instruction address is only halfword aligned, so
-        // PCPlus4E bit 1 is free; a taken target with bit 1 set is legal.
         constraint Alignment
         {
             RD1E[2:0] dist {3'b000 := 80, [3'b001:3'b111] := 20};
             SignImmE[2:0] dist {3'b000 := 80, [3'b001:3'b111] := 20};
-            PCPlus4E[0] == 1'b0;                             // next sequential PC: any even value (PC + 2 or PC + 4)
+            PCPlus4E[0] == 1'b0;
             PCBranchE[0] == 1'b0;
-            PCBranchE[1] dist {1'b0 := 90, 1'b1 := 10};      // legal taken target with IALIGN = 16 (Unpriv §27.1)
+            PCBranchE[1] dist {1'b0 := 90, 1'b1 := 10};
         }
-        // Half of the atomic and plain-memory draws are shaped misaligned, so the atomic
-        // access faults and the successful split of a plain access are both covered.
         rand bit MisalignedBias;
-        constraint MisalignedBiasProb { MisalignedBias dist {0 := 1, 1 := 1}; }
+        rand bit FpDwordHalf;
+        constraint MisalignedBiasProb { MisalignedBias dist {0 := 1, 1 := 1}; FpDwordHalf dist {0 := 1, 1 := 1}; }
         constraint MisalignedAddress
         {
             (kind == K_AMO && MisalignedBias) -> (ForwardAE == 3'b000) && (RD1E[2:0] != 0);
             (kind inside {K_LOAD, K_STORE} && MisalignedBias) ->
                 (ForwardAE == 3'b000) && (RD1E[2:0] == 0) && (SignImmE[2:0] != 0);
+            (kind inside {K_FLD, K_FSD} && MisalignedBias) ->
+                (ForwardAE == 3'b000) && (RD1E[2:0] == 0) && (IS_RV64 ? (SignImmE[2:0] != 0) : (SignImmE[1:0] != 0));
+            (kind inside {K_FLD, K_FSD} && !MisalignedBias && FpDwordHalf) ->
+                (ForwardAE == 3'b000) && (RD1E[2:0] == 0) && (SignImmE[2:0] == 3'b100);
         }
         constraint Csr
         {
@@ -216,17 +197,11 @@ package execute_item_pkg;
                               cycle, instret, cycleh, instreth, mvendorid, marchid, mimpid, mhartid,
                               mcounteren, menvcfg, menvcfgh, time_csr, timeh_csr, satp, senvcfg, sstatus};
             CsrOperationE inside {csrrw, csrrs, csrrc, csrrwi, csrrsi, csrrci};
-            // frm keeps a legal rounding mode (decode flags a dynamic rm under frm 101-111 illegal, so it never reaches EX):
-            // frm is written only by csrrwi of 0..4; fcsr only by the immediate forms (uimm < 32 never reaches frm = bits 7:5,
-            // csrrwi clears it); both are read with csrrs / csrrc of x0.
             (CsrAccessE && (CsrIndexE == frm))  -> ((CsrOperationE inside {csrrs, csrrc}) && (Rs1E == zero)) ||
                                                     ((CsrOperationE == csrrwi) && (Rs1E inside {zero, ra, sp, gp, tp}));
             (CsrAccessE && (CsrIndexE == fcsr)) -> ((CsrOperationE inside {csrrs, csrrc}) && (Rs1E == zero)) ||
                                                     (CsrOperationE inside {csrrwi, csrrsi, csrrci});
         }
-        // A rand enum only takes its named values, so CSR numbers csr_index_t
-        // does not name (mhpm*, mcountinhibit, unknown, S/H-level) are drawn
-        // as raw numbers and cast in post_randomize.
         rand bit          raw_csr;
         rand logic [11:0] raw_index;
         constraint RawCsr
@@ -234,12 +209,10 @@ package execute_item_pkg;
             raw_csr dist {0:=88, 1:=12};
             raw_index inside {12'hB03, 12'hB1F, 12'h323, 12'h320, 12'h7C0, 12'h180, 12'h100, 12'h200};
         }
-        // B5.4 operands: SFENCE.VMA with rs1 value zero (any address) and rs2 ASID bits zero (any ASID), and
-        // satp writes with every legal / unsupported MODE and an all-ones / zero ASID. Set after randomize
-        // (forwarding off, so RD1E / RD2E are the operand values the CSR file and the flush bundle see).
         rand bit          sf_zero_va, sf_zero_asid, satp_shape;
         rand int unsigned satp_mode_pick, satp_asid_pick;
         constraint OperandPicks { satp_mode_pick < 100; satp_asid_pick < 100; }
+        // Derives the dependent fields after randomization.
         function void post_randomize();
             logic [3:0] md;
             logic [63:0] v64;
@@ -247,7 +220,6 @@ package execute_item_pkg;
                 CsrIndexE = csr_index_t'(raw_index);
             if(kind == K_SFENCE)
             begin
-                // an operand is shaped only with forwarding off; otherwise it keeps its random forwarding
                 if(sf_zero_va)
                 begin
                     ForwardAE = 3'b000;
@@ -265,7 +237,6 @@ package execute_item_pkg;
                 v64 = 64'(RD1E);
                 if(IS_RV64)
                 begin
-                    // 48 %: a legal MODE (Bare, Sv39, Sv48, Sv57), 24 %: 1..7, 28 %: 11..15
                     md = (satp_mode_pick < 48) ? ((satp_mode_pick % 4 == 0) ? 4'd0 : (satp_mode_pick % 4 == 1) ? 4'd8 : (satp_mode_pick % 4 == 2) ? 4'd9 : 4'd10) :
                          (satp_mode_pick < 72) ? 4'(1 + satp_mode_pick % 7) : 4'(11 + satp_mode_pick % 5);
                     v64[63:60] = md;
@@ -285,7 +256,6 @@ package execute_item_pkg;
                 RD1E = FINAL_DATA_WIDTH'(v64);
             end
         endfunction
-        // EX controls per kind, as the decoder produces them
         constraint Controls
         {
             ValidE == (kind != K_BUBBLE);
@@ -294,11 +264,10 @@ package execute_item_pkg;
             JalrE    == (kind == K_JALR);
             AuipcE   == (kind == K_AUIPC);
             WordOpE  == (kind inside {K_W, K_WI});
-            // LR only reads, SC only writes, AMO* read and write (opcode_decoder AMO)
-            MemReadE == ((kind inside {K_LOAD, K_FLW}) || ((kind == K_AMO) && (AmoOpE != AMO_SC)));
-            MemWriteE == ((kind inside {K_STORE, K_FSW}) || ((kind == K_AMO) && (AmoOpE != AMO_LR)));
-            FpLoadE  == (kind == K_FLW);
-            FpStoreE == (kind == K_FSW);
+            MemReadE == ((kind inside {K_LOAD, K_FLW, K_FLD}) || ((kind == K_AMO) && (AmoOpE != AMO_SC)));
+            MemWriteE == ((kind inside {K_STORE, K_FSW, K_FSD}) || ((kind == K_AMO) && (AmoOpE != AMO_LR)));
+            FpLoadE  == (kind inside {K_FLW, K_FLD});
+            FpStoreE == (kind inside {K_FSW, K_FSD});
             AmoE == (kind == K_AMO);
             (kind != K_AMO) -> (AmoOpE == AMO_ADD);
             CsrAccessE == (kind == K_CSR);
@@ -312,13 +281,14 @@ package execute_item_pkg;
             FPUValidE == (kind == K_FP);
             RegWriteE == ((kind inside {K_ALU, K_ALUI, K_W, K_WI, K_LOAD, K_JAL, K_JALR, K_LUI, K_AUIPC, K_CSR, K_AMO}) ||
                           ((kind == K_FP) && (MoveOperationE == FPUToReg)));
-            FPURegWriteE == (((kind == K_FP) && (MoveOperationE != FPUToReg)) || (kind == K_FLW));
-            ALUSrcE == (kind inside {K_ALUI, K_WI, K_LOAD, K_STORE, K_JAL, K_JALR, K_LUI, K_AUIPC, K_AMO, K_FLW, K_FSW});
-            SelectorE == ((kind inside {K_LOAD, K_AMO, K_FLW}) ? MemToReg : (kind inside {K_JAL, K_JALR}) ? PCToReg :
+            FPURegWriteE == (((kind == K_FP) && (MoveOperationE != FPUToReg)) || (kind inside {K_FLW, K_FLD}));
+            ALUSrcE == (kind inside {K_ALUI, K_WI, K_LOAD, K_STORE, K_JAL, K_JALR, K_LUI, K_AUIPC, K_AMO, K_FLW, K_FSW, K_FLD, K_FSD});
+            SelectorE == ((kind inside {K_LOAD, K_AMO, K_FLW, K_FLD}) ? MemToReg : (kind inside {K_JAL, K_JALR}) ? PCToReg :
                           (kind == K_CSR) ? CSRToReg : ALUToReg);
             (kind inside {K_LOAD, K_STORE, K_JAL, K_JALR, K_LUI, K_AUIPC, K_BUBBLE, K_NOP,
-                          K_CSR, K_ECALL, K_EBREAK, K_MRET, K_SRET, K_ILLEGAL, K_FP, K_WFI, K_SFENCE, K_AMO, K_FLW, K_FSW}) -> ALUControlE == ADD;
-            (kind inside {K_FLW, K_FSW}) -> (funct3E == 3'b010);          // FLW / FSW: width W only (Unpriv §20.5)
+                          K_CSR, K_ECALL, K_EBREAK, K_MRET, K_SRET, K_ILLEGAL, K_FP, K_WFI, K_SFENCE, K_AMO, K_FLW, K_FSW, K_FLD, K_FSD}) -> ALUControlE == ADD;
+            (kind inside {K_FLW, K_FSW}) -> (funct3E == 3'b010);
+            (kind inside {K_FLD, K_FSD}) -> (funct3E == 3'b011);
             (kind == K_BRANCH) -> (ALUControlE == ((funct3E[2:1] == 2'b11) ? SLTU : SUB));
             (kind == K_BRANCH) -> !(funct3E inside {3'b010, 3'b011});
             (kind == K_LOAD)   -> (funct3E inside {3'b000, 3'b001, 3'b010, 3'b100, 3'b101}) ||
@@ -332,17 +302,32 @@ package execute_item_pkg;
             (kind == K_BUBBLE) -> (RdE == zero) && (Rs1E == zero);
             (kind != K_FP)     -> (FPUControlE == NOOPERATION) && (MoveOperationE == FPUToFPU);
             (kind == K_FP)     -> (FPUControlE != NOOPERATION);
-            // the four FMAs carry the only rs3 path: a third of the FP draws, so each one meets every ForwardFloatingCE source
-            (kind == K_FP)     -> (FPUControlE dist {[FMADD_S:FNMADD_S] :/ 30, [FADD_S:FMV_S_X] :/ 60, [FCVT_L_S:FCVT_S_LU] :/ 10});
-            // FCVT.L/LU exist only at XLEN 64 (Unpriv §20.7)
+            (kind == K_FP)     -> (FPUControlE dist {[FMADD_S:FNMADD_S] :/ 30, [FADD_S:FMV_S_X] :/ 60, [FCVT_L_S:FCVT_S_LU] :/ 10, [FCVT_S_D:FCVT_D_S] :/ 8});
             (kind == K_FP) && !IS_RV64 -> !(FPUControlE inside {FCVT_L_S, FCVT_LU_S, FCVT_S_L, FCVT_S_LU});
             (kind == K_FP) && (FPUControlE inside {FCVT_W_S, FCVT_WU_S, FCVT_L_S, FCVT_LU_S, FMV_X_S, FEQ_S, FLT_S, FLE_S, FCLASS_S}) -> MoveOperationE == FPUToReg;
             (kind == K_FP) && (FPUControlE inside {FCVT_S_W, FCVT_S_WU, FCVT_S_L, FCVT_S_LU, FMV_S_X}) -> MoveOperationE == RegToFPU;
             (kind == K_FP) && !(FPUControlE inside {FCVT_W_S, FCVT_WU_S, FCVT_L_S, FCVT_LU_S, FMV_X_S, FEQ_S, FLT_S, FLE_S, FCLASS_S,
                                                     FCVT_S_W, FCVT_S_WU, FCVT_S_L, FCVT_S_LU, FMV_S_X}) -> MoveOperationE == FPUToFPU;
             RoundModeE inside {RNE, RTZ, RDN, RUP, RMM, DYN};
+            (kind == K_FP) -> (FmtE dist {SINGLE := 1, DOUBLE := 1});
+            (kind == K_FP) && (FPUControlE == FCVT_S_D) -> (FmtE == SINGLE);
+            (kind == K_FP) && (FPUControlE == FCVT_D_S) -> (FmtE == DOUBLE);
+            (kind == K_FP) && !IS_RV64 && (FPUControlE inside {FMV_X_S, FMV_S_X}) -> (FmtE == SINGLE);
+        }
+        rand bit BoxA, BoxB, BoxC, BoxW;
+        constraint NaNBoxing
+        {
+            BoxA dist {1 := 3, 0 := 1};
+            BoxB dist {1 := 3, 0 := 1};
+            BoxC dist {1 := 3, 0 := 1};
+            BoxW dist {1 := 3, 0 := 1};
+            BoxA -> (RD1FE[63:32] == 32'hFFFF_FFFF);
+            BoxB -> (RD2FE[63:32] == 32'hFFFF_FFFF);
+            BoxC -> (RD3FE[63:32] == 32'hFFFF_FFFF);
+            BoxW -> (FPUOutW[63:32] == 32'hFFFF_FFFF);
         }
 
+        // Formats the item inputs and outputs as a printable string.
         virtual function string convert2str();
             return $sformatf("Inputs: rst=%0d kind=%s ValidE=%0d StallE=%0d StallM=%0d FlushM=%0d ALU=%s W=%0d A=%0h B=%0h Imm=%0h FwdA=%0d FwdB=%0d f3=%0d PC+4=%0h C=%0d Hi=%0d PCBr=%0h Br=%0d J=%0d Jalr=%0d Csr=%0d %s %s Rs1=%s FP=%s Mv=%s
             Outputs: WfiStallE=%0d ValidM=%0d ALUOutM=%0h WriteDataM=%0h RdM=%s RegWriteM=%0d C=%0d MemR/W=%0d/%0d PCSrcE=%0d PCTargetE=%0h TrapIsSet=%0d CsrOutPC=%0h CsrOutM=%0h FPUOutM=%0h FPURegWriteM=%0d RdFM=%s Done=%0d FpFlagsM=%0b FpLoadM=%0d FsOff=%0d Frm=%0d",
@@ -353,6 +338,7 @@ package execute_item_pkg;
             CsrOutM, FPUOutM, FPURegWriteM, RdFM.name(), FPUDoneE, FpFlagsM, FpLoadM, FsOff, Frm);
         endfunction:convert2str
 
+        // Compares one field against its expected value and reports a mismatch, returning 1 on a match.
         function bit chk(string name, logic [63:0] act, logic [63:0] exp);
             if(act !== exp)
             begin
@@ -372,7 +358,6 @@ package execute_item_pkg;
                 return 1'b0;
             end
             ok = super.do_compare(rhs, comparer);
-            // EX and M combinational outputs
             ok &= chk("PCSrcE", PCSrcE, e.PCSrcE) & chk("TrapIsSet", TrapIsSet, e.TrapIsSet);
             ok &= chk("TrapTakenM", TrapTakenM, e.TrapTakenM) & chk("TrapPendingM", TrapPendingM, e.TrapPendingM);
             ok &= chk("SerializeM", SerializeM, e.SerializeM);
@@ -383,38 +368,39 @@ package execute_item_pkg;
                 ok &= chk("TLBFlushVPN", TLBFlushVPN, e.TLBFlushVPN) & chk("TLBFlushAsid", TLBFlushAsid, e.TLBFlushAsid);
             ok &= chk("SatpMode", SatpMode, e.SatpMode) & chk("SatpAsid", SatpAsid, e.SatpAsid) & chk("SatpPpn", SatpPpn, e.SatpPpn);
             ok &= chk("MStatusSUM", MStatusSUM, e.MStatusSUM) & chk("MStatusMXR", MStatusMXR, e.MStatusMXR);
-            ok &= chk("FsOff", FsOff, e.FsOff) & chk("Frm", Frm, e.Frm);       // fcsr.frm, mstatus.FS = Off
+            ok &= chk("FsOff", FsOff, e.FsOff) & chk("Frm", Frm, e.Frm);
             if(e.PCSrcE)
                 ok &= chk("PCTargetE", PCTargetE, e.PCTargetE);
             if(e.TrapIsSet)
                 ok &= chk("CsrOutPC", CsrOutPC, e.CsrOutPC);
-            // EX/MEM register
             ok &= chk("ValidM", ValidM, e.ValidM) & chk("RegWriteM", RegWriteM, e.RegWriteM);
             ok &= chk("IsCompressedM", IsCompressedM, e.IsCompressedM);
             ok &= chk("MemWriteM", MemWriteM, e.MemWriteM) & chk("MemReadM", MemReadM, e.MemReadM);
             ok &= chk("AmoM", AmoM, e.AmoM);
             ok &= chk("AmoOpM", AmoOpM, e.AmoOpM);
             ok &= chk("FPURegWriteM", FPURegWriteM, e.FPURegWriteM);
-            ok &= chk("FpLoadM", FpLoadM, e.FpLoadM) & chk("FpFlagsM", FpFlagsM, e.FpFlagsM);   // flags of the FP op in M, else 0
+            ok &= chk("FpLoadM", FpLoadM, e.FpLoadM) & chk("FpFlagsM", FpFlagsM, e.FpFlagsM);
             if(e.ValidM)
             begin
                 ok &= chk("RdM", RdM, e.RdM) & chk("SelectorM", SelectorM, e.SelectorM);
                 ok &= chk("funct3M", funct3M, e.funct3M) & chk("PCPlus4M", PCPlus4M, e.PCPlus4M);
-                // ALU result of ALU/FP->int instructions, address of loads/stores
                 if((e.RegWriteM && (e.SelectorM == ALUToReg)) || e.MemReadM || e.MemWriteM)
                     ok &= chk("ALUOutM", ALUOutM, e.ALUOutM);
                 if(e.MemWriteM)
                     ok &= chk("WriteDataM", WriteDataM, e.WriteDataM);
+                if(e.MemWriteM && e.FpStoreE)
+                    ok &= chk("FpStoreDataM", FpStoreDataM, e.FpStoreDataM);
                 if((e.SelectorM == CSRToReg) && e.chk_csrout)
                     ok &= chk("CsrOutM", CsrOutM, e.CsrOutM);
                 if(e.FPURegWriteM)
                     ok &= chk("RdFM", RdFM, e.RdFM);
-                if(e.FPURegWriteM && !e.FpLoadM)          // an FLW result comes from memory, not the FPU
+                if(e.FPURegWriteM && !e.FpLoadM)
                     ok &= chk("FPUOutM", FPUOutM, e.FPUOutM);
             end
             return ok;
         endfunction:do_compare
 
+        // Copies all fields from another execute_item.
         virtual function void do_copy (uvm_object rhs);
             execute_item o;
             if(!$cast(o, rhs))
@@ -465,6 +451,7 @@ package execute_item_pkg;
             this.FsOff = o.FsOff;
             this.Frm = o.Frm;
             this.FPUOutM = o.FPUOutM;
+            this.FpStoreDataM = o.FpStoreDataM;
             this.FPURegWriteM = o.FPURegWriteM;
             this.MoveOperationM = o.MoveOperationM;
             this.FPUBusyE = o.FPUBusyE;
@@ -473,6 +460,7 @@ package execute_item_pkg;
             this.chk_csrout = o.chk_csrout;
         endfunction:do_copy
 
+        // Copies only the input fields from another execute_item.
         virtual function void copy_inputs (uvm_object rhs);
             execute_item o;
             if(!$cast(o, rhs))
@@ -527,6 +515,7 @@ package execute_item_pkg;
             this.RD1FE = o.RD1FE;
             this.RD2FE = o.RD2FE;
             this.FPUControlE = o.FPUControlE;
+            this.FmtE = o.FmtE;
             this.RoundModeE = o.RoundModeE;
             this.FPURegWriteE = o.FPURegWriteE;
             this.FPUValidE = o.FPUValidE;

@@ -1,49 +1,4 @@
-// =============================================================================
-// fetch_predictor_pkg.sv
-// -----------------------------------------------------------------------------
-// Reference model (predictor) for the fetch stage.
-//
-// Implements the emit-before-update sequential reference model so its output
-// transaction is sampled in lockstep with the registered DUT IF/ID outputs.
-//
-// Flow:
-//   1. Listen on the monitor analysis port (subscriber pattern).
-//   2. Publish the previous-cycle register contents on exp_port (this matches
-//      what the monitor sampled this cycle from the DUT).
-//   3. Advance the internal shadow register from the current inputs gated by
-//      CacheHitF (cache refill freezes IF/ID just like the design).
-//
-// The instruction memory image is loaded from the program directory
-// (tb_base_pkg::program_file), the same file the TB instruction memory loads.
-//
-// Translation: an ITLB model (8 entries, round robin, a flush
-// drops a coincident refill) is filled from the walker's refill inputs. Entries carry
-// page level, ASID and G; a hit needs G or an equal ASID and a VPN match below the
-// entry's level; superpages keep the low VPN bits in the PA (Priv §12.3.2 step 10).
-// SFENCE.VMA flushes per Priv §12.2.1: the VA part and the ASID part must both select
-// an entry, an ASID flush never removes a G entry. On RV64 a non-canonical PC
-// (bits 63:va_bits-1 not all equal, Priv §12.4) is a page fault that beats every other
-// check and never asks for a walk. ITLBMissF, the physical fetch address and the page
-// fault (vm_ref_pkg::pte_check) are exact. A held walk fault (FaultI) beats the TLB,
-// and a page fault beats the PMP/RAM check of the physical address.
-//
-// Parcels (Unpriv §1.5, §27.1, IALIGN = 16): every access reads the 4-byte
-// grain holding the access address. Bits [1:0] of the parcel at PC decide the
-// length: 11 = 32 bits, else 16 bits (expanded with rvc_ref_pkg::rvc_expand).
-// A 32-bit instruction at PC[1] = 1 straddles two grains. A parcel buffer
-// keeps the upper parcel of the last accessed grain and its address: it fills
-// on an access that hits the cache without a fault when IF/ID advances or the
-// access is a split fill, and it is cleared by a redirect (FlushD) and reset.
-//   - buffer holds the parcel at PC (low half of a 32-bit instruction): one
-//     access at PC + 2 completes it; a fault on it is reported at PC + 2
-//   - buffer miss: the first access at PC fills the buffer and CacheHitF is
-//     low for that cycle (the pipeline holds), the next access completes it
-// A faulting fetch carries no instruction: its length is taken as 4 so that
-// the instruction address is recoverable from PCPlus4D (IsCompressedD = 0).
-// The cache and the walker are not modelled: CacheHitRawF (cache view) and
-// FenceIM say whether the access ran. The length is known only once a parcel
-// is read (a hit): any other cycle is a 4-byte step, and the PC holds anyway.
-// =============================================================================
+// Used by fetch_env_pkg.
 package fetch_predictor_pkg;
 
     import uvm_pkg::*;
@@ -55,7 +10,7 @@ package fetch_predictor_pkg;
     import rvc_ref_pkg::rvc_expand;
     import fetch_item_pkg::*;
 
-    localparam int ITLB_ENTRIES = 8;        // matches the ITLB's ENTRIES
+    localparam int ITLB_ENTRIES = 8;
 
     typedef struct
     {
@@ -64,46 +19,44 @@ package fetch_predictor_pkg;
         bit [MMU_ASID_W-1:0] asid;
         bit [MMU_VPN_W-1:0]  vpn;
         bit [MMU_PPN_W-1:0]  ppn;
-        bit [5:0]            flags;         // {D, A, U, X, W, R}
+        bit [5:0]            flags;
     } page_t;
 
+    // Used by fetch_env_pkg.
     class fetch_predictor extends base_predictor #(fetch_item);
 
         `uvm_component_utils(fetch_predictor)
 
         riscv_iss pmp_ref = new();
 
+        // Constructs the fetch_predictor component with its name and parent.
         function new (string name = "fetch_predictor", uvm_component parent = null);
             super.new(name,parent);
         endfunction:new
 
         fetch_item shadow_inputs,exp_clone ,exp;
 
-        // Reference memory image (binary1.txt of the program directory)
-        // One entry per 32-bit instruction (the image format), at any XLEN
         localparam int DEPTH = (2**(FINAL_ADDR_WIDTH-2));
-        localparam logic [INSTR_WIDTH-1:0] NOP = 32'h00_00_00_13;   // ADDI x0, x0, 0
+        localparam logic [INSTR_WIDTH-1:0] NOP = 32'h00_00_00_13;
         logic [INSTR_WIDTH-1:0] memory [DEPTH];
 
-        // Shadow IF/ID register (advanced one cycle behind the emit)
         logic [FINAL_DATA_WIDTH-1:0] q_PCPlus4D;
         logic [INSTR_WIDTH-1:0]      q_InstructionD;
         logic                        q_ValidD;
-        logic                        q_FetchExcD;     // instruction page or access fault
+        logic                        q_FetchExcD;
         exc_cause_t                  q_FetchExcCauseD;
         logic                        q_IsCompressedD;
         logic                        q_FetchExcHiD;
 
-        // Parcel buffer model
         bit                          buf_valid;
         logic [15:0]                 buf_parcel;
-        logic [FINAL_DATA_WIDTH-1:0] buf_pc;         // address of the buffered parcel
+        logic [FINAL_DATA_WIDTH-1:0] buf_pc;
 
-        // ITLB model
         page_t itlb [ITLB_ENTRIES];
         bit    itlb_valid [ITLB_ENTRIES];
         int    itlb_ptr;
 
+        // Creates the expected fetch item and clears the instruction memory.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             exp = fetch_item::type_id::create("exp");
@@ -120,6 +73,7 @@ package fetch_predictor_pkg;
             itlb_clear();
         endfunction:build_phase
 
+        // Invalidates all ITLB entries and resets the replacement pointer.
         function void itlb_clear ();
             foreach (itlb_valid[i])
                 itlb_valid[i] = 0;
@@ -135,6 +89,7 @@ package fetch_predictor_pkg;
             return m;
         endfunction:low_bits
 
+        // Returns whether a page's VPN covers the lookup VPN at its level.
         function bit vpn_covers (page_t p, bit [MMU_VPN_W-1:0] v);
             return ((p.vpn ^ v) & ~low_bits(p.level)) == '0;
         endfunction:vpn_covers
@@ -153,7 +108,7 @@ package fetch_predictor_pkg;
             return 0;
         endfunction:itlb_lookup
 
-        // Priv §12.4: VA[63:va_bits-1] must all equal bit va_bits-1; only RV64 can break it
+        // VA[63:va_bits-1] must all equal bit va_bits-1; only RV64 can break it.
         function bit non_canonical (fetch_item t, logic [FINAL_DATA_WIDTH-1:0] va);
             int top;
             if (FINAL_DATA_WIDTH == 32 || t.SatpMode == Bare)
@@ -165,7 +120,7 @@ package fetch_predictor_pkg;
             return 0;
         endfunction:non_canonical
 
-        // Unpriv §1.5: 16-bit parcel at a physical address (the image holds 32-bit words, little endian)
+        // 16-bit parcel at a physical address (the image holds 32-bit words, little endian).
         function logic [15:0] parcel_at (logic [63:0] pa);
             logic [INSTR_WIDTH-1:0] word;
             word = memory[pa[FINAL_ADDR_WIDTH-1:2]];
@@ -174,7 +129,7 @@ package fetch_predictor_pkg;
             return word[15:0];
         endfunction:parcel_at
 
-        // Priv §12.2.1: the entry is removed when both the VA and the ASID part select it
+        // The entry is removed when both the VA and the ASID part select it.
         function void itlb_flush (fetch_item t);
             foreach (itlb[i])
                 if (itlb_valid[i] && (t.TLBFlushAnyVA || vpn_covers(itlb[i], t.TLBFlushVPN)) &&
@@ -182,8 +137,7 @@ package fetch_predictor_pkg;
                     itlb_valid[i] = 0;
         endfunction:itlb_flush
 
-        // On the full core the program can change. Capture the instruction
-        // AXI refill beats so a cached copy stays usable until its next refill.
+        // Runs the predictor, capturing the instruction at each fetch because the program can change on the full core.
         virtual task run_phase(uvm_phase phase);
             virtual axi_interface #(FINAL_DATA_WIDTH, FINAL_ADDR_WIDTH, CACHE_AXI_SIZE) bus;
             logic [FINAL_ADDR_WIDTH-1:0] addr;
@@ -202,7 +156,6 @@ package fetch_predictor_pkg;
         endtask
 
         // Reset the shadow on a fresh reset assertion so post-reset cycles
-        // do not inherit stale state.
         virtual task reset_phase (uvm_phase phase);
             super.reset_phase(phase);
             q_PCPlus4D     = '0;
@@ -216,7 +169,7 @@ package fetch_predictor_pkg;
             itlb_clear();
         endtask:reset_phase
 
-        // ── Emit-before-update reference model ───────────────────────────────
+        // Emits the expected item for t and then updates the reference model.
         virtual function void write (fetch_item t);
             bit          translate, hit, page, exc, vafault;
             bit          raw, high, comp, split, read, fill;
@@ -228,16 +181,13 @@ package fetch_predictor_pkg;
 
             if(!t.rst)
             begin
-                itlb_clear();                 // async reset clears every Valid
-                buf_valid = 1'b0;             // ... and the parcel buffer
+                itlb_clear();
+                buf_valid = 1'b0;
             end
 
-            // Address of this cycle's access: PC, or PC + 2 when the buffer holds the low half of
-            // the 32-bit instruction at PC (Unpriv §27.1)
             high = buf_valid && (buf_pc == t.PCF) && (buf_parcel[1:0] == 2'b11);
             va   = high ? t.PCF + 2 : t.PCF;
 
-            // Translation of the access address (combinational in the DUT)
             translate = (t.SatpMode != Bare) && (t.PrivMode != MachineMode);
             vafault   = translate && non_canonical(t, va);
             hit  = itlb_lookup(t, va, p);
@@ -256,12 +206,11 @@ package fetch_predictor_pkg;
             pmp_ref.pmpaddr = t.PmpAddr;
             exc  = page || (t.FaultI && t.FaultAccI) ||
                    ((!translate || hit) && (((pa >> FINAL_ADDR_WIDTH) != 0) ||
-                                            !pmp_ref.pmp_ok(PMP_PA_W'(pa & ~64'd3), 4, 2, t.PrivMode)));   // PMP grain: 4 bytes
+                                            !pmp_ref.pmp_ok(PMP_PA_W'(pa & ~64'd3), 4, 2, t.PrivMode)));
 
             exp.ITLBMissF    = translate && !hit && !vafault && !t.FaultI;
             exp.FaultClearI  = t.FlushD;
 
-            // Fetched parcels: the one at the access address and the upper one of its grain
             raw   = (t.CacheHitRawF === 1'b1);
             read  = !t.FenceIM && !exp.ITLBMissF && !exc;
             parcel = '0;
@@ -278,7 +227,6 @@ package fetch_predictor_pkg;
             exp.FetchVAddrF  = va;
             exp.CacheHitF    = raw && !split;
 
-            // Emit before update for registers
             exp.PCPlus4D     = t.rst ? q_PCPlus4D : '0;
             exp.InstructionD = t.rst ? q_InstructionD : NOP;
             exp.ValidD       = t.rst ? q_ValidD : 1'b0;
@@ -295,13 +243,12 @@ package fetch_predictor_pkg;
             else
                 exp_port.write(exp_clone);
 
-            // 2) Advance shadow for the next clock edge (the cause is kept by a flush).
             if(!t.rst)
                 q_FetchExcCauseD = InstrAccessFault;
             if(!t.rst || t.FlushD)
             begin
                 q_PCPlus4D     = '0;
-                q_InstructionD = NOP;                 // bubble
+                q_InstructionD = NOP;
                 q_ValidD       = 1'b0;
                 q_FetchExcD    = 1'b0;
                 q_IsCompressedD = 1'b0;
@@ -322,10 +269,9 @@ package fetch_predictor_pkg;
                 q_PCPlus4D       = exp.PCPlus4F;
                 q_ValidD         = 1'b1;
                 q_IsCompressedD  = comp;
-                q_FetchExcHiD    = high && exc;     // Priv §3.1.16: tval = the portion that faulted
+                q_FetchExcHiD    = high && exc;
             end
 
-            // Parcel buffer at the same edge: a redirect clears it, else a fill of this access
             if(!t.rst || t.FlushD)
                 buf_valid = 1'b0;
             else if(fill)
@@ -335,7 +281,6 @@ package fetch_predictor_pkg;
                 buf_pc     = (va & ~FINAL_DATA_WIDTH'(3)) | FINAL_DATA_WIDTH'(2);
             end
 
-            // 3) ITLB update at the same edge: a flush wins over a refill
             if(t.rst && t.TLBFlush)
                 itlb_flush(t);
             else if(t.rst && t.RefillI)

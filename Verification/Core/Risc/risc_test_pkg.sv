@@ -1,14 +1,4 @@
-// =============================================================================
-// risc_test_pkg.sv
-// -----------------------------------------------------------------------------
-// Full-core tests.
-//
-// risc_test           : random program (Program/riscv_testcase_generator.py) with
-//                       random interrupt pulses; every stage environment is
-//                       passive and commit_checker lock-steps the ISS (and Spike).
-// risc_compliance_test: one riscv-tests program (Verification/Core/Compliance), no
-//                       interrupts; ends on the tohost write.
-// =============================================================================
+// Used by risc_top.
 package risc_test_pkg;
     
     import uvm_pkg::*;
@@ -35,20 +25,21 @@ package risc_test_pkg;
     import hazard_config_pkg::*;
     import hazard_env_pkg::*;
 
+    // Used by risc_top via run_test.
     class risc_test extends base_test;
 
         `uvm_component_utils(risc_test)
 
+        // Constructs the risc_test object and passes its name and parent to the base class.
         function new (string name = "risc_test", uvm_component parent = null);
             super.new(name,parent);
         endfunction:new
 
-        localparam int MEM_DEPTH = 2**(FINAL_ADDR_WIDTH-2);          // 32-bit instruction words
-        localparam int PROGRAM_EXIT_DRAIN_CYCLES = 64;    // covers a D-cache write-back + refill
+        localparam int MEM_DEPTH = 2**(FINAL_ADDR_WIDTH-2);
+        localparam int PROGRAM_EXIT_DRAIN_CYCLES = 64;
         localparam int PROGRAM_SAFETY_MARGIN_CYCLES = 64;
-        localparam int PROGRAM_MAX_CYCLE_FACTOR = 48;      // -v programs loop ~7x their image size
+        localparam int PROGRAM_MAX_CYCLE_FACTOR = 48;
 
-        //Configuration objects for all pipeline stages
         mem_config MemoryConfiguration;
         fetch_config FetchConfiguration;
         decode_config DecodeConfiguration;
@@ -56,7 +47,6 @@ package risc_test_pkg;
         writeback_config WritebackConfiguration;
         hazard_config HazardConfiguration;
 
-        //Environments for all pipeline stages
         mem_env MemoryEnvironment;
         fetch_env FetchEnvironment;
         decode_env DecodeEnvironment;
@@ -67,8 +57,9 @@ package risc_test_pkg;
         virtual risc_interface intf;
         int program_words;
         int wait_cycles;
-        bit drive_irq = 1;      // random interrupt pulses during the program
+        bit drive_irq = 1;
 
+        // Reads the program size from the program info file and sets the run length from it.
         function void load_program_metadata();
             int file_descriptor;
             int scan_status;
@@ -102,6 +93,7 @@ package risc_test_pkg;
             wait_cycles = (program_words * PROGRAM_MAX_CYCLE_FACTOR) + PROGRAM_SAFETY_MARGIN_CYCLES;
         endfunction
 
+        // Sets the stage agents to passive and fetches their virtual interfaces from the configuration database.
         function void set_config_params();
 
             MemoryConfiguration.enable = UVM_PASSIVE;
@@ -134,10 +126,11 @@ package risc_test_pkg;
         
         endfunction
 
+        // Creates the test environment and its configuration objects.
         virtual function void build_phase (uvm_phase phase);
             
             super.build_phase(phase);
-            mem_item::dut_has_io = 1'b0;                // risc_top: BENCH_MAP, no I/O window
+            mem_item::dut_has_io = 1'b0;
             
             FetchConfiguration = fetch_config::type_id::create("FetchConfiguration",this);
             DecodeConfiguration = decode_config::type_id::create("DecodeConfiguration",this);
@@ -166,8 +159,7 @@ package risc_test_pkg;
                 
         endfunction:build_phase
 
-        // Stage RAL models default to their stand-alone *_top roots; re-root
-        // their backdoor paths into the full core.
+        // Connects the test environment components after the build.
         virtual function void connect_phase (uvm_phase phase);
             super.connect_phase(phase);
             FetchEnvironment.reg_block.set_hdl_path_root("risc_top.DataMem");
@@ -176,13 +168,12 @@ package risc_test_pkg;
         endfunction:connect_phase
 
         
-        // Random short pulses on one interrupt line. A pulse is shorter than
-        // the trap handler, so a taken interrupt is not re-taken; one that
-        // arrives while MIE is clear is simply not taken (level-sensitive).
+        // Drives random short pulses on the interrupt lines for the whole run.
         task drive_interrupts();
             forever
             begin
                 repeat($urandom_range(8, 40)) @(intf.cb);
+                // Selects one interrupt line to pulse.
                 case($urandom_range(0, 3))
                     0: intf.cb.ExternalInterrupt <= 1;
                     1: intf.cb.TimerInterrupt    <= 1;
@@ -197,10 +188,7 @@ package risc_test_pkg;
             end
         endtask:drive_interrupts
 
-        // The program ends at a self-loop. commit_checker triggers ISS_DONE
-        // when the ISS commits it; the pipeline is then drained and ISS_FINAL
-        // makes the checker verify that every expected write was seen. Not
-        // reaching the end within the cycle budget is a failure (V7).
+        // Waits for the ISS-done event and ends the test.
         virtual task run_phase (uvm_phase phase);
             uvm_event done_ev  = uvm_event_pool::get_global("ISS_DONE");
             uvm_event final_ev = uvm_event_pool::get_global("ISS_FINAL");
@@ -235,16 +223,12 @@ package risc_test_pkg;
 
     endclass:risc_test
 
-    // =========================================================================
-    // risc_compliance_test: one riscv-tests program (Verification/Core/Compliance)
-    // =========================================================================
-    // Same environment and checkers as risc_test; the program ends with a store
-    // to tohost (see commit_checker) and runs without interrupt pulses, which a
-    // self-checking test would report as an unexpected trap.
+    // Used by risc_top via the +UVM_TESTNAME selection.
     class risc_compliance_test extends risc_test;
 
         `uvm_component_utils(risc_compliance_test)
 
+        // Constructs the risc_compliance_test object and passes its name and parent to the base class.
         function new (string name = "risc_compliance_test", uvm_component parent = null);
             super.new(name,parent);
             drive_irq = 0;

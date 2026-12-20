@@ -1,10 +1,4 @@
-// =============================================================================
-// execute_subscriber_pkg.sv
-// -----------------------------------------------------------------------------
-// Execute stage functional coverage: one covergroup sampled on every monitored item.
-//
-// See Verification/COVERAGE_README.md for the bins and their rationale.
-// =============================================================================
+// Used by execute_env_pkg.
 package execute_subscriber_pkg;
 
     import uvm_pkg::*;
@@ -12,6 +6,7 @@ package execute_subscriber_pkg;
     import execute_item_pkg::*;
     import shared_pkg::*;
 
+    // Used by execute_env_pkg.
     class execute_subscriber extends uvm_subscriber #(execute_item);
 
         `uvm_component_param_utils(execute_subscriber)
@@ -19,31 +14,28 @@ package execute_subscriber_pkg;
 
         execute_item sub_item;
 
-        // Control-flow class of the EX instruction (what consumes PCE/PCTargetE)
         typedef enum int {CTRL_NONE, CTRL_BRANCH_TAKEN, CTRL_JUMP, CTRL_TRAP} ctrl_class_t;
         ctrl_class_t ctrl_class;
 
-        // ── Functional coverage model ────────────────────────────────────────
-        // Sampled while out of reset (rst==1 is normal operation). Bins track
-        // the randomised control inputs, forwarding selects, CSR/FPU control and
-        // the key datapath outputs. Encodings ruled out by the item constraints
-        // become ignore_bins so every defined bin is reachable.
+        typedef enum int {BOX_NA, BOX_BOXED, BOX_UNBOXED} box_class_t;
+        typedef enum int {FPD_NONE, FPD_LOAD_ALIGNED, FPD_LOAD_WORD, FPD_LOAD_UNALIGNED,
+                          FPD_STORE_ALIGNED, FPD_STORE_WORD, FPD_STORE_UNALIGNED} fpd_class_t;
+        box_class_t box_a, box_b, box_c;
+        fpd_class_t fpd_class;
+
         covergroup cvr_grp();
 
-            // ALU operation (all eighteen ops; free when not branching).
             ALUControlE_cg: coverpoint sub_item.ALUControlE iff(sub_item.rst)
             {
                 bins op[] = {ADD, SUB, AND, OR, XOR, SLT, SLTU, SLL, SRL, SRA,
                              MUL, MULH, MULHSU, MULHU, DIV, DIVU, REM, REMU};
             }
 
-            // funct3 field (all eight encodings).
             funct3E_cg: coverpoint sub_item.funct3E iff(sub_item.rst)
             {
                 bins f[] = {[0:7]};
             }
 
-            // Control / flag inputs.
             BranchE_cg: coverpoint sub_item.BranchE iff(sub_item.rst)        { bins lo = {0}; bins hi = {1}; }
             JumpE_cg: coverpoint sub_item.JumpE iff(sub_item.rst)            { bins lo = {0}; bins hi = {1}; }
             RegWriteE_cg: coverpoint sub_item.RegWriteE iff(sub_item.rst)    { bins lo = {0}; bins hi = {1}; }
@@ -54,7 +46,6 @@ package execute_subscriber_pkg;
             MRetE_cg: coverpoint sub_item.MRetE iff(sub_item.rst)            { bins lo = {0}; bins hi = {1}; }
             WfiE_cg: coverpoint sub_item.WfiE iff(sub_item.rst)              { bins lo = {0}; bins hi = {1}; }
             SFenceVmaE_cg: coverpoint sub_item.SFenceVmaE iff(sub_item.rst)  { bins lo = {0}; bins hi = {1}; }
-            // C extension: instruction length x the control flow that consumes PCE
             IsCompressedE_cg: coverpoint sub_item.IsCompressedE iff(sub_item.rst) { bins lo = {0}; bins hi = {1}; }
             Ctrl_cg: coverpoint ctrl_class iff(sub_item.rst)
             {
@@ -63,9 +54,7 @@ package execute_subscriber_pkg;
                 bins trap         = {CTRL_TRAP};
             }
             IsCompressed_x_Ctrl_cx: cross IsCompressedE_cg, Ctrl_cg;
-            // Second-parcel fetch fault (tval = PC + 2)
             FetchExcHiE_cg: coverpoint sub_item.FetchExcHiE iff(sub_item.rst) { bins lo = {0}; bins hi = {1}; }
-            // A taken target with bit 1 set is legal with IALIGN = 16 (Unpriv §27.1)
             TargetBit1_cg: coverpoint sub_item.PCTargetE[1] iff(sub_item.rst && sub_item.PCSrcE)
             {
                 bins even     = {0};
@@ -74,7 +63,7 @@ package execute_subscriber_pkg;
             TLBFlush_cg: coverpoint sub_item.TLBFlush iff(sub_item.rst)      { bins lo = {0}; bins hi = {1}; }
             TLBFlushAnyVA_cg: coverpoint sub_item.TLBFlushAnyVA iff(sub_item.rst)     { bins lo = {0}; bins hi = {1}; }
             TLBFlushAnyAsid_cg: coverpoint sub_item.TLBFlushAnyAsid iff(sub_item.rst) { bins lo = {0}; bins hi = {1}; }
-            Flush_x_Any_cx: cross TLBFlush_cg, TLBFlushAnyVA_cg, TLBFlushAnyAsid_cg;   // a trapped SFENCE.VMA does not flush
+            Flush_x_Any_cx: cross TLBFlush_cg, TLBFlushAnyVA_cg, TLBFlushAnyAsid_cg;
             SatpMode_cg: coverpoint 4'(sub_item.SatpMode) iff(sub_item.rst)
             {
                 bins bare = {0};
@@ -83,7 +72,6 @@ package execute_subscriber_pkg;
                 bins sv48 = {[0:15]} with (item == 9 && FINAL_DATA_WIDTH == 64);
                 bins sv57 = {[0:15]} with (item == 10 && FINAL_DATA_WIDTH == 64);
             }
-            // Forwarded operands: SFENCE.VMA rs1 / rs2 and the satp write value come through the forwarding muxes
             SfenceFwdA_cg: coverpoint (sub_item.ForwardAE != 0) iff(sub_item.rst && sub_item.SFenceVmaE) { bins no = {0}; bins yes = {1}; }
             SfenceFwdB_cg: coverpoint (sub_item.ForwardBE != 0) iff(sub_item.rst && sub_item.SFenceVmaE) { bins no = {0}; bins yes = {1}; }
             SatpFwdA_cg:   coverpoint (sub_item.ForwardAE != 0) iff(sub_item.rst && sub_item.CsrAccessE && sub_item.CsrIndexE == satp) { bins no = {0}; bins yes = {1}; }
@@ -99,7 +87,6 @@ package execute_subscriber_pkg;
             ExternalInterrupt_cg: coverpoint sub_item.ExternalInterrupt iff(sub_item.rst) { bins lo = {0}; bins hi = {1}; }
             FPUValidE_cg: coverpoint sub_item.FPUValidE iff(sub_item.rst)    { bins lo = {0}; bins hi = {1}; }
 
-            // Integer forwarding selects: 0 register, 1 WB, 2 MEM.
             ForwardAE_cg: coverpoint sub_item.ForwardAE iff(sub_item.rst)
             {
                 bins no_fwd = {0};
@@ -113,7 +100,6 @@ package execute_subscriber_pkg;
                 bins fwd2   = {2};
             }
 
-            // Floating forwarding selects (constrained != 2'b11).
             ForwardFloatingAE_cg: coverpoint sub_item.ForwardFloatingAE iff(sub_item.rst)
             {
                 bins no_fwd = {0};
@@ -127,14 +113,12 @@ package execute_subscriber_pkg;
                 bins fwd2   = {2};
             }
 
-            // Third FPR operand (FMA rs3): 0 register file, 1 WB, 2 MEM.
             ForwardFloatingCE_cg: coverpoint sub_item.ForwardFloatingCE iff(sub_item.rst)
             {
                 bins no_fwd = {0};
                 bins fwd1   = {1};
                 bins fwd2   = {2};
             }
-            // Which fused multiply-add is in EX (any other FPU op or non-FP is simply not sampled).
             FmaOp_cg: coverpoint sub_item.FPUControlE iff(sub_item.rst && sub_item.FPUValidE)
             {
                 bins fmadd  = {FMADD_S};
@@ -143,13 +127,47 @@ package execute_subscriber_pkg;
                 bins fnmadd = {FNMADD_S};
             }
 
-            // FLW / FSW in EX and the FLW still in M (its data comes from memory).
+            FmtE_cg: coverpoint sub_item.FmtE iff(sub_item.rst && sub_item.FPUValidE)
+            {
+                bins s = {SINGLE};
+                bins d = {DOUBLE};
+            }
+            FmtOp_cg: coverpoint sub_item.FPUControlE iff(sub_item.rst && sub_item.FPUValidE)
+            {
+                bins op[] = {FADD_S, FSUB_S, FMUL_S, FDIV_S, FSQRT_S, FSGNJ_S, FSGNJN_S, FSGNJX_S, FMIN_S, FMAX_S,
+                             FCVT_W_S, FCVT_WU_S, FEQ_S, FLT_S, FLE_S, FCLASS_S, FCVT_S_W, FCVT_S_WU,
+                             FMADD_S, FMSUB_S, FNMSUB_S, FNMADD_S};
+            }
+            FmtMove_cg: coverpoint sub_item.FmtE iff(sub_item.rst && sub_item.FPUValidE && (sub_item.FPUControlE inside {FMV_X_S, FMV_S_X}))
+            {
+                bins s = {SINGLE};
+                bins d = {DOUBLE} with (FINAL_DATA_WIDTH == 64);
+            }
+            FmtLong_cg: coverpoint sub_item.FmtE iff(sub_item.rst && sub_item.FPUValidE && (sub_item.FPUControlE inside {FCVT_L_S, FCVT_LU_S, FCVT_S_L, FCVT_S_LU}))
+            {
+                bins s = {SINGLE} with (FINAL_DATA_WIDTH == 64);
+                bins d = {DOUBLE} with (FINAL_DATA_WIDTH == 64);
+            }
+
+            BoxA_cg: coverpoint box_a iff(sub_item.rst) { bins boxed = {BOX_BOXED}; bins unboxed = {BOX_UNBOXED}; }
+            BoxB_cg: coverpoint box_b iff(sub_item.rst) { bins boxed = {BOX_BOXED}; bins unboxed = {BOX_UNBOXED}; }
+            BoxC_cg: coverpoint box_c iff(sub_item.rst) { bins boxed = {BOX_BOXED}; bins unboxed = {BOX_UNBOXED}; }
+
+            FpDAddr_cg: coverpoint fpd_class iff(sub_item.rst)
+            {
+                bins load_aligned    = {FPD_LOAD_ALIGNED};
+                bins load_word       = {FPD_LOAD_WORD};
+                bins load_unaligned  = {FPD_LOAD_UNALIGNED};
+                bins store_aligned   = {FPD_STORE_ALIGNED};
+                bins store_word      = {FPD_STORE_WORD};
+                bins store_unaligned = {FPD_STORE_UNALIGNED};
+                ignore_bins none     = {FPD_NONE};
+            }
+
             FpLoadE_cg: coverpoint sub_item.FpLoadE iff(sub_item.rst)        { bins lo = {0}; bins hi = {1}; }
             FpStoreE_cg: coverpoint sub_item.FpStoreE iff(sub_item.rst)      { bins lo = {0}; bins hi = {1}; }
             FpLoadM_cg: coverpoint sub_item.FpLoadM iff(sub_item.rst)        { bins lo = {0}; bins hi = {1}; }
 
-            // FP flags of the op in M. Overflow always signals inexact, and the underflow flag is raised
-            // only with inexact (IEEE 754-2019 §7.4, §7.5), so UF and OF never appear without NX.
             FpFlagsM_cg: coverpoint sub_item.FpFlagsM iff(sub_item.rst)
             {
                 bins none  = {5'b00000};
@@ -161,7 +179,6 @@ package execute_subscriber_pkg;
                 illegal_bins impossible = default;
             }
 
-            // mstatus.FS = Off (fcsr accesses trap) and the fcsr CSRs touched while Off.
             FsOff_cg: coverpoint sub_item.FsOff iff(sub_item.rst)            { bins fs_on = {0}; bins fs_off = {1}; }
             FpCsrAccess_cg: coverpoint sub_item.CsrIndexE iff(sub_item.rst && sub_item.CsrAccessE)
             {
@@ -169,10 +186,8 @@ package execute_subscriber_pkg;
                 bins b_frm    = {frm};
                 bins b_fcsr   = {fcsr};
             }
-            // frm as the CSR file reports it (only legal values 0..4 are written by this env's stimulus).
             Frm_cg: coverpoint sub_item.Frm iff(sub_item.rst) { bins legal[] = {[0:4]}; }
 
-            // CSR operation / index.
             CsrOperationE_cg: coverpoint sub_item.CsrOperationE iff(sub_item.rst)
             {
                 bins op[] = {csrrw, csrrs, csrrc, csrrwi, csrrsi, csrrci, system};
@@ -184,7 +199,6 @@ package execute_subscriber_pkg;
                               mhartid, mvendorid, mcounteren, time_csr, satp};
             }
 
-            // Result selector.
             SelectorE_cg: coverpoint sub_item.SelectorE iff(sub_item.rst)
             {
                 bins alu = {ALUToReg};
@@ -193,14 +207,14 @@ package execute_subscriber_pkg;
                 bins csr = {CSRToReg};
             }
 
-            // FPU operation / rounding / move type.
             FPUControlE_cg: coverpoint sub_item.FPUControlE iff(sub_item.rst)
             {
                 bins op[] = {FADD_S, FSUB_S, FMUL_S, FDIV_S, FSQRT_S, FSGNJ_S, FSGNJN_S,
                              FSGNJX_S, FMIN_S, FMAX_S, FCVT_W_S, FCVT_WU_S, FMV_X_S,
                              FEQ_S, FLT_S, FLE_S, FCLASS_S, FCVT_S_W, FCVT_S_WU,
-                             FMV_S_X, NOOPERATION, FMADD_S, FMSUB_S, FNMSUB_S, FNMADD_S};
-                bins op64[] = {FCVT_L_S, FCVT_LU_S, FCVT_S_L, FCVT_S_LU} with (FINAL_DATA_WIDTH == 64);   // RV64 only
+                             FMV_S_X, NOOPERATION, FMADD_S, FMSUB_S, FNMSUB_S, FNMADD_S,
+                             FCVT_S_D, FCVT_D_S};
+                bins op64[] = {FCVT_L_S, FCVT_LU_S, FCVT_S_L, FCVT_S_LU} with (FINAL_DATA_WIDTH == 64);
             }
             RoundModeE_cg: coverpoint sub_item.RoundModeE iff(sub_item.rst)
             {
@@ -218,14 +232,12 @@ package execute_subscriber_pkg;
                 bins fpu_to_fpu = {FPUToFPU};
             }
 
-            // Source / destination registers (RdE never zero).
             Rs1E_cg: coverpoint sub_item.Rs1E iff(sub_item.rst);
             RdE_cg: coverpoint sub_item.RdE iff(sub_item.rst)
             {
                 ignore_bins x0 = {zero};
             }
 
-            // Output controls.
             PCSrcE_cg: coverpoint sub_item.PCSrcE iff(sub_item.rst)       { bins lo = {0}; bins hi = {1}; }
             RegWriteM_cg: coverpoint sub_item.RegWriteM iff(sub_item.rst) { bins lo = {0}; bins hi = {1}; }
             MemWriteM_cg: coverpoint sub_item.MemWriteM iff(sub_item.rst) { bins lo = {0}; bins hi = {1}; }
@@ -239,58 +251,51 @@ package execute_subscriber_pkg;
                 bins csr = {CSRToReg};
             }
 
-            // Datapath operands / results - sign partition (reachable by random).
             RD1E_cg: coverpoint sub_item.RD1E[$bits(sub_item.RD1E)-1] iff(sub_item.rst)
             {
-                bins negative = {1};   // sign bit, any XLEN
+                bins negative = {1};
                 bins positive = {0};
             }
             RD2E_cg: coverpoint sub_item.RD2E[$bits(sub_item.RD2E)-1] iff(sub_item.rst)
             {
-                bins negative = {1};   // sign bit, any XLEN
+                bins negative = {1};
                 bins positive = {0};
             }
             SignImmE_cg: coverpoint sub_item.SignImmE[$bits(sub_item.SignImmE)-1] iff(sub_item.rst)
             {
-                bins negative = {1};   // sign bit, any XLEN
+                bins negative = {1};
                 bins positive = {0};
             }
             ALUOutM_cg: coverpoint sub_item.ALUOutM[$bits(sub_item.ALUOutM)-1] iff(sub_item.rst)
             {
-                bins negative = {1};   // sign bit, any XLEN
+                bins negative = {1};
                 bins positive = {0};
             }
             WriteDataM_cg: coverpoint sub_item.WriteDataM[$bits(sub_item.WriteDataM)-1] iff(sub_item.rst)
             {
-                bins negative = {1};   // sign bit, any XLEN
+                bins negative = {1};
                 bins positive = {0};
             }
 
-            // ── Crosses ──────────────────────────────────────────────────────
-            // Every FMA against where rs3 comes from.
             FmaOp_x_ForwardC_cx: cross FmaOp_cg, ForwardFloatingCE_cg;
-            // FSW data against its forwarding source (rs2 from the FPR file, WB or MEM).
+            FmtE_x_FmtOp_cx: cross FmtE_cg, FmtOp_cg;
+            BoxA_x_ForwardA_cx: cross BoxA_cg, ForwardFloatingAE_cg;
+            BoxB_x_ForwardB_cx: cross BoxB_cg, ForwardFloatingBE_cg;
+            BoxC_x_ForwardC_cx: cross BoxC_cg, ForwardFloatingCE_cg;
             FpStore_x_ForwardB_cx: cross FpStoreE_cg, ForwardFloatingBE_cg
             {
                 ignore_bins not_store = binsof(FpStoreE_cg.lo);
             }
-            // fcsr CSR access while FS is Off (traps) and while it is on.
             FsOff_x_FpCsr_cx: cross FsOff_cg, FpCsrAccess_cg;
-            // ALU op against funct3 (independent when not branching).
             ALUControl_x_funct3_cx: cross ALUControlE_cg, funct3E_cg;
 
-            // funct3 (branch condition) against branch enable.
             funct3_x_Branch_cx: cross funct3E_cg, BranchE_cg
             {
-                // funct3 010 / 011 are reserved BRANCH encodings (Unpriv §2.5): decode never issues them
                 illegal_bins reserved = binsof(funct3E_cg) intersect {2, 3} && binsof(BranchE_cg.hi);
             }
 
-            // Both forwarding selects together.
             ForwardA_x_ForwardB_cx: cross ForwardAE_cg, ForwardBE_cg;
 
-            // Integer vs floating write enables are mutually exclusive
-            // (CantEqualize), so only the opposite-polarity pairs are legal.
             RegWrite_x_FPURegWrite_cx: cross RegWriteE_cg, FPURegWriteE_cg
             {
                 ignore_bins both_low  = binsof(RegWriteE_cg.lo) && binsof(FPURegWriteE_cg.lo);
@@ -299,9 +304,6 @@ package execute_subscriber_pkg;
 
         endgroup:cvr_grp
 
-        // Misaligned memory accesses of the M instruction. A misaligned LR/SC/AMO*
-        // faults in EX (Unpriv §13.2, §13.4); a misaligned plain load or store
-        // succeeds in main memory (Unpriv §2.6), which execute_sva checks.
         covergroup misaligned with function sample (bit atomic, amo_op_t op, bit write, bit trap);
             Atomic_cg: coverpoint atomic { bins plain = {0}; bins atom = {1}; }
             Op_cg: coverpoint op iff(atomic)
@@ -314,12 +316,60 @@ package execute_subscriber_pkg;
             Trap_cg: coverpoint trap { bins no_trap = {0}; bins trap = {1}; }
         endgroup:misaligned
 
+        // Constructs the execute_subscriber component with its name and parent.
         function new (string name = "execute_subscriber", uvm_component parent = null);
             super.new(name,parent);
             cvr_grp = new();
             misaligned = new();
         endfunction
 
+        // FP operand view of the EX instruction: the value after forwarding, and the FLD / FSD address class
+        function void classify_fp(T t);
+            logic [63:0] fa, fb, fc;
+            logic [FINAL_DATA_WIDTH-1:0] addr;
+            bit read_a, read_b, read_c, s_op;
+            fa = (t.ForwardFloatingAE == 2'b01) ? t.FPUOutW : (t.ForwardFloatingAE == 2'b10) ? t.FPUOutM : t.RD1FE;
+            fb = (t.ForwardFloatingBE == 2'b01) ? t.FPUOutW : (t.ForwardFloatingBE == 2'b10) ? t.FPUOutM : t.RD2FE;
+            fc = (t.ForwardFloatingCE == 2'b01) ? t.FPUOutW : (t.ForwardFloatingCE == 2'b10) ? t.FPUOutM : t.RD3FE;
+            s_op = t.rst && t.ValidE && t.FPUValidE && (t.FmtE == SINGLE);
+            read_a = (s_op && !(t.FPUControlE inside {FCVT_S_D, FMV_X_S, FCVT_S_W, FCVT_S_WU, FCVT_S_L, FCVT_S_LU, FMV_S_X})) ||
+                     (t.rst && t.ValidE && t.FPUValidE && (t.FPUControlE == FCVT_D_S));
+            read_b = s_op && (t.FPUControlE inside {FADD_S, FSUB_S, FMUL_S, FDIV_S, FSGNJ_S, FSGNJN_S, FSGNJX_S, FMIN_S, FMAX_S,
+                                                   FEQ_S, FLT_S, FLE_S, FMADD_S, FMSUB_S, FNMSUB_S, FNMADD_S});
+            read_c = s_op && (t.FPUControlE inside {FMADD_S, FMSUB_S, FNMSUB_S, FNMADD_S});
+            box_a = BOX_NA;
+            box_b = BOX_NA;
+            box_c = BOX_NA;
+            if(read_a)
+                box_a = (fa[63:32] == 32'hFFFF_FFFF) ? BOX_BOXED : BOX_UNBOXED;
+            if(read_b)
+                box_b = (fb[63:32] == 32'hFFFF_FFFF) ? BOX_BOXED : BOX_UNBOXED;
+            if(read_c)
+                box_c = (fc[63:32] == 32'hFFFF_FFFF) ? BOX_BOXED : BOX_UNBOXED;
+            fpd_class = FPD_NONE;
+            if(t.rst && t.ValidE && !t.StallE && (t.FpLoadE || t.FpStoreE) && (t.funct3E == 3'b011) && (t.ForwardAE == 3'b000))
+            begin
+                addr = t.RD1E + t.SignImmE;
+                if(t.FpLoadE)
+                begin
+                    fpd_class = FPD_LOAD_UNALIGNED;
+                    if(addr[2:0] == 3'b000)
+                        fpd_class = FPD_LOAD_ALIGNED;
+                    else if(addr[2:0] == 3'b100)
+                        fpd_class = FPD_LOAD_WORD;
+                end
+                else
+                begin
+                    fpd_class = FPD_STORE_UNALIGNED;
+                    if(addr[2:0] == 3'b000)
+                        fpd_class = FPD_STORE_ALIGNED;
+                    else if(addr[2:0] == 3'b100)
+                        fpd_class = FPD_STORE_WORD;
+                end
+            end
+        endfunction:classify_fp
+
+        // Classifies the executed control operation and samples the coverage groups.
         virtual function void write (T t);
             int unsigned size_m;
             sub_item = t;
@@ -330,8 +380,8 @@ package execute_subscriber_pkg;
                 ctrl_class = CTRL_JUMP;
             else if(t.PCSrcE && t.BranchE)
                 ctrl_class = CTRL_BRANCH_TAKEN;
+            classify_fp(t);
             cvr_grp.sample();
-            // Address of the M instruction: ALUOutM for every load, store and AMO
             if(t.MemReadM || t.MemWriteM)
             begin
                 size_m = 1 << t.funct3M[1:0];

@@ -1,10 +1,6 @@
-// =============================================================================
-// axi_interface.sv
-// -----------------------------------------------------------------------------
-// Reusable AXI4 verification interface with master/slave modports and assertions.
-// =============================================================================
 import shared_pkg::*;
 
+// Instantiated in bus_top for the decoder and target AXI links.
 interface axi_interface
 #(
     parameter int  DATA_WIDTH = 32,
@@ -17,7 +13,6 @@ interface axi_interface
 
     logic                  rst;
 
-    // ── AXI4 write address channel ───────────────────────────────────────────
     logic [ADDR_WIDTH-1:0] MAWAddr;
     logic [7:0]            MAWLen;
     logic [AXI_SIZE-1:0]   MAWSize;
@@ -25,19 +20,16 @@ interface axi_interface
     logic                  MAWValid;
     logic                  MAWReady;
 
-    // ── AXI4 write data channel ──────────────────────────────────────────────
     logic [DATA_WIDTH-1:0] MWData;
     logic [(DATA_WIDTH/8)-1:0] MWStrb;
     logic                  MWLast;
     logic                  MWValid;
     logic                  MWReady;
 
-    // ── AXI4 write response channel ──────────────────────────────────────────
     logic                  MBReady;
     axi_resp_t             MBResp;
     logic                  MBValid;
 
-    // ── AXI4 read address channel ────────────────────────────────────────────
     logic [ADDR_WIDTH-1:0] MARAddr;
     logic [7:0]            MARLen;
     logic [AXI_SIZE-1:0]   MARSize;
@@ -45,7 +37,6 @@ interface axi_interface
     logic                  MARValid;
     logic                  MARReady;
 
-    // ── AXI4 read data channel ───────────────────────────────────────────────
     logic                  MRReady;
     logic [DATA_WIDTH-1:0] MRRData;
     axi_resp_t             MRRResp;

@@ -1,57 +1,48 @@
-// =============================================================================
-// c_expander.sv
-// -----------------------------------------------------------------------------
-// RVC (C extension) instruction expander for RISC-V processor.
-//
-// Responsibilities:
-//   - Expand a 16-bit compressed parcel to its 32-bit base-ISA equivalent
-//     (Unpriv, "C" Standard Extension, RVC Instruction Set Listings)
-//   - HINT encodings expand to the same computational instruction
-//   - Reserved and illegal encodings expand to 32'h0000_0000
-//   - RV32: C.FLW/C.FSW/C.FLWSP/C.FSWSP and C.JAL; RV64: C.LD/C.SD/C.LDSP/
-//     C.SDSP/C.ADDIW/C.SUBW/C.ADDW. C.FLD/C.FSD/C.FLDSP/C.FSDSP are illegal
-//     (no D extension).
-//   - Purely combinational
-// =============================================================================
+// Instantiated in fetch_stage as Expander and in rvc_top as DUT.
 module c_expander
 #(
-    parameter int DATA_WIDTH  = 32,     // XLEN (32 or 64)
+    parameter int DATA_WIDTH  = 32,
     parameter int INSTR_W = 32
 )
 (
-    // ─── Input ─────────────────────────────────────────────────────────────────
-    input  logic [15:0]            Parcel,      // Compressed parcel, Parcel[1:0] != 2'b11
+    input  logic [15:0]            Parcel,
 
-    // ─── Output ───────────────────────────────────────────────────────────────
-    output logic [INSTR_W-1:0] Expanded     // 32-bit instruction, 0 if reserved/illegal
+    output logic [INSTR_W-1:0] Expanded
 );
 
     localparam bit IS_RV64 = (DATA_WIDTH == 64);
 
-    // ─── Named fields (Unpriv, RVC instruction formats) ───────────────────────
+    typedef enum logic [1:0] {
+        C0 = 2'b00,
+        C1 = 2'b01,
+        C2 = 2'b10,
+        C3 = 2'b11
+    } quadrant_t;
+
     logic [1:0]  Quadrant;
     logic [2:0]  Funct3;
-    logic        Bit12;         // Parcel[12]: funct4[0] / immediate sign
-    logic [1:0]  Funct2;        // Parcel[11:10]: CB-format funct2
-    logic [1:0]  Funct2Lo;      // Parcel[6:5]: CA-format funct2
+    logic        Bit12;
+    logic [1:0]  Funct2;
+    logic [1:0]  Funct2Lo;
     logic [4:0]  RdRs1;
     logic [4:0]  Rs2;
-    logic [4:0]  RdP;           // rd' / rs2'
-    logic [4:0]  Rs1P;          // rs1' / rd' (CB, CA)
+    logic [4:0]  RdP;
+    logic [4:0]  Rs1P;
     logic [5:0]  Shamt;
-    logic [11:0] ImmI;          // C.ADDI/C.LI/C.ANDI/C.ADDIW, sign-extended
-    logic [11:0] Nzuimm4spn;    // C.ADDI4SPN
-    logic [11:0] Nzimm16sp;     // C.ADDI16SP, sign-extended
-    logic [19:0] NzimmLui;      // C.LUI, sign-extended
-    logic [11:0] UimmW;         // C.LW/C.SW/C.FLW/C.FSW
-    logic [11:0] UimmD;         // C.LD/C.SD
-    logic [11:0] UimmLwsp;      // C.LWSP/C.FLWSP
-    logic [11:0] UimmLdsp;      // C.LDSP
-    logic [11:0] UimmSwsp;      // C.SWSP/C.FSWSP
-    logic [11:0] UimmSdsp;      // C.SDSP
-    logic [20:1] JImm;          // C.J/C.JAL offset[20:1], sign-extended (offsets are multiples of 2)
-    logic [12:1] BImm;          // C.BEQZ/C.BNEZ offset[12:1], sign-extended (offsets are multiples of 2)
+    logic [11:0] ImmI;
+    logic [11:0] Nzuimm4spn;
+    logic [11:0] Nzimm16sp;
+    logic [19:0] NzimmLui;
+    logic [11:0] UimmW;
+    logic [11:0] UimmD;
+    logic [11:0] UimmLwsp;
+    logic [11:0] UimmLdsp;
+    logic [11:0] UimmSwsp;
+    logic [11:0] UimmSdsp;
+    logic [20:1] JImm;
+    logic [12:1] BImm;
 
+    // Splits the compressed parcel into its register, immediate and funct fields.
     always_comb
     begin
         Quadrant   = Parcel[1:0];
@@ -80,96 +71,105 @@ module c_expander
                       Parcel[4:3]};
     end
 
-    // ─── Expansion ─────────────────────────────────────────────────────────────
+    // Expands the compressed parcel to the 32-bit instruction of its quadrant, leaving zero for an illegal or reserved encoding.
     always_comb
     begin
         Expanded = 32'h0000_0000;
 
-        case (Quadrant)
-            // ── Quadrant 0 ────────────────────────────────────────────────────
-            2'b00:
+        // Selects the expansion by quadrant C0, C1 or C2.
+        case (quadrant_t'(Quadrant))
+            C0:
             begin
+                // Expands the C0 quadrant loads, stores and ADDI4SPN by funct3.
                 case (Funct3)
-                    3'b000:     // C.ADDI4SPN -> addi rd', x2, nzuimm  (nzuimm = 0 reserved)
+                    3'b000:
                     begin
                         if (Nzuimm4spn != 12'h000)
                         begin
                             Expanded = {Nzuimm4spn, 5'd2, 3'b000, RdP, 7'h13};
                         end
                     end
-                    3'b010:     // C.LW -> lw rd', uimm(rs1')
+                    3'b010:
                     begin
                         Expanded = {UimmW, Rs1P, 3'b010, RdP, 7'h03};
                     end
                     3'b011:
                     begin
-                        if (IS_RV64)    // C.LD -> ld rd', uimm(rs1')
+                        if (IS_RV64)
                         begin
                             Expanded = {UimmD, Rs1P, 3'b011, RdP, 7'h03};
                         end
-                        else            // C.FLW -> flw rd', uimm(rs1')
+                        else
                         begin
                             Expanded = {UimmW, Rs1P, 3'b010, RdP, 7'h07};
                         end
                     end
-                    3'b110:     // C.SW -> sw rs2', uimm(rs1')
+                    3'b110:
                     begin
                         Expanded = {UimmW[11:5], RdP, Rs1P, 3'b010, UimmW[4:0], 7'h23};
                     end
                     3'b111:
                     begin
-                        if (IS_RV64)    // C.SD -> sd rs2', uimm(rs1')
+                        if (IS_RV64)
                         begin
                             Expanded = {UimmD[11:5], RdP, Rs1P, 3'b011, UimmD[4:0], 7'h23};
                         end
-                        else            // C.FSW -> fsw rs2', uimm(rs1')
+                        else
                         begin
                             Expanded = {UimmW[11:5], RdP, Rs1P, 3'b010, UimmW[4:0], 7'h27};
                         end
                     end
-                    default:    // 001 C.FLD, 100 reserved, 101 C.FSD: illegal
+                    3'b001:
+                    begin
+                        Expanded = {UimmD, Rs1P, 3'b011, RdP, 7'h07};
+                    end
+                    3'b101:
+                    begin
+                        Expanded = {UimmD[11:5], RdP, Rs1P, 3'b011, UimmD[4:0], 7'h27};
+                    end
+                    default:
                     begin
                         Expanded = 32'h0000_0000;
                     end
                 endcase
             end
 
-            // ── Quadrant 1 ────────────────────────────────────────────────────
-            2'b01:
+            C1:
             begin
+                // Expands the C1 quadrant immediates, jumps, LUI, branches and ALU operations by funct3.
                 case (Funct3)
-                    3'b000:     // C.ADDI / C.NOP / HINT -> addi rd, rd, imm
+                    3'b000:
                     begin
                         Expanded = {ImmI, RdRs1, 3'b000, RdRs1, 7'h13};
                     end
                     3'b001:
                     begin
-                        if (IS_RV64)    // C.ADDIW -> addiw rd, rd, imm  (rd = 0 reserved)
+                        if (IS_RV64)
                         begin
                             if (RdRs1 != 5'd0)
                             begin
                                 Expanded = {ImmI, RdRs1, 3'b000, RdRs1, 7'h1B};
                             end
                         end
-                        else            // C.JAL -> jal x1, offset
+                        else
                         begin
                             Expanded = {JImm[20], JImm[10:1], JImm[11], JImm[19:12], 5'd1, 7'h6F};
                         end
                     end
-                    3'b010:     // C.LI / HINT (rd = 0) -> addi rd, x0, imm
+                    3'b010:
                     begin
                         Expanded = {ImmI, 5'd0, 3'b000, RdRs1, 7'h13};
                     end
                     3'b011:
                     begin
-                        if (RdRs1 == 5'd2)  // C.ADDI16SP -> addi x2, x2, nzimm  (nzimm = 0 reserved)
+                        if (RdRs1 == 5'd2)
                         begin
                             if (Nzimm16sp != 12'h000)
                             begin
                                 Expanded = {Nzimm16sp, 5'd2, 3'b000, 5'd2, 7'h13};
                             end
                         end
-                        else                // C.LUI / HINT (rd = 0) -> lui rd, nzimm  (nzimm = 0 reserved)
+                        else
                         begin
                             if (NzimmLui != 20'h00000)
                             begin
@@ -179,59 +179,61 @@ module c_expander
                     end
                     3'b100:
                     begin
+                        // Expands C.SRLI, C.SRAI, C.ANDI and the register ALU operations by funct2.
                         case (Funct2)
-                            2'b00:      // C.SRLI -> srli rd', rd', shamt  (RV32 shamt[5] = 1 reserved)
+                            2'b00:
                             begin
                                 if (IS_RV64 || !Shamt[5])
                                 begin
                                     Expanded = {6'b000000, Shamt, Rs1P, 3'b101, Rs1P, 7'h13};
                                 end
                             end
-                            2'b01:      // C.SRAI -> srai rd', rd', shamt  (RV32 shamt[5] = 1 reserved)
+                            2'b01:
                             begin
                                 if (IS_RV64 || !Shamt[5])
                                 begin
                                     Expanded = {6'b010000, Shamt, Rs1P, 3'b101, Rs1P, 7'h13};
                                 end
                             end
-                            2'b10:      // C.ANDI -> andi rd', rd', imm
+                            2'b10:
                             begin
                                 Expanded = {ImmI, Rs1P, 3'b111, Rs1P, 7'h13};
                             end
-                            default:    // 2'b11: register-register ALU group
+                            default:
                             begin
+                                // Expands C.SUB, C.XOR, C.OR, C.AND and their word forms by bit 12 and funct2.
                                 case ({Bit12, Funct2Lo})
-                                    3'b000:     // C.SUB
+                                    3'b000:
                                     begin
                                         Expanded = {7'b0100000, RdP, Rs1P, 3'b000, Rs1P, 7'h33};
                                     end
-                                    3'b001:     // C.XOR
+                                    3'b001:
                                     begin
                                         Expanded = {7'b0000000, RdP, Rs1P, 3'b100, Rs1P, 7'h33};
                                     end
-                                    3'b010:     // C.OR
+                                    3'b010:
                                     begin
                                         Expanded = {7'b0000000, RdP, Rs1P, 3'b110, Rs1P, 7'h33};
                                     end
-                                    3'b011:     // C.AND
+                                    3'b011:
                                     begin
                                         Expanded = {7'b0000000, RdP, Rs1P, 3'b111, Rs1P, 7'h33};
                                     end
-                                    3'b100:     // C.SUBW (RV64 only)
+                                    3'b100:
                                     begin
                                         if (IS_RV64)
                                         begin
                                             Expanded = {7'b0100000, RdP, Rs1P, 3'b000, Rs1P, 7'h3B};
                                         end
                                     end
-                                    3'b101:     // C.ADDW (RV64 only)
+                                    3'b101:
                                     begin
                                         if (IS_RV64)
                                         begin
                                             Expanded = {7'b0000000, RdP, Rs1P, 3'b000, Rs1P, 7'h3B};
                                         end
                                     end
-                                    default:    // 110, 111 reserved
+                                    default:
                                     begin
                                         Expanded = 32'h0000_0000;
                                     end
@@ -239,33 +241,33 @@ module c_expander
                             end
                         endcase
                     end
-                    3'b101:     // C.J -> jal x0, offset
+                    3'b101:
                     begin
                         Expanded = {JImm[20], JImm[10:1], JImm[11], JImm[19:12], 5'd0, 7'h6F};
                     end
-                    3'b110:     // C.BEQZ -> beq rs1', x0, offset
+                    3'b110:
                     begin
                         Expanded = {BImm[12], BImm[10:5], 5'd0, Rs1P, 3'b000, BImm[4:1], BImm[11], 7'h63};
                     end
-                    default:    // 3'b111 C.BNEZ -> bne rs1', x0, offset
+                    default:
                     begin
                         Expanded = {BImm[12], BImm[10:5], 5'd0, Rs1P, 3'b001, BImm[4:1], BImm[11], 7'h63};
                     end
                 endcase
             end
 
-            // ── Quadrant 2 ────────────────────────────────────────────────────
-            2'b10:
+            C2:
             begin
+                // Expands the C2 quadrant shift, stack loads and stores, jumps and ADD by funct3.
                 case (Funct3)
-                    3'b000:     // C.SLLI / HINT -> slli rd, rd, shamt  (RV32 shamt[5] = 1 reserved)
+                    3'b000:
                     begin
                         if (IS_RV64 || !Shamt[5])
                         begin
                             Expanded = {6'b000000, Shamt, RdRs1, 3'b001, RdRs1, 7'h13};
                         end
                     end
-                    3'b010:     // C.LWSP -> lw rd, uimm(x2)  (rd = 0 reserved)
+                    3'b010:
                     begin
                         if (RdRs1 != 5'd0)
                         begin
@@ -274,14 +276,14 @@ module c_expander
                     end
                     3'b011:
                     begin
-                        if (IS_RV64)    // C.LDSP -> ld rd, uimm(x2)  (rd = 0 reserved)
+                        if (IS_RV64)
                         begin
                             if (RdRs1 != 5'd0)
                             begin
                                 Expanded = {UimmLdsp, 5'd2, 3'b011, RdRs1, 7'h03};
                             end
                         end
-                        else            // C.FLWSP -> flw rd, uimm(x2)
+                        else
                         begin
                             Expanded = {UimmLwsp, 5'd2, 3'b010, RdRs1, 7'h07};
                         end
@@ -290,57 +292,61 @@ module c_expander
                     begin
                         if (!Bit12)
                         begin
-                            if (Rs2 == 5'd0)    // C.JR -> jalr x0, 0(rs1)  (rs1 = 0 reserved)
+                            if (Rs2 == 5'd0)
                             begin
                                 if (RdRs1 != 5'd0)
                                 begin
                                     Expanded = {12'h000, RdRs1, 3'b000, 5'd0, 7'h67};
                                 end
                             end
-                            else                // C.MV / HINT (rd = 0) -> add rd, x0, rs2
+                            else
                             begin
                                 Expanded = {7'b0000000, Rs2, 5'd0, 3'b000, RdRs1, 7'h33};
                             end
                         end
                         else
                         begin
-                            if (Rs2 != 5'd0)    // C.ADD / HINT (rd = 0) -> add rd, rd, rs2
+                            if (Rs2 != 5'd0)
                             begin
                                 Expanded = {7'b0000000, Rs2, RdRs1, 3'b000, RdRs1, 7'h33};
                             end
-                            else if (RdRs1 == 5'd0) // C.EBREAK -> ebreak
+                            else if (RdRs1 == 5'd0)
                             begin
                                 Expanded = 32'h0010_0073;
                             end
-                            else                // C.JALR -> jalr x1, 0(rs1)
+                            else
                             begin
                                 Expanded = {12'h000, RdRs1, 3'b000, 5'd1, 7'h67};
                             end
                         end
                     end
-                    3'b110:     // C.SWSP -> sw rs2, uimm(x2)
+                    3'b110:
                     begin
                         Expanded = {UimmSwsp[11:5], Rs2, 5'd2, 3'b010, UimmSwsp[4:0], 7'h23};
                     end
                     3'b111:
                     begin
-                        if (IS_RV64)    // C.SDSP -> sd rs2, uimm(x2)
+                        if (IS_RV64)
                         begin
                             Expanded = {UimmSdsp[11:5], Rs2, 5'd2, 3'b011, UimmSdsp[4:0], 7'h23};
                         end
-                        else            // C.FSWSP -> fsw rs2, uimm(x2)
+                        else
                         begin
                             Expanded = {UimmSwsp[11:5], Rs2, 5'd2, 3'b010, UimmSwsp[4:0], 7'h27};
                         end
                     end
-                    default:    // 001 C.FLDSP, 101 C.FSDSP: illegal
+                    3'b001:
                     begin
-                        Expanded = 32'h0000_0000;
+                        Expanded = {UimmLdsp, 5'd2, 3'b011, RdRs1, 7'h07};
                     end
+                    3'b101:
+                    begin
+                        Expanded = {UimmSdsp[11:5], Rs2, 5'd2, 3'b011, UimmSdsp[4:0], 7'h27};
+                    end
+                    default: ;
                 endcase
             end
 
-            // ── Quadrant 3: not a compressed parcel ──────────────────────────
             default:
             begin
                 Expanded = 32'h0000_0000;

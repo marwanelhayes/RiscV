@@ -1,24 +1,13 @@
-// =============================================================================
-// execute_interface.sv
-// -----------------------------------------------------------------------------
-// Execute verification interface. mck=driver, pck=monitor, RISC=passive view.
-//
-// The execute stage is checked as a block under the pipeline contract of the
-// hazard unit, which execute_top emulates: a random cache freeze
-// (MemStallBit) holds EX/MEM and EX; an FP instruction holds EX until the FPU
-// is done, and the instruction after a WFI until WfiStallE drops; an M redirect
-// squashes the younger EX instruction even when that instruction is waiting.
-// =============================================================================
 import shared_pkg::*;
 import execute_item_pkg::*;
 
+// Instantiated in execute_top as intf.
 interface execute_interface
 (
     input bit clk
 );
     localparam CLK = (CLK_PERIOD/5.0);
 
-    // ─── DUT input signals ──────────────────────────────────────────────────
     logic rst;
     logic                                    ValidE;
     logic                                    FetchExcE;
@@ -65,6 +54,7 @@ interface execute_interface
     logic [FINAL_FLP_WIDTH-1:0]              RD1FE;
     logic [FINAL_FLP_WIDTH-1:0]              RD2FE;
     fpu_operation_t                          FPUControlE;
+    flp_t                                    FmtE;
     round_mode_t                             RoundModeE;
     logic                                    FPURegWriteE;
     logic                                    FPUValidE;
@@ -86,12 +76,10 @@ interface execute_interface
     logic                                    MemStallBit;
     logic [63:0]                             MTime;
 
-    // ─── Pipeline-contract signals (driven by execute_top) ─────────────────
     logic                                    StallE;
     logic                                    StallM;
     logic                                    FlushM;
 
-    // ─── DUT output signals ─────────────────────────────────────────────────
     logic                                    ValidM;
     logic signed [FINAL_DATA_WIDTH-1:0]      ALUOutM;
     logic signed [FINAL_DATA_WIDTH-1:0]      WriteDataM;
@@ -116,6 +104,7 @@ interface execute_interface
     logic                                    FsOff;
     logic [2:0]                              Frm;
     logic [FINAL_FLP_WIDTH-1:0]              FPUOutM;
+    logic [FINAL_FLP_WIDTH-1:0]              FpStoreDataM;
     logic                                    FPURegWriteM;
     move_operation_t                         MoveOperationM;
     logic                                    FPUBusyE;
@@ -136,13 +125,13 @@ interface execute_interface
         output RdE, RegWriteE, CsrAccessE, CsrOperationE, CsrIndexE, SelectorE, ALUSrcE, MemWriteE;
         output MemReadE, MRetE, SRetE, WfiE, SFenceVmaE, EcallE, EbreakE, IllegaleInstructionE, RdFE, RD1FE, RD2FE;
         output AmoE, AmoOpE;
-        output FPUControlE, RoundModeE, FPURegWriteE, FPUValidE, MoveOperationE, ForwardFloatingAE, ForwardFloatingBE, Rs1FE;
+        output FPUControlE, FmtE, RoundModeE, FPURegWriteE, FPUValidE, MoveOperationE, ForwardFloatingAE, ForwardFloatingBE, Rs1FE;
         output ForwardFloatingCE, RD3FE, FpLoadE, FpStoreE;
         output Rs2FE, ResultW, FPUOutW, TimerInterrupt, ExternalInterrupt, SoftwareInterrupt, SExternalInterrupt, MemStallBit, MTime;
         input  StallE, StallM, FlushM, ValidM, ALUOutM, WriteDataM, RdM, PCSrcE;
         input  PCTargetE, RegWriteM, PCPlus4M, IsCompressedM, SelectorM, funct3M, CsrOutM, MemWriteM, MemReadM;
         input  TrapIsSet, TrapTakenM, TrapPendingM, SerializeM, CsrOutPC, RdFM, FpFlagsM, FpLoadM, FsOff, Frm;
-        input  FPUOutM, FPURegWriteM, MoveOperationM, FPUBusyE, FPUDoneE, WfiStallE;
+        input  FPUOutM, FpStoreDataM, FPURegWriteM, MoveOperationM, FPUBusyE, FPUDoneE, WfiStallE;
         input  SatpMode, SatpAsid, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid, TLBFlushVPN, TLBFlushAsid;
         input  AmoM, AmoOpM;
     endclocking:mck
@@ -156,17 +145,18 @@ interface execute_interface
         input RdE, RegWriteE, CsrAccessE, CsrOperationE, CsrIndexE, SelectorE, ALUSrcE, MemWriteE;
         input MemReadE, MRetE, SRetE, WfiE, SFenceVmaE, EcallE, EbreakE, IllegaleInstructionE, RdFE, RD1FE, RD2FE;
         input AmoE, AmoOpE;
-        input FPUControlE, RoundModeE, FPURegWriteE, FPUValidE, MoveOperationE, ForwardFloatingAE, ForwardFloatingBE, Rs1FE;
+        input FPUControlE, FmtE, RoundModeE, FPURegWriteE, FPUValidE, MoveOperationE, ForwardFloatingAE, ForwardFloatingBE, Rs1FE;
         input ForwardFloatingCE, RD3FE, FpLoadE, FpStoreE;
         input Rs2FE, ResultW, FPUOutW, TimerInterrupt, ExternalInterrupt, SoftwareInterrupt, SExternalInterrupt, MemStallBit, MTime, StallE;
         input StallM, FlushM, ValidM, ALUOutM, WriteDataM, RdM, PCSrcE, PCTargetE;
         input RegWriteM, PCPlus4M, IsCompressedM, SelectorM, funct3M, CsrOutM, MemWriteM, MemReadM, TrapIsSet, TrapTakenM, TrapPendingM, SerializeM;
         input CsrOutPC, RdFM, FpFlagsM, FpLoadM, FsOff, Frm;
-        input FPUOutM, FPURegWriteM, MoveOperationM, FPUBusyE, FPUDoneE, WfiStallE;
+        input FPUOutM, FpStoreDataM, FPURegWriteM, MoveOperationM, FPUBusyE, FPUDoneE, WfiStallE;
         input SatpMode, SatpAsid, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid, TLBFlushVPN, TLBFlushAsid;
         input AmoM, AmoOpM;
     endclocking:pck
 
+    // Drives idle values onto the interface signals at reset.
     task initialize ();
         rst <= 1'b0;
         ValidE <= 1'b0;
@@ -214,6 +204,7 @@ interface execute_interface
         RD1FE <= '0;
         RD2FE <= '0;
         FPUControlE <= NOOPERATION;
+        FmtE <= SINGLE;
         RoundModeE <= RNE;
         FPURegWriteE <= 1'b0;
         FPUValidE <= 1'b0;
@@ -239,7 +230,6 @@ interface execute_interface
     endtask:initialize
 
     // EX inputs change only when EX advances (StallE low), like ID/EX; the
-    // write-back inputs, interrupt lines, MTime and the freeze request change freely.
     task drv2intf (execute_item drv);
         @(mck);
         mck.rst <= drv.rst;
@@ -298,6 +288,7 @@ interface execute_interface
             mck.RD1FE <= drv.RD1FE;
             mck.RD2FE <= drv.RD2FE;
             mck.FPUControlE <= drv.FPUControlE;
+            mck.FmtE <= drv.FmtE;
             mck.RoundModeE <= drv.RoundModeE;
             mck.FPURegWriteE <= drv.FPURegWriteE;
             mck.FPUValidE <= drv.FPUValidE;
@@ -313,6 +304,7 @@ interface execute_interface
         end
     endtask:drv2intf
 
+    // Copies the interface signals into the monitor item through the passive clocking block.
     task intf2mon (execute_item mon);
         @(pck);
         mon.rst = pck.rst;
@@ -361,6 +353,7 @@ interface execute_interface
         mon.RD1FE = pck.RD1FE;
         mon.RD2FE = pck.RD2FE;
         mon.FPUControlE = pck.FPUControlE;
+        mon.FmtE = pck.FmtE;
         mon.RoundModeE = pck.RoundModeE;
         mon.FPURegWriteE = pck.FPURegWriteE;
         mon.FPUValidE = pck.FPUValidE;
@@ -411,6 +404,7 @@ interface execute_interface
         mon.FsOff = pck.FsOff;
         mon.Frm = pck.Frm;
         mon.FPUOutM = pck.FPUOutM;
+        mon.FpStoreDataM = pck.FpStoreDataM;
         mon.FPURegWriteM = pck.FPURegWriteM;
         mon.MoveOperationM = pck.MoveOperationM;
         mon.FPUBusyE = pck.FPUBusyE;

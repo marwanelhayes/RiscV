@@ -1,30 +1,18 @@
-// =============================================================================
-// mem_item_pkg.sv
-// -----------------------------------------------------------------------------
-// Memory stage sequence item package for UVM verification.
-// =============================================================================
+// Used by mem_agent_pkg, mem_driver_pkg, mem_flat_predictor_pkg, mem_interface, mem_monitor_pkg, mem_predictor_pkg, mem_scoreboard_pkg, mem_seq_pkg, mem_subscriber_pkg, mem_test_pkg and mem_top.
 package mem_item_pkg;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
     import shared_pkg::*;
 
-    // Page tables of mem_test: one table page per level, the leaf table (level 0) last, in
-    // the top of RAM below the I/O window, which no store reaches. RV32: Sv32 root (level 1) + leaf table. RV64: levels
-    // 4..0, so the root of Sv57 / Sv48 / Sv39 is the table of level 4 / 3 / 2 and entry 0 of every
-    // table points one level down: a VA whose upper segments are 0 gets the same walk in every mode.
     localparam int TABLE_LEVELS = (FINAL_DATA_WIDTH == 64) ? 5 : 2;
-    // The top 4 KiB of RAM is the I/O window of mem_top (PMA): uncached, no AMO / LR / SC, not a
-    // place for page tables (PTE reads from I/O fault), so the tables sit one page below it.
     localparam int IO_PAGES = 1;
     localparam logic [63:0] IO_LIMIT = 64'd1 << FINAL_ADDR_WIDTH;
     localparam logic [63:0] IO_BASE  = IO_LIMIT - 64'(IO_PAGES * 4096);
     localparam logic [33:0] TABLE_PA = (34'd1 << FINAL_ADDR_WIDTH) - 34'((TABLE_LEVELS + IO_PAGES) * 4096);
     localparam int PTE_BYTES = FINAL_DATA_WIDTH / 8;
-    localparam int CASES = (FINAL_DATA_WIDTH == 64) ? 10 : 7;      // special entries 1..CASES of a table (mem_test)
+    localparam int CASES = (FINAL_DATA_WIDTH == 64) ? 10 : 7;
 
-    // Misaligned access geometry (Unpriv §2.6): a load / store is natural, misaligned inside one cache word, or crosses
-    // a cache word, a cache line or a 4 KiB page (a page crossing is the last word of a page: also a word and line crossing)
     typedef enum {K_ALIGNED, K_IN_WORD, K_WORD, K_LINE, K_PAGE} mis_kind_t;
     localparam int MIS_WORD_BYTES = FINAL_DATA_WIDTH / 8;
     localparam int MIS_LINE_BYTES = CACHE_LINE_WORDS * MIS_WORD_BYTES;
@@ -32,7 +20,7 @@ package mem_item_pkg;
     localparam int MIS_BYTE_OFF_W = $clog2(MIS_WORD_BYTES);
     localparam int MIS_LINE_OFF_W = $clog2(MIS_LINE_BYTES);
 
-    // Class of an access of size bytes at va, from the address alone
+    // Classifies an access of size bytes at va from its address alone.
     function automatic mis_kind_t mis_kind (logic [63:0] va, int size);
         int word_off, line_off, page_off;
         word_off = int'(va % MIS_WORD_BYTES);
@@ -49,15 +37,17 @@ package mem_item_pkg;
         return K_WORD;
     endfunction:mis_kind
 
-    // Physical page number of the table of a level (0 = leaf table)
+    // Returns the physical page number of the table at a level (0 is the leaf table).
     function automatic logic [MMU_PPN_W-1:0] table_ppn (int level);
         return MMU_PPN_W'((TABLE_PA >> 12) + 34'(TABLE_LEVELS - 1 - level));
     endfunction:table_ppn
 
+    // Used by mem_agent, mem_driver, mem_monitor, mem_scoreboard, mem_seq and mem_subscriber as the transaction type.
     class mem_item extends uvm_sequence_item;
         
         `uvm_object_utils(mem_item)
 
+        // Constructs the memory item with the given name.
         function new (string name = "mem_item");
             super.new(name);
         endfunction: new
@@ -69,14 +59,12 @@ package mem_item_pkg;
         rand logic ValidM;
         rand logic TrapPendingM;
         rand logic MemReadM;
-        rand bit [1:0] addr_region;      // 0: low 4 KiB, 1: rest of RAM, 2: outside RAM
-        // Set by mem_berr_test: its flat predictor cannot know which uncached store gets an error response
+        rand bit [1:0] addr_region;
         static bit no_io_window = 0;
-        // Cleared by risc_top: its DUT runs at BENCH_MAP, which has no I/O window
         static bit dut_has_io = 1;
-        rand bit IoWindow;               // untranslated access into the I/O window (uncached; AMO / LR / SC fault)
-        rand mis_kind_t MisKind;         // alignment class of a load / store address
-        rand bit HiEdge;                 // K_PAGE: starts on the page before a page whose entry faults (fault on the high part)
+        rand bit IoWindow;
+        rand mis_kind_t MisKind;
+        rand bit HiEdge;
         rand logic signed [FINAL_DATA_WIDTH-1:0] ALUOutM;
         rand logic signed [FINAL_DATA_WIDTH-1:0] WriteDataM;
         rand logic [FINAL_DATA_WIDTH-1:0] PCPlus4M;
@@ -88,59 +76,57 @@ package mem_item_pkg;
         rand logic MemWriteM;
         rand fpr_t RdFM;
         rand logic [FINAL_FLP_WIDTH-1:0] FPUOutM;
+        rand logic [FINAL_FLP_WIDTH-1:0] FpStoreDataM;
         rand move_operation_t MoveOperationM;
         rand logic FPURegWriteM;
-        rand logic FpLoadM;              // FLW: the loaded word is the FPR result
-        rand logic AmoM;                 // A extension instruction
-        rand amo_op_t AmoOpM;            // its operation
-        rand bit reuse_lr_addr;          // SC targets the last LR address
+        rand logic FpLoadM;
+        rand logic AmoM;
+        rand amo_op_t AmoOpM;
+        rand bit reuse_lr_addr;
         rand logic MStatusSUM;
         rand logic MStatusMXR;
-        rand logic TLBFlush;             // SFENCE.VMA / satp write committed before this instruction
-        rand bit [9:0] CaseIdx;          // entry of the table of level TgtLevel hit by a translated access (mem_test tables)
-        rand bit [2:0] TgtLevel;         // level whose table holds CaseIdx; the segments above it are 0, those below pick page 0..31
-        rand bit NonCanon;               // RV64: translated VA with bits 63:va_bits-1 not all equal
+        rand logic TLBFlush;
+        rand bit [9:0] CaseIdx;
+        rand bit [2:0] TgtLevel;
+        rand bit NonCanon;
         rand vm_mode_t SatpMode;
         rand logic [MMU_ASID_W-1:0] SatpAsid;
-        logic [MMU_PPN_W-1:0] SatpPpn;   // root table of the mode (driven by the interface)
+        logic [MMU_PPN_W-1:0] SatpPpn;
         rand logic TLBFlushAnyVA;
         rand logic TLBFlushAnyAsid;
         rand logic [MMU_VPN_W-1:0] TLBFlushVPN;
         rand logic [MMU_ASID_W-1:0] TLBFlushAsid;
-        rand bit Na4Pmp;                 // PMP entry 0 = NA4 over one PTE word (a 4 B read fits, an 8 B read straddles)
+        rand bit Na4Pmp;
         rand bit [2:0] NaLevel;
         rand bit [4:0] NaEntry;
         static logic signed [FINAL_DATA_WIDTH-1:0] last_lr_addr = '0;
 
-        // Cache hit response (DUT output). 0 = cache miss, pipeline stalls and
-        // the *M inputs are held until the refill completes (CacheHitM == 1).
         logic CacheHitM;
-        logic DataExcM;                  // PMP or RAM access fault (output of the memory stage)
+        logic CacheHitC;
+        logic DataExcM;
         exc_cause_t DataExcCauseM;
-        logic [FINAL_DATA_WIDTH-1:0] DataTvalM;   // faulting address of the part that faulted (Priv §3.1.16)
-        mis_state_t MisPart;             // part of a crossing access in MEM (tied by mem_top / memory_wr, as DTLBHit)
+        logic [FINAL_DATA_WIDTH-1:0] DataTvalM;
+        mis_state_t MisPart;
         logic StallW;
         logic FlushW;
         logic FenceIM;
 
-        // ITLB side of the walker: request (driven by the mem_top ITLB stand-in) and answer
         logic ITLBMissF;
         logic [FINAL_DATA_WIDTH-1:0] VAddrI;
         logic FaultClearI;
         logic PTWBusy;
-        // Coverage view of the DTLB / walker (tied by mem_top, never compared)
         logic DTLBHit;
         logic DTLBVAFault;
-        logic PtePmpFault;               // PTE read denied by PMP
-        logic IoM, UncachedM, UcDone;    // M access in I/O; goes to the uncached port; port Done
+        logic PtePmpFault;
+        logic IoM, UncachedM, UcDone;
         logic [2:0] HitLevel;
-        logic [2:0] HitClass;            // 0 none, 1 G page other ASID, 2 G page same ASID, 3 ASID match, 4 VPN only (ASID miss)
+        logic [2:0] HitClass;
         logic ITLBWaitF;
         logic RefillI;
         logic [MMU_VPN_W-1:0] RefillVPN;
         logic [MMU_PPN_W-1:0] RefillPPN;
         logic [2:0] RefillLevel;
-        logic [6:0] RefillFlags;         // {G, D, A, U, X, W, R}
+        logic [6:0] RefillFlags;
         logic [MMU_ASID_W-1:0] RefillAsid;
         logic FaultI;
         logic FaultAccI;
@@ -158,18 +144,12 @@ package mem_item_pkg;
         move_operation_t MoveOperationW;
         logic FPURegWriteW;
 
-        // Compare mask set by the predictor: ReadDataW is only architectural
-        // for a load (for any other instruction it is a don't-care).
         bit chk_readdata = 1;
-        // FPUOutW of an FLW is the loaded word, defined only when the load is (no trap, no fault)
         bit chk_fpuout = 1;
-        // A crossing access that leaves MEM without a fault has run all its parts: LastPart is the one it leaves from
         bit chk_part = 0;
         mis_state_t LastPart;
 
 
-        // Entry 0 covers all of memory; Na4Pmp instead puts a 4-byte NA4 region (no permission, R, or R + W) on one
-        // PTE word and RWX over everything in entry 1: an 8-byte PTE read there is a partial match
         constraint PmpProfile
         {
             Na4Pmp dist {0:=7, 1:=3};
@@ -191,18 +171,11 @@ package mem_item_pkg;
                     PmpAddr[i] == (((i == 1) && Na4Pmp) ? '1 : '0);
         }
 
-        //Insert random resets at random times
         constraint LowResetProb 
         {
             rst dist {0:=5,1:=200};
         }
 
-        // Most accesses stay in the low 4 KiB so the small cache still hits; the rest of RAM and
-        // addresses outside it (access faults) are drawn too.
-        // A translated access walks the tables of mem_test: the segments of VA above level TgtLevel
-        // are 0 (entry 0 of each table points down), segment TgtLevel is CaseIdx, the segments
-        // between TgtLevel and 0 are 0, segment 0 and the same regions as above pick the page.
-        // NonCanon (RV64): the top bit differs from bit va_bits-1: a page fault, no walk.
         constraint AddrRegion
         {
             addr_region dist {0:=70, 1:=20, 2:=10};
@@ -231,10 +204,6 @@ package mem_item_pkg;
             (NonCanon && SatpMode == Sv57) -> (ALUOutM[FINAL_DATA_WIDTH-1] != ((ALUOutM >> 56) & 1));
         }
 
-        // Sv32 on RV32; Sv39 / Sv48 / Sv57 on RV64 (Bare is common enough to keep its checks). The page tables
-        // never change (stores skip the table pages), so a TLB entry never goes stale; the mode,
-        // SatpPpn and ASID may change with any item, a PMP change comes with a full flush (the driver).
-        // Flushes happen between memory instructions (they commit from a CSR / SFENCE.VMA).
         constraint Mmu
         {
             if (FINAL_DATA_WIDTH == 32)
@@ -252,7 +221,6 @@ package mem_item_pkg;
             (MemWriteM && !IoWindow) -> !(ALUOutM[12 +: MMU_IDX_W] inside {[TABLE_PA[16:12]:31]});
         }
 
-        // I/O window: a bare or machine-mode address inside [IO_BASE, IO_LIMIT) (any size, load / store / atomic)
         constraint IoWindowAddr
         {
             no_io_window -> (IoWindow == 0);
@@ -263,30 +231,24 @@ package mem_item_pkg;
 
         constraint TrapPendingProb { TrapPendingM dist {0:=95, 1:=5}; }
 
-        //Register destination cannot be zero in write
         constraint WriteRegNotZero
         {
             RegWriteM == 1 -> RdM != zero;
         }
 
-        // A bubble has no side effects; only an AMO* both reads and writes.
         constraint BubbleIsInert
         {
             !ValidM -> (!MemReadM && !MemWriteM && !RegWriteM && !FPURegWriteM && !AmoM);
             (MemReadM && MemWriteM) -> AmoM;
         }
 
-        // FLW as decode emits it: a valid word load that writes an FPR (no GPR), through the load path
         constraint FpLoadShape
         {
             FpLoadM dist {0:=90, 1:=10};
             FpLoadM -> (ValidM && MemReadM && !MemWriteM && !AmoM && FPURegWriteM && !RegWriteM &&
-                        (SelectorM == MemToReg) && (load_store_t'(funct3M) == W));
+                        (SelectorM == MemToReg) && (load_store_t'(funct3M) inside {W, D}));
         }
 
-        // Atomics as decode emits them: result through the load path, LR only
-        // reads, SC only writes, AMO* read and write; .W, and .D on RV64.
-        // An SC mostly targets the last LR address so it can succeed.
         constraint AtomicShape
         {
             AmoM dist {0:=80, 1:=20};
@@ -301,12 +263,12 @@ package mem_item_pkg;
             (AmoM && (AmoOpM == AMO_SC) && reuse_lr_addr) -> (ALUOutM == last_lr_addr);
         }
 
+        // Sets the last LR address when an LR commits without a trap.
         function void post_randomize();
             if(AmoM && !TrapPendingM && (AmoOpM == AMO_LR))
                 last_lr_addr = ALUOutM;
         endfunction:post_randomize
 
-        // Legal access sizes for the XLEN (LWU/LD/SD are RV64 only).
         constraint LegalAccess
         {
             if(FINAL_DATA_WIDTH == 64)
@@ -316,15 +278,14 @@ package mem_item_pkg;
             }
             else
             {
-                MemReadM  -> load_store_t'(funct3M) inside {B, HW, W, BU, HWU};
-                MemWriteM -> load_store_t'(funct3M) inside {B, HW, W};
+                MemReadM  -> (load_store_t'(funct3M) inside {B, HW, W, BU, HWU}) || (FpLoadM && (load_store_t'(funct3M) == D));
+                MemWriteM -> load_store_t'(funct3M) inside {B, HW, W, D};
+                AmoM      -> (load_store_t'(funct3M) == W);
+                ((MemReadM || MemWriteM) && (funct3M[1:0] == 2'd3)) -> (ALUOutM[1:0] == 2'b00);
             }
             MemReadM dist {0:=1, 1:=1};
         }
 
-        // Alignment of a load / store (Unpriv §2.6: misaligned accesses in main memory succeed; in I/O they fault):
-        // natural, misaligned inside a word, or crossing a word, a cache line or a page. LR / SC / AMO* are never
-        // misaligned (they trap in EX) and a byte has no misaligned form. Size = 1 << funct3M[1:0] bytes.
         constraint Alignment
         {
             MisKind dist {K_ALIGNED:=40, K_IN_WORD:=15, K_WORD:=20, K_LINE:=12, K_PAGE:=13};
@@ -338,13 +299,9 @@ package mem_item_pkg;
                                     (int'(ALUOutM[MIS_LINE_OFF_W-1:0]) + (1 << funct3M[1:0]) > MIS_LINE_BYTES) &&
                                     (int'(ALUOutM[11:0]) + (1 << funct3M[1:0]) <= MIS_PAGE_BYTES));
             (MisKind == K_PAGE) -> (int'(ALUOutM[11:0]) + (1 << funct3M[1:0]) > MIS_PAGE_BYTES);
-            // A store never reaches a table page, high part included
             ((MemWriteM && !IoWindow && (MisKind == K_PAGE))) -> !((ALUOutM[12 +: MMU_IDX_W] + 1) inside {[TABLE_PA[16:12]:31]});
         }
 
-        // High-part faults need a page whose entry faults right after a valid one (mem_test: leaf table entry 21 valid,
-        // 22 leaf beyond RAM, 23 valid, 24 V = 0) or, untranslated, the page below the I/O window (a misaligned
-        // access to I/O faults). Stores skip the second: they never reach the pages above the data pages.
         constraint PageEdge
         {
             HiEdge dist {0:=3, 1:=1};
@@ -365,6 +322,7 @@ package mem_item_pkg;
 
         
 
+        // Formats the inputs and outputs of the item as a string.
         virtual function string convert2str();
             return $sformatf({"Inputs: rst=%0d valid=%0d hit=%0d trap=%0d flush=%0d addr=%0h read=%0d write=%0d f3=%0d data=%0h satp=%s asid=%0h priv=%s ptw=%0d ",
                               "Outputs: valid=%0d read=%0h rd=%s reg_write=%0d exc=%0d tval=%0h part=%s"},
@@ -372,6 +330,7 @@ package mem_item_pkg;
                 ValidW, ReadDataW, RdW.name(), RegWriteW, DataExcM, DataTvalM, MisPart.name());
         endfunction: convert2str
 
+        // Compares this item (actual) against rhs (expected) field by field.
         virtual function bit do_compare(uvm_object rhs, uvm_comparer comparer);
             mem_item other;
             bit ok;
@@ -452,8 +411,6 @@ package mem_item_pkg;
         endfunction:do_compare
 
         // Full deep copy (used by clone() in the monitor and predictor MCOW).
-        // super.do_copy is a no-op here (no field-automation macros), so every
-        // field must be copied by hand or clones would come back empty.
         virtual function void do_copy (uvm_object rhs);
             mem_item other;
             if(!$cast(other, rhs))
@@ -462,7 +419,6 @@ package mem_item_pkg;
                 return;
             end
             super.do_copy(rhs);
-            // Inputs (*M) + cache response
             this.DataMode = other.DataMode;
             this.PmpCfg = other.PmpCfg;
             this.PmpAddr = other.PmpAddr;
@@ -473,6 +429,7 @@ package mem_item_pkg;
             this.MemReadM       = other.MemReadM;
             this.StallW         = other.StallW;
             this.CacheHitM      = other.CacheHitM;
+            this.CacheHitC      = other.CacheHitC;
             this.DataExcM       = other.DataExcM;
             this.DataExcCauseM  = other.DataExcCauseM;
             this.DataTvalM      = other.DataTvalM;
@@ -490,6 +447,7 @@ package mem_item_pkg;
             this.MemWriteM      = other.MemWriteM;
             this.RdFM           = other.RdFM;
             this.FPUOutM        = other.FPUOutM;
+            this.FpStoreDataM   = other.FpStoreDataM;
             this.MoveOperationM = other.MoveOperationM;
             this.FPURegWriteM   = other.FPURegWriteM;
             this.FpLoadM        = other.FpLoadM;
@@ -510,7 +468,6 @@ package mem_item_pkg;
             this.VAddrI         = other.VAddrI;
             this.FaultClearI    = other.FaultClearI;
             this.PTWBusy        = other.PTWBusy;
-            // Outputs (*W)
             this.ValidW         = other.ValidW;
             this.chk_readdata   = other.chk_readdata;
             this.ReadDataW      = other.ReadDataW;
@@ -544,8 +501,7 @@ package mem_item_pkg;
             this.FaultAccI      = other.FaultAccI;
         endfunction:do_copy
 
-        // Copy only the *M inputs (+ rst / CacheHitM). The predictor stamps the
-        // expected item with the matching cycle's inputs for readable messaging.
+        // Copies only the *M inputs, the reset flag and CacheHitM from rhs.
         virtual function void copy_inputs (uvm_object rhs);
             mem_item other;
             if(!$cast(other, rhs))
@@ -563,6 +519,7 @@ package mem_item_pkg;
             this.MemReadM       = other.MemReadM;
             this.StallW         = other.StallW;
             this.CacheHitM      = other.CacheHitM;
+            this.CacheHitC      = other.CacheHitC;
             this.ALUOutM        = other.ALUOutM;
             this.WriteDataM     = other.WriteDataM;
             this.PCPlus4M       = other.PCPlus4M;
@@ -574,6 +531,7 @@ package mem_item_pkg;
             this.MemWriteM      = other.MemWriteM;
             this.RdFM           = other.RdFM;
             this.FPUOutM        = other.FPUOutM;
+            this.FpStoreDataM   = other.FpStoreDataM;
             this.MoveOperationM = other.MoveOperationM;
             this.FPURegWriteM   = other.FPURegWriteM;
             this.FpLoadM        = other.FpLoadM;

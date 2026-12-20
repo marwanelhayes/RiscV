@@ -29,16 +29,25 @@
 // Core profile: the implementation choices the specs leave open, set the way
 // the core documents them (riscv_iss_pkg.sv header). Everything else is
 // Spike's own reading of the specs.
-//   - ISA rv<XLEN>imafc_zicsr_zicntr_zifencei_zicclsm_sstc (Zicclsm: misaligned loads/stores succeed), M, S and U modes (priv "MSU"),
-//     no mcountinhibit, WFI is a NOP (wfi_as_nop)
+//   - ISA rv<XLEN>imafdc_zicsr_zicntr_zifencei_zicclsm_sstc (Zicclsm: misaligned loads/stores succeed), M, S and U modes (priv "MSU"),
+//     WARL mcountinhibit, WFI is a NOP (wfi_as_nop)
 //   - Sv32 on RV32, Sv39 / Sv48 / Sv57 on RV64 (max_vaddr_bits 32 / 57),
 //     ASID on both (ASIDLEN 9 / 16), Svade: A/D are never written. The
 //     walker reads PTEs through mmio_load on the RAM below, PMP-checked as S;
 //     with commit logging Spike caches no TLB entry, only PTEs (pte_cache),
 //     which SFENCE.VMA, satp, privilege and MPP/MPRV/SUM/MXR changes flush
 //   - 16 PMP entries, 4-byte granularity, entry 0 resets to NAPOT RWX; no Smepmp CSRs
-//   - f0-f31 reset to +0 like x0-x31 (Spike's raw reset value is not a boxed
-//     single and would read as NaN)
+//   - f0-f31 reset to +0 like x0-x31 (Spike's raw reset value is not a +0 double
+//     and would read as NaN)
+//   - spec over Spike (Unpriv §2.6): at XLEN 32 an FLD/FSD whose address has bits 1:0 != 0 takes the
+//     load/store address-misaligned exception (cause 4/6, tval = address) as the core does. Spike
+//     would complete it under Zicclsm, so for that one step Zicclsm is switched off (see spike_step)
+//   - at XLEN 32 a 4-aligned FLD/FSD to a device takes the load/store access fault (cause 5/7,
+//     tval = address): mmio_* refuse devices for it (fld_insn); a misaligned one takes the
+//     misaligned exception above, in any region
+//   - spec over Spike (Unpriv §20.2): FCVT.D.S and FCVT.D.W[U] have an rm field that must be valid
+//     (static 101/110, dynamic with a reserved frm: illegal instruction); Spike ignores rm there, so for
+//     that one step mstatus.FS is set Off and Spike's own require_fp raises the illegal-instruction trap
 //   - scontext does not exist; medeleg bit 19 (Zicntr fault) is writable, as in Spike
 //   - misa is read-only; mvendorid = the core's value, marchid = 0
 //   - mtval/stval = 0 for illegal-instruction and breakpoint traps
@@ -93,6 +102,7 @@ struct mmio_feed_t {
 };
 mmio_feed_t feed;
 bool        amo_insn = false;    // the stepped instruction is an AMO / LR / SC (opcode 0x2F)
+bool        fld_insn = false;    // the stepped instruction is an RV32 FLD / FSD
 unsigned    xlen;
 
 // [a, a + len) inside [base, base + size)
@@ -119,7 +129,7 @@ public:
     bool mmio_load(reg_t a, size_t len, uint8_t* b) override {
         if (in_mem(a, len)) return copy(dmem.data() + (a - map.mem_base), len, b);
         if (in_rom(a, len)) return copy(rom.data() + (a - map.rom_base), len, b);   // an AMO faults on the store
-        if (amo_insn || !in_dev(a, len) || !feed.valid || feed.write || feed.addr != a) return false;
+        if (amo_insn || fld_insn || !in_dev(a, len) || !feed.valid || feed.write || feed.addr != a) return false;
         for (size_t i = 0; i < len; i++) b[i] = uint8_t(feed.rdata >> (8 * ((a + i) % (xlen / 8))));
         return true;
     }
@@ -128,7 +138,7 @@ public:
             for (size_t i = 0; i < len; i++) dmem[a - map.mem_base + i] = b[i];
             return true;
         }
-        return !amo_insn && in_dev(a, len);
+        return !amo_insn && !fld_insn && in_dev(a, len);
     }
     void proc_reset(unsigned) override {}
     const cfg_t& get_cfg() const override { return cfg; }
@@ -166,7 +176,8 @@ void apply_profile() {
     m[CSR_MISA]      = std::make_shared<const_csr_t>(proc, CSR_MISA, s->misa->read());
     m[CSR_MVENDORID] = std::make_shared<const_csr_t>(proc, CSR_MVENDORID, mvendorid);
     m[CSR_MARCHID]   = std::make_shared<const_csr_t>(proc, CSR_MARCHID, 0);
-    m.erase(CSR_MCOUNTINHIBIT);
+    // mcountinhibit: WARL with zero its only legal value (Priv §3.1.12): writes are ignored, reads give 0
+    m[CSR_MCOUNTINHIBIT] = std::make_shared<masked_csr_t>(proc, CSR_MCOUNTINHIBIT, 0, 0);
     m.erase(CSR_SCONTEXT);
 }
 
@@ -243,7 +254,7 @@ int spike_init(int xlen_in, const char* image, unsigned int mvendorid_in, const 
     while (addr + xlen / 8 <= map.mem_size && (data >> std::hex >> word))
         for (unsigned i = 0; i < xlen / 8; i++) put(addr++, uint8_t(word >> (8 * i)));
 
-    isa = "rv" + std::to_string(xlen) + "imafc_zicsr_zicntr_zifencei_zicclsm_sstc";
+    isa = "rv" + std::to_string(xlen) + "imafdc_zicsr_zicntr_zifencei_zicclsm_sstc";
     sim->cfg.isa = isa.c_str();
     sim->cfg.priv = "MSU";
     sim->cfg.wfi_as_nop = true;
@@ -263,7 +274,7 @@ void spike_reset() {
     proc->reset();
     proc->get_state()->pc = map.reset_pc;
     for (int i = 0; i < 32; i++)                          // profile: f0-f31 reset to +0 (NaN-boxed)
-        proc->get_state()->FPR.write(i, freg_t{{0xFFFFFFFF00000000ull, ~0ull}});
+        proc->get_state()->FPR.write(i, freg_t{{0, ~0ull}});
     std::fill(sim->dmem.begin(), sim->dmem.end(), 0);
     std::copy(sim->image.begin(), sim->image.end(), sim->dmem.begin());
     apply_profile();
@@ -275,7 +286,7 @@ void spike_step(svBit ext, svBit tmr, svBit sw, svBit sext, uint64_t csr_rdata, 
                 uint64_t* pc, unsigned int* insn, svBit* trap, svBit* interrupt,
                 uint64_t* cause, uint64_t* tval,
                 svBit* rd_we, int* rd, uint64_t* rd_val,
-                svBit* frd_we, int* frd, unsigned int* frd_val,
+                svBit* frd_we, int* frd, uint64_t* frd_val,
                 svBit* st_we, uint64_t* st_addr, int* st_size, uint64_t* st_data,
                 uint64_t* next_pc) {
     state_t* s = proc->get_state();
@@ -292,7 +303,51 @@ void spike_step(svBit ext, svBit tmr, svBit sw, svBit sext, uint64_t csr_rdata, 
     const uint32_t in = *insn;
     amo_insn = (in & 0x7F) == 0x2F;
 
+    // Spec over Spike (Unpriv §2.6): RV32 FLD (0x07) / FSD (0x27), funct3 011, address bits 1:0 != 0
+    // must raise address-misaligned; Zicclsm off makes Spike's own misaligned check throw it.
+    bool no_clsm = false;
+    fld_insn = false;
+    if (xlen == 32) {
+        bool     fpd = false;                  // FLD / FSD, 32-bit or compressed (Zcd)
+        uint32_t va = 0;
+        if ((in & 3) == 3) {
+            if ((((in & 0x7F) == 0x07) || ((in & 0x7F) == 0x27)) && ((in >> 12) & 7) == 3) {
+                const int32_t imm = (in & 0x7F) == 0x07 ? int32_t(in) >> 20
+                                                         : (int32_t(in & 0xFE000000) >> 20) | int32_t((in >> 7) & 0x1F);
+                fpd = true;
+                va = uint32_t(s->XPR[(in >> 15) & 0x1F]) + uint32_t(imm);
+            }
+        } else {
+            const uint32_t f3 = (in >> 13) & 7, q = in & 3;
+            if (q == 0 && (f3 == 1 || f3 == 5)) {                       // C.FLD, C.FSD
+                fpd = true;
+                va = uint32_t(s->XPR[8 + ((in >> 7) & 7)]) + (((in >> 5) & 3) << 6) + (((in >> 10) & 7) << 3);
+            } else if (q == 2 && f3 == 1) {                             // C.FLDSP
+                fpd = true;
+                va = uint32_t(s->XPR[2]) + (((in >> 2) & 7) << 6) + (((in >> 12) & 1) << 5) + (((in >> 5) & 3) << 3);
+            } else if (q == 2 && f3 == 5) {                             // C.FSDSP
+                fpd = true;
+                va = uint32_t(s->XPR[2]) + (((in >> 7) & 7) << 6) + (((in >> 10) & 7) << 3);
+            }
+        }
+        fld_insn = fpd;
+        no_clsm = fpd && (va & 3) != 0;
+    }
+    // Spec over Spike (Unpriv §20.2): reserved rm on FCVT.D.S / FCVT.D.W[U] is illegal; FS = Off makes Spike trap
+    reg_t saved_fs = 0;
+    bool  fs_off = false;
+    const uint32_t rm = (in >> 12) & 7, rs2f = (in >> 20) & 0x1F;
+    if ((in & 0x7F) == 0x53 && ((in >> 25) == 0x21 ? rs2f == 0 : ((in >> 25) == 0x69 && rs2f <= 1)) &&
+        (rm == 5 || rm == 6 || (rm == 7 && s->frm->read() > 4)) && (s->mstatus->read() & MSTATUS_FS) != 0) {
+        saved_fs = s->mstatus->read() & MSTATUS_FS;
+        s->mstatus->write(s->mstatus->read() & ~reg_t(MSTATUS_FS));
+        fs_off = true;
+    }
+    if (no_clsm) proc->set_extension_enable(EXT_ZICCLSM, false);
     proc->step(1);
+    if (no_clsm) proc->set_extension_enable(EXT_ZICCLSM, true);
+    if (fs_off) s->mstatus->write((s->mstatus->read() & ~reg_t(MSTATUS_FS)) | saved_fs);
+    fld_insn = false;
 
     const auto& w = s->log_reg_write;
     const bool trapped_m = w.count((CSR_MEPC << 4) | 4) && w.count((CSR_MCAUSE << 4) | 4);
@@ -317,7 +372,7 @@ void spike_step(svBit ext, svBit tmr, svBit sw, svBit sext, uint64_t csr_rdata, 
         for (const auto& [key, val] : w) {
             const int r = int(key >> 4);
             if ((key & 0xF) == 0 && r != 0) { *rd_we = 1; *rd = r; *rd_val = mask(val.v[0]); }
-            if ((key & 0xF) == 1)           { *frd_we = 1; *frd = r; *frd_val = uint32_t(val.v[0]); }
+            if ((key & 0xF) == 1)           { *frd_we = 1; *frd = r; *frd_val = val.v[0]; }
         }
         if (!s->log_mem_write.empty()) {
             const auto& [a, v, size] = s->log_mem_write.front();

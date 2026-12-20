@@ -1,11 +1,6 @@
-// =============================================================================
-// writeback_interface.sv
-// -----------------------------------------------------------------------------
-// Write-back stage interface: DUT signals, clocking block, and the tasks used
-// by the base driver/monitor (initialize, drv2intf, intf2mon).
-// =============================================================================
 import shared_pkg::*;
 import writeback_item_pkg::*;
+// Instantiated in writeback_top.
 interface writeback_interface 
 (
     input bit clk
@@ -28,10 +23,8 @@ interface writeback_interface
     logic [FINAL_DATA_WIDTH-1:0] ResultW;
     logic [FINAL_DATA_WIDTH-1:0] PCF;
 
-    //For clocking block the input output signal direction is with respect to the testbench not the design
     clocking mck @(posedge clk);
         default input #1step output #CLK; 
-        //default output #CLK;
         output #CLK rst;
         output #CLK PCSrcE;
         output #CLK StallF;
@@ -69,6 +62,7 @@ interface writeback_interface
     
     endclocking:pck
 
+    // Drives the write-back inputs to their idle values.
     task initialize;
         rst = 0;
         PCSrcE <= 0;
@@ -89,6 +83,7 @@ interface writeback_interface
 
 
 
+    // Copies the item fields onto the driver-side clocking block.
     task drv2intf (writeback_item drv);
         @(mck);
         mck.rst <= drv.rst;
@@ -105,6 +100,7 @@ interface writeback_interface
         mck.CsrOutPC <= drv.CsrOutPC;
     endtask:drv2intf
 
+    // Copies the sampled write-back inputs into the monitor item.
     task intf2mon (writeback_item mon);
         @(pck);
         mon.rst = pck.rst;

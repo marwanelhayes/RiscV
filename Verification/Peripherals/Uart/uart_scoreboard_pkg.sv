@@ -1,15 +1,4 @@
-// =============================================================================
-// uart_scoreboard_pkg.sv
-// -----------------------------------------------------------------------------
-// UART scoreboard: in-order cycle compare (tb_base_pkg::base_scoreboard) plus the
-// byte-stream check of the card:
-//   TX: every accepted THR byte appears once on TxByte/TxValid, in order.
-//   RX: every injected RX byte that the FIFO took is read once from RBR, in order.
-// The queues take the accept / pop decisions from the model flags of the expected
-// item and the bytes themselves from the actual pins (RxByte of the input, PRData
-// of the RBR read), so a DUT that loses, repeats or reorders a byte is caught
-// even if the model FIFO agreed. A reset empties both queues.
-// =============================================================================
+// Used by uart_env_pkg.
 package uart_scoreboard_pkg;
 
     import uvm_pkg::*;
@@ -17,13 +6,12 @@ package uart_scoreboard_pkg;
     import tb_base_pkg::*;
     import uart_item_pkg::*;
 
-    // =========================================================================
-    // uart_scoreboard: cycle compare and byte-stream check
-    // =========================================================================
+    // Used by uart_env_pkg as the scoreboard parameter of uart_env.
     class uart_scoreboard extends base_scoreboard #(uart_item);
 
         `uvm_component_utils(uart_scoreboard)
 
+        // Creates the scoreboard with its UVM name and parent.
         function new (string name = "uart_scoreboard", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new
@@ -33,6 +21,7 @@ package uart_scoreboard_pkg;
         int       tx_bytes;
         int       rx_bytes;
 
+        // Compares each cycle of actual and expected items and checks the TX and RX byte streams.
         virtual function void check_one (uart_item act, uart_item exp);
             super.check_one(act, exp);
             if(!act.rst)
@@ -41,7 +30,6 @@ package uart_scoreboard_pkg;
                 rx_q.delete();
                 return;
             end
-            // TxValid of this cycle belongs to a write of an earlier cycle
             if(act.TxValid)
             begin
                 if(tx_q.size() == 0)
@@ -59,7 +47,6 @@ package uart_scoreboard_pkg;
             end
             if(exp.ThrWrote)
                 tx_q.push_back(act.PWData[7:0]);
-            // RBR read pops before this cycle's byte arrives
             if(exp.RbrPopped)
             begin
                 if(rx_q.size() == 0)
@@ -79,7 +66,7 @@ package uart_scoreboard_pkg;
                 rx_q.push_back(act.RxByte);
         endfunction:check_one
 
-        // The test drains the FIFO and idles at the end: nothing may be left
+        // Checks that the FIFO is drained and no bytes are left at the end of the test.
         virtual function void check_phase (uvm_phase phase);
             super.check_phase(phase);
             if(tx_q.size() != 0)
@@ -88,6 +75,7 @@ package uart_scoreboard_pkg;
                 `uvm_error(get_type_name(), $sformatf("%0d injected RX bytes were never read from RBR", rx_q.size()))
         endfunction:check_phase
 
+        // Reports the number of TX and RX bytes checked.
         virtual function void report_phase (uvm_phase phase);
             super.report_phase(phase);
             `uvm_info(get_type_name(), $sformatf("TX bytes checked = %0d, RX bytes checked = %0d", tx_bytes, rx_bytes), UVM_MEDIUM)

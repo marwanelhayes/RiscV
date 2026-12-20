@@ -1,18 +1,13 @@
-// =============================================================================
-// decode_interface.sv
-// -----------------------------------------------------------------------------
-// Decode verification interface. mck=driver, pck=monitor, TEST=verif modport.
-// =============================================================================
 import shared_pkg::*;
 import decode_item_pkg::*;
 
+// Instantiated in decode_top as intf.
 interface decode_interface
 (
     input bit clk
 );
     localparam CLK = (CLK_PERIOD/5.0);
 
-    // ─── DUT input signals ──────────────────────────────────────────────────
     logic                                  rst;
     logic [FINAL_DATA_WIDTH-1:0]           PCPlus4D;
     logic [INSTR_WIDTH-1:0]                InstructionD;
@@ -32,7 +27,6 @@ interface decode_interface
     logic [2:0]                            Frm;
     logic                                  FsOff;
 
-    // ─── DUT output signals ─────────────────────────────────────────────────
     gpr_t                                  Rs1E, Rs2E, Rs1D, Rs2D, RdE;
     logic                                  ValidE, JumpE, JalrE;
     alu_operation_t                        ALUControlE;
@@ -51,6 +45,7 @@ interface decode_interface
     fpr_t                                  RdFE;
     logic [FINAL_FLP_WIDTH-1:0]            RD1FE, RD2FE;
     fpu_operation_t                        FPUControlE;
+    flp_t                                  FmtE;
     round_mode_t                           RoundModeE;
     logic                                  FPURegWriteE;
     move_operation_t                       MoveOperationE;
@@ -71,7 +66,7 @@ interface decode_interface
         input  RD1E, RD2E, SignImmE, PCBranchE, CsrIndexE, funct3E, PCPlus4E;
         input  RegWriteE, SelectorE, MemWriteE, MemReadE, BranchE, CsrAccessE, ALUSrcE, AuipcE, WordOpE, AmoE, AmoOpE;
         input  EcallE, EbreakE, MRetE, SRetE, WfiE, SFenceVmaE, IllegaleInstructionE;
-        input  RdFE, RD1FE, RD2FE, FPUControlE, RoundModeE, FPURegWriteE;
+        input  RdFE, RD1FE, RD2FE, FPUControlE, FmtE, RoundModeE, FPURegWriteE;
         input  MoveOperationE, Rs1FE, Rs2FE, FPUValidE;
         input  Rs1FD, Rs2FD, Rs3FD, Rs3FE, RD3FE, FpReadsD, FpLoadE, FpStoreE;
     endclocking:mck
@@ -85,11 +80,12 @@ interface decode_interface
         input RD1E, RD2E, SignImmE, PCBranchE, CsrIndexE, funct3E, PCPlus4E;
         input RegWriteE, SelectorE, MemWriteE, MemReadE, BranchE, CsrAccessE, ALUSrcE, AuipcE, WordOpE, AmoE, AmoOpE;
         input EcallE, EbreakE, MRetE, SRetE, WfiE, SFenceVmaE, IllegaleInstructionE;
-        input RdFE, RD1FE, RD2FE, FPUControlE, RoundModeE, FPURegWriteE;
+        input RdFE, RD1FE, RD2FE, FPUControlE, FmtE, RoundModeE, FPURegWriteE;
         input MoveOperationE, Rs1FE, Rs2FE, FPUValidE;
         input Rs1FD, Rs2FD, Rs3FD, Rs3FE, RD3FE, FpReadsD, FpLoadE, FpStoreE;
     endclocking:pck
 
+    // Drives idle values onto the interface signals at reset.
     task initialize;
         rst            <= 1'b0;
         PCPlus4D       <= '0;
@@ -113,6 +109,7 @@ interface decode_interface
         rst <= 1'b1;
     endtask:initialize
 
+    // Drives the driver item onto the interface through the master clocking block.
     task drv2intf (decode_item drv);
         @(mck);
         mck.rst            <= drv.rst;
@@ -135,6 +132,7 @@ interface decode_interface
         mck.FsOff          <= drv.FsOff;
     endtask:drv2intf
 
+    // Copies the interface signals into the monitor item through the passive clocking block.
     task intf2mon (decode_item mon);
         @(pck);
         mon.rst                  = pck.rst;
@@ -198,6 +196,7 @@ interface decode_interface
         mon.RD1FE                = pck.RD1FE;
         mon.RD2FE                = pck.RD2FE;
         mon.FPUControlE          = pck.FPUControlE;
+        mon.FmtE                 = pck.FmtE;
         mon.RoundModeE           = pck.RoundModeE;
         mon.FPURegWriteE         = pck.FPURegWriteE;
         mon.MoveOperationE       = pck.MoveOperationE;

@@ -1,12 +1,4 @@
-// =============================================================================
-// hazard_seq_pkg.sv
-// -----------------------------------------------------------------------------
-// Hazard unit sequences.
-//
-// hazard_seq         : 10000 fully random items.
-// hazard_directed_seq: 20000 items with registers limited to three per file.
-// The item loop comes from tb_base_pkg::base_seq.
-// =============================================================================
+// Used by hazard_test_pkg.
 package hazard_seq_pkg;
 
     import uvm_pkg::*;
@@ -15,13 +7,12 @@ package hazard_seq_pkg;
     import tb_base_pkg::*;
     import hazard_item_pkg::*;
 
-    // =========================================================================
-    // hazard_seq: 10000 random Hazard unit items
-    // =========================================================================
+    // Used by hazard_test_pkg.
     class hazard_seq extends base_seq #(hazard_item);
 
         `uvm_object_utils(hazard_seq)
 
+        // Constructs the hazard_seq object and passes its name to the base class.
         function new (string name = "hazard_seq");
             super.new(name);
             num_items = 10000;
@@ -29,22 +20,18 @@ package hazard_seq_pkg;
 
     endclass:hazard_seq
 
-    // =========================================================================
-    // hazard_directed_seq: forwarding-biased register choice
-    // =========================================================================
+    // Used by hazard_test_pkg.
     class hazard_directed_seq extends base_seq #(hazard_item);
 
         `uvm_object_utils(hazard_directed_seq)
 
+        // Constructs the hazard_directed_seq object and passes its name to the base class.
         function new (string name = "hazard_directed_seq");
             super.new(name);
             num_items = 20000;
         endfunction:new
 
-        // All sources/destinations come from a tiny shared set, so RdW/RdM often
-        // match Rs1E/Rs2E. Random RegWrite*/FPURegWrite* then drive every
-        // ForwardAE x ForwardBE combination (WB/MEM), which the uniform-random
-        // sequence hits only rarely.
+        // Randomizes one item with register choices that favour hazards.
         virtual function bit randomize_item ();
             return item.randomize() with {
                 Rs1E  inside {ra, sp, gp};

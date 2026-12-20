@@ -1,83 +1,34 @@
-// =============================================================================
-// cache.sv
-// -----------------------------------------------------------------------------
-// Parameterized cache with configurable WAY.
-//
-// WAY model:
-//   - WAY = 1                 -> direct-mapped cache
-//   - 1 < WAY < TOTAL_LINES           -> set-associative cache
-//   - WAY = TOTAL_LINES               -> fully associative cache
-//
-// Geometry defaults:
-//   TOTAL_LINES       = 32
-//   WAY        = 1
-//   SETS        = TOTAL_LINES         / WAY
-//   LINE_WORDS  = 4
-//   DATA_WIDTH  = 32
-//   Line size   = 4 words x 4 bytes = 16 bytes
-//   Capacity    = TOTAL_LINES   x LINE_WORDS x DATA_WIDTH/8
-//               = 32 x 4 x 4 = 512 bytes by default
-//
-// Data cache policy: write-back, write-allocate
-//   - Read hit:    return word immediately
-//   - Read-through: the cycle after the missed word arrives during a refill,
-//                  CacheHit is raised for exactly one cycle with that word (the
-//                  refill may still be running); any later cycle looks the line
-//                  up normally once the refill is complete
-//   - Read miss:   if the victim line is dirty, AXI burst write-back first;
-//                  then AXI burst read to fill the victim way
-//   - Write hit:   merge the enabled store bytes into the cached word and
-//                  mark the line dirty (no AXI traffic)
-//   - Write miss:  same refill as a read miss, then merge the enabled store
-//                  bytes into the filled line and mark it dirty
-//
-// Replacement policy for WAY > 1:
-//   - invalid way first
-//   - otherwise the true least recently used way of the set: each set keeps
-//     an age rank per way (0 = most recent, WAY-1 = least recent), updated
-//     on every hit and on every completed refill
-//
-// Storage:
-//   - data and tags have no reset; each is written by one port in an always_ff
-//     (data: one word per cycle with byte enables), so they can map to RAM
-//   - data has one read port, shared by CPU reads and write-back; the
-//     read-through word is a register of the arriving beat
-//   - valid, dirty and LRU state are reset flops
-//
-// I-cache: set READ_ONLY=1 to ignore/synthesize away write behavior.
-// =============================================================================
 
 import shared_pkg::*;
 
+// Instantiated in fetch_stage as ICache and in memory_stage as DCache.
 module cache
 #(
     parameter int  DATA_WIDTH   = 32,
     parameter int  ADDR_WIDTH   = 32,
-    parameter int  TOTAL_LINES  = 32,   // total cache lines, power of 2 recommended. This represents the cache capacity for lines of words. Multiply this value by LINE_WORDS to get the number of words stored in cache
-    parameter int  WAY          = 1,   // 1=direct, TOTAL_LINES =fully WAY
-    parameter int  LINE_WORDS   = 4,   // words per cache line, power of 2
-    parameter bit  READ_ONLY    = 1'b0,   // 1 for I-cache
+    parameter int  TOTAL_LINES  = 32,
+    parameter int  WAY          = 1,
+    parameter int  LINE_WORDS   = 4,
+    parameter bit  READ_ONLY    = 1'b0,
     parameter int  AXI_SIZE     = 4
 )
 (
     input  logic                  clk,
     input  logic                  rst,
 
-    // ── CPU-side interface ────────────────────────────────────────────────────
     input  logic [ADDR_WIDTH-1:0] CPUAddr,
     input  logic [DATA_WIDTH-1:0] CPUWriteData,
-    input  logic [(DATA_WIDTH/8)-1:0] CPUByteEn,  // Bytes written by a store
+    input  logic [(DATA_WIDTH/8)-1:0] CPUByteEn,
     input  logic                  CPUWriteEn,
     input  logic                  CPUReadEn,
     output logic [DATA_WIDTH-1:0] CPUReadData,
-    output logic                  CacheHit,     // 0 = pipeline must stall
+    output logic                  CacheHit,
 
-    input  logic                  CPUFlushAll,      // D-cache write-back request pulse
-    input  logic                  CPUInvalidateAll, // I-cache invalidate request pulse
+    input  logic                  CPUFlushAll,
+    input  logic                  CPUInvalidateAll,
     output logic                  CPUFlushDone,
     output logic                  CPUInvalidateDone,
 
-    // ── AXI4 master interface: write address channel ─────────────────────────
     output logic [ADDR_WIDTH-1:0] MAWAddr,
     output logic [7:0]            MAWLen,
     output logic [AXI_SIZE-1:0]   MAWSize,
@@ -85,19 +36,16 @@ module cache
     output logic                  MAWValid,
     input  logic                  MAWReady,
 
-    // ── AXI4 master interface: write data channel ────────────────────────────
     output logic [DATA_WIDTH-1:0] MWData,
     output logic [(DATA_WIDTH/8)-1:0] MWStrb,
     output logic                  MWLast,
     output logic                  MWValid,
     input  logic                  MWReady,
 
-    // ── AXI4 master interface: write response channel ────────────────────────
     output logic                  MBReady,
     input  axi_resp_t             MBResp,
     input  logic                  MBValid,
 
-    // ── AXI4 master interface: read address channel ──────────────────────────
     output logic [ADDR_WIDTH-1:0] MARAddr,
     output logic [7:0]            MARLen,
     output logic [AXI_SIZE-1:0]   MARSize,
@@ -105,7 +53,6 @@ module cache
     output logic                  MARValid,
     input  logic                  MARReady,
 
-    // ── AXI4 master interface: read data channel ─────────────────────────────
     output logic                  MRReady,
     input  logic [DATA_WIDTH-1:0] MRRData,
     input  axi_resp_t             MRRResp,
@@ -116,7 +63,7 @@ module cache
     localparam int DATA_BYTES  = DATA_WIDTH / 8;
     localparam int SETS        = TOTAL_LINES / WAY;
     localparam int LINE_BYTES  = LINE_WORDS * DATA_BYTES;
-    localparam int TRANSFER_SIZE = $clog2(DATA_BYTES);   // AXI size encoding (0=1B, 1=2B, 2=4B, ...)
+    localparam int TRANSFER_SIZE = $clog2(DATA_BYTES);
     localparam int BYTE_OFF_W  = (DATA_BYTES  > 1)  ? $clog2(DATA_BYTES)  : 0;
     localparam int OFF_W       = (LINE_BYTES  > 1)  ? $clog2(LINE_BYTES)  : 0;
     localparam int IDX_W_RAW   = (SETS        > 1)  ? $clog2(SETS)        : 0;
@@ -126,8 +73,6 @@ module cache
     localparam int WORD_W      = (WORD_W_RAW  > 0)  ? WORD_W_RAW          : 1;
     localparam int TAG_W       = ADDR_WIDTH - OFF_W - IDX_W_RAW;
 
-    // The cache must be smaller than the address space it caches
-    // (elaboration-time check).
     generate
         if(TAG_W < 1)
         begin:gen_bad_geometry
@@ -135,8 +80,6 @@ module cache
         end:gen_bad_geometry
     endgenerate
 
-    // The index must stay inside the 4 KiB page offset, so a later VIPT split
-    // stays legal (the caches are indexed with the translated PA today).
     generate
         if(SETS * LINE_BYTES > 4096)
         begin:gen_index_beyond_page
@@ -144,28 +87,26 @@ module cache
         end:gen_index_beyond_page
     endgenerate
 
-    logic valid_reg [SETS][WAY];  // valid bits
+    logic valid_reg [SETS][WAY];
     logic valid [SETS][WAY];
     logic dirty_reg [SETS][WAY];
-    logic [TAG_W-1:0] tags_reg [SETS][WAY];  // tags
-    logic [DATA_WIDTH-1:0] data_reg [SETS][WAY][LINE_WORDS];  // Data arrays
-    logic                  data_we;     // Data write port
+    logic [TAG_W-1:0] tags_reg [SETS][WAY];
+    logic [DATA_WIDTH-1:0] data_reg [SETS][WAY][LINE_WORDS];
+    logic                  data_we;
     logic [IDX_W-1:0]      data_idx;
     logic [WAY_W-1:0]      data_way;
     logic [WORD_W-1:0]     data_word;
     logic [DATA_WIDTH-1:0] data_wdata;
     logic [DATA_BYTES-1:0] data_be;
-    logic [IDX_W-1:0]      rd_idx;      // Data read port
+    logic [IDX_W-1:0]      rd_idx;
     logic [WAY_W-1:0]      rd_way;
     logic [WORD_W-1:0]     rd_word;
     logic [DATA_WIDTH-1:0] rd_data;
-    logic [DATA_WIDTH-1:0] rt_data_reg; // Read-through word
-    logic                  tag_we;      // Tag write (refill done)
-    logic [WAY_W-1:0]      fill_way;    // Way being refilled / written back
-    logic [WORD_W-1:0] counter_reg; // for tracking burst progress
+    logic [DATA_WIDTH-1:0] rt_data_reg;
+    logic                  tag_we;
+    logic [WAY_W-1:0]      fill_way;
+    logic [WORD_W-1:0] counter_reg;
     logic [WORD_W-1:0] counter;
-    logic [WAY_W-1:0] lru_way_empty_reg [SETS]; // for replacement logic
-    logic [WAY_W-1:0] lru_way_empty [SETS];
     logic pending_write;
     logic [DATA_WIDTH-1:0] pending_write_data;
     logic [(DATA_WIDTH/8)-1:0] pending_write_be;
@@ -178,7 +119,7 @@ module cache
     logic [IDX_W-1:0] CpuIdx;
     logic [TAG_W-1:0] CpuTag;
     logic [OFF_W-1:0] CpuOffset;
-    logic [OFF_W-1:BYTE_OFF_W] CpuWordOffset;       // word index inside the line (offset above the byte lane)
+    logic [OFF_W-1:BYTE_OFF_W] CpuWordOffset;
 
 
     logic [IDX_W-1:0] CpuIdx_reg;
@@ -215,11 +156,10 @@ module cache
 
     logic [WAY_W-1:0] lru_way [SETS];
 
-    logic and_valid_bits;
-
 
     axi_state_t state, next_state;
 
+    // Derives the flush and invalidate requests, their start and completion strobes and the walk end.
     always_comb
     begin
         flush_requested = CPUFlushAll || flush_pending;
@@ -233,6 +173,7 @@ module cache
         invalidate_done = (state == AXI_IDLE) && !flush_requested && invalidate_requested;
     end
 
+    // Holds pending flush and invalidate requests, the flushing flag and the one-cycle done pulses.
     always_ff @(posedge clk or negedge rst)
     begin
         if(!rst)
@@ -245,7 +186,6 @@ module cache
         end
         else
         begin
-            // A request waits for any outstanding transaction to finish.
             flush_pending <= flush_requested && !flush_done;
             invalidate_pending <= invalidate_requested && !invalidate_done;
             flushing <= (flushing || flush_start) && !flush_done;
@@ -254,7 +194,7 @@ module cache
         end
     end
 
-    // Byte-wise merge of a store into a cached word
+    // Byte-wise merge of a store into a cached word.
     function automatic logic [DATA_WIDTH-1:0] MergeBytes(
         input logic [DATA_WIDTH-1:0]     OldWord,
         input logic [DATA_WIDTH-1:0]     NewWord,
@@ -266,6 +206,7 @@ module cache
                 MergeBytes[8*b +: 8] = NewWord[8*b +: 8];
     endfunction:MergeBytes
 
+    // Splits the CPU address into byte offset, word offset, set index and tag.
     always_comb
     begin
         CpuOffset = CPUAddr[OFF_W-1:0];
@@ -283,11 +224,13 @@ module cache
     end
 
 
+    // Extracts the word offset of the latched request address.
     always_comb
     begin
         CpuWordOffset_reg = CpuOffset_reg[OFF_W-1:BYTE_OFF_W];
     end
 
+    // Compares the set tags to find the hit way and picks the victim: the first invalid way, else the LRU way.
     always_comb
     begin
         hit_array = '0;
@@ -299,7 +242,7 @@ module cache
             if(valid_reg[CpuIdx][i] && (tags_reg[CpuIdx][i] == CpuTag))
             begin
                 hit_array[i] = 1'b1;
-                hit_way |= WAY_W'(i);           // One-hot hit (SVA A1): OR-encode, no priority chain
+                hit_way |= WAY_W'(i);
             end
         end
 
@@ -312,18 +255,19 @@ module cache
         end
     end
 
-    always_comb
-    begin
-        and_valid_bits = 1'b1;
-        for(int i = 0; i < WAY; i++)
-        begin
-            and_valid_bits &= valid_reg[CpuIdx_reg][i];
-        end
-    end
-
     generate
         if(WAY == 1)
         begin : gen_direct_mapped
+            // A single way is always the victim.
+            always_comb
+            begin
+                foreach (lru_way[i])
+                begin
+                    lru_way[i] = '0;
+                end
+            end
+
+            // Reports a hit for a matching valid line or a completed read-through, and idle requests count as hit.
             always_comb
             begin
                 if(maintenance_active)
@@ -351,6 +295,7 @@ module cache
                 end
             end
 
+            // Returns the read-through word or the hit line word, otherwise zero.
             always_comb
             begin
                 if(read_through_hit_reg)
@@ -359,7 +304,7 @@ module cache
                 end
                 else if(hit_array[0] && CacheHit && (state == AXI_IDLE))
                 begin
-                    CPUReadData = rd_data;              // Idle port only: the array read serves the refill otherwise
+                    CPUReadData = rd_data;
                 end
                 else
                 begin
@@ -369,6 +314,7 @@ module cache
         end:gen_direct_mapped
         else
         begin:gen_set_associative
+            // Reports a hit for a matching valid line or a completed read-through, and idle requests count as hit.
             always_comb
             begin
                 if(maintenance_active)
@@ -396,13 +342,12 @@ module cache
                 end
             end
 
+            // Returns the hit line word or the read-through word, otherwise zero.
             always_comb
             begin
-                // Same priority as a per-way scan: the last way's hit beats the
-                // read-through word, which beats a hit in any other way
                 if(hit_array[WAY-1] && CacheHit && (state == AXI_IDLE))
                 begin
-                    CPUReadData = rd_data;              // rd_way = hit_way
+                    CPUReadData = rd_data;
                 end
                 else if(read_through_hit_reg)
                 begin
@@ -418,14 +363,12 @@ module cache
                 end
             end
 
-            // True LRU: per-set age ranks, kept as a permutation of
-            // 0..WAY-1 (0 = most recently used). A way is "used" by a hit on an
-            // idle access or by a successful refill into it.
             logic [WAY_W-1:0] lru_age [SETS][WAY];
             logic             lru_touch;
             logic [IDX_W-1:0] lru_touch_idx;
             logic [WAY_W-1:0] lru_touch_way;
 
+            // Selects the set and way that become most recently used on a refill completion or a hit.
             always_comb
             begin
                 lru_touch = 1'b0;
@@ -445,6 +388,7 @@ module cache
                 end
             end
 
+            // Updates the LRU age ranks: the touched way becomes youngest and younger-aged ways age by one.
             always_ff @(posedge clk or negedge rst)
             begin
                 if(!rst)
@@ -463,7 +407,7 @@ module cache
                 end
             end
 
-            // LRU way of each set = the way with the oldest age rank.
+            // Selects the way with the oldest age rank as the LRU way of each set.
             always_comb
             begin
                 foreach (lru_way[i])
@@ -477,6 +421,7 @@ module cache
         end:gen_set_associative
     endgenerate
 
+    // Latches the CPU request on a miss and steps the flush set and way counters.
     always_ff @(posedge clk or negedge rst)
     begin
         if(!rst)
@@ -518,43 +463,35 @@ module cache
                 pending_write_be <= CPUByteEn;
                 miss_line_addr <= {CPUAddr[ADDR_WIDTH-1:OFF_W], {OFF_W{1'b0}}};
                 victim_way_reg <= victim_way;
+                CpuTag_reg <= CpuTag;
                 if(WAY == TOTAL_LINES)
                 begin
                     CpuIdx_reg <= '0;
-                    CpuTag_reg <= CpuTag;
                 end
                 else
                 begin
                     CpuIdx_reg <= CpuIdx;
-                    CpuTag_reg <= CpuTag;
                 end
             end
         end
     end
 
+    // Registers the FSM state and the valid bits.
     always_ff @(posedge clk or negedge rst)
     begin
         if(!rst)
         begin
             state <= AXI_IDLE;
             foreach (valid_reg[i, j]) valid_reg[i][j] <= 1'b0;
-            foreach (lru_way_empty_reg[i]) lru_way_empty_reg[i] <= '0;
         end
         else
         begin
             state <= next_state;
             foreach (valid_reg[i, j]) valid_reg[i][j] <= !invalidate_done && valid[i][j];
-            foreach (lru_way_empty_reg[i])
-            begin
-                if (invalidate_done)
-                    lru_way_empty_reg[i] <= '0;
-                else
-                    lru_way_empty_reg[i] <= lru_way_empty[i];
-            end
         end
     end
 
-    // ─── Data and tag storage (no reset: valid_reg qualifies every line) ─────────
+    // Tag and data storage have no reset because valid_reg qualifies every line.
     always_comb
     begin
         if(WAY == 1)
@@ -563,13 +500,13 @@ module cache
             fill_way = victim_way_reg;
         if(state == AXI_IDLE)
         begin
-            rd_idx  = CpuIdx;                                   // CPU read
+            rd_idx  = CpuIdx;
             rd_way  = hit_way;
             rd_word = CpuWordOffset;
         end
         else
         begin
-            rd_idx  = CpuIdx_reg;                               // Write-back read
+            rd_idx  = CpuIdx_reg;
             rd_way  = fill_way;
             if(state == AXI_WR_ADDR)
                 rd_word = '0;
@@ -579,6 +516,7 @@ module cache
         rd_data = data_reg[rd_idx][rd_way][rd_word];
     end
 
+    // Writes the data bytes, the tag and the read-through word into storage.
     always_ff @(posedge clk)
     begin
         if(data_we)
@@ -588,9 +526,10 @@ module cache
         if(tag_we)
             tags_reg[CpuIdx_reg][fill_way] <= CpuTag_reg;
         if(read_through_hit)
-            rt_data_reg <= MRRData;                             // Missed word, returned next cycle
+            rt_data_reg <= MRRData;
     end
 
+    // Registers the AXI master channels, the beat counter and the refill status.
     always_ff @(posedge clk or negedge rst)
     begin
         if(!rst)
@@ -644,22 +583,25 @@ module cache
         begin:gen_read_only_cache
             for(genvar s = 0; s < SETS; s++) begin : gen_clean_set
                 for(genvar w = 0; w < WAY; w++) begin : gen_clean_way
+                    // Ties the dirty bit of a read-only cache to zero.
                     always_comb
                     begin
                         dirty_reg[s][w] = 1'b0;
                     end
                 end
             end
+            // Ties flush_advance low because a read-only cache has no write-back walk.
             always_comb
             begin
                 flush_advance = 1'b0;
             end
 
+            // Computes the next state and AXI channel values of the read-only cache.
             always_comb
             begin
                 next_state = state;
                 valid = valid_reg;
-                data_we = 1'b0;                     // Default write: refill beat
+                data_we = 1'b0;
                 data_idx = CpuIdx_reg;
                 data_way = fill_way;
                 data_word = counter_reg;
@@ -682,10 +624,10 @@ module cache
                 MARBurst_next = MARBurst;
                 MARValid_next = MARValid;
                 counter = counter_reg;
-                lru_way_empty = lru_way_empty_reg;
-                read_through_hit = 1'b0;          // one-cycle pulse: set only when the missed word arrives
+                read_through_hit = 1'b0;
                 refill_error = refill_error_reg;
 
+                // Steps the read-only refill FSM through idle, read address and read data.
                 case(state)
                     AXI_IDLE:
                     begin
@@ -824,10 +766,6 @@ module cache
                                     MARSize_next = '0;
                                     MARBurst_next = INCR;
                                     counter = '0;
-                                    if(!and_valid_bits)
-                                    begin
-                                        lru_way_empty[CpuIdx_reg] = lru_way_empty[CpuIdx_reg] + 1'b1;
-                                    end
                                 end
                             end
                         end:set_associative_read
@@ -841,6 +779,7 @@ module cache
 
             logic dirty [SETS][WAY];
 
+            // Registers the per-line dirty bits.
             always_ff @(posedge clk or negedge rst)
             begin
                 if(!rst)
@@ -853,11 +792,12 @@ module cache
                 end
             end
 
+            // Computes the next state and AXI channel values of the write-back cache.
             always_comb
             begin
                 next_state = state;
                 valid = valid_reg;
-                data_we = 1'b0;                     // Default write: refill beat
+                data_we = 1'b0;
                 data_idx = CpuIdx_reg;
                 data_way = fill_way;
                 data_word = counter_reg;
@@ -880,12 +820,12 @@ module cache
                 MARBurst_next = MARBurst;
                 MARValid_next = MARValid;
                 counter = counter_reg;
-                lru_way_empty = lru_way_empty_reg;
-                read_through_hit = 1'b0;          // one-cycle pulse: set only when the missed word arrives
+                read_through_hit = 1'b0;
                 refill_error = refill_error_reg;
                 dirty = dirty_reg;
                 flush_advance = 1'b0;
 
+                // Steps the write-back FSM through idle, refill, flush and write-back transfers.
                 case(state)
                     AXI_IDLE:
                     begin
@@ -934,7 +874,7 @@ module cache
                                     next_state = AXI_WR_ADDR;
                                     MAWValid_next = 1'b1;
                                     if(WAY == TOTAL_LINES)
-                                        MAWAddr_next = ADDR_WIDTH'({tags_reg[CpuIdx][victim_way], {OFF_W{1'b0}}});   // fully associative: no index field
+                                        MAWAddr_next = ADDR_WIDTH'({tags_reg[CpuIdx][victim_way], {OFF_W{1'b0}}});
                                     else
                                         MAWAddr_next = {tags_reg[CpuIdx][victim_way], CpuIdx, {OFF_W{1'b0}}};
                                     MAWLen_next = LINE_WORDS - 1;
@@ -989,7 +929,7 @@ module cache
                                 data_be = CPUByteEn;
                                 dirty[CpuIdx][0] = 1'b1;
                             end:direct_mapped_write
-                            else                            
+                            else
                             begin:set_associative_write
                                 data_we = 1'b1;
                                 data_idx = CpuIdx;
@@ -1035,7 +975,7 @@ module cache
                                     next_state = AXI_WR_ADDR;
                                     MAWValid_next = 1'b1;
                                     if(WAY == TOTAL_LINES)
-                                        MAWAddr_next = ADDR_WIDTH'({tags_reg[CpuIdx][victim_way], {OFF_W{1'b0}}});   // fully associative: no index field
+                                        MAWAddr_next = ADDR_WIDTH'({tags_reg[CpuIdx][victim_way], {OFF_W{1'b0}}});
                                     else
                                         MAWAddr_next = {tags_reg[CpuIdx][victim_way], CpuIdx, {OFF_W{1'b0}}};
                                     MAWLen_next = LINE_WORDS - 1;
@@ -1094,7 +1034,7 @@ module cache
                             MARLen_next = '0;
                             MARSize_next = '0;
                             MARBurst_next = INCR;
-                            MWData_next = rd_data;          // Word 0 of the victim
+                            MWData_next = rd_data;
                         end
                     end
 
@@ -1116,7 +1056,7 @@ module cache
                                 MWStrb_next = {(DATA_BYTES){1'b1}};
                                 MWValid_next = 1'b1;
                                 MWLast_next = ((counter_reg + 1'b1) == (LINE_WORDS - 1));
-                                MWData_next = rd_data;      // Word counter_reg+1 of the victim
+                                MWData_next = rd_data;
                             end
                         end
                     end
@@ -1126,9 +1066,6 @@ module cache
                         MBReady_next = 1'b1;
                         if(MBValid && MBReady)
                         begin
-                            // Any BRESP completes the write-back: an error is not
-                            // attributable to an instruction, so nothing is raised
-                            // and the line is treated as written (cache_sva reports it).
                             MBReady_next = 1'b0;
                             MAWValid_next = 1'b0;
                             if(flushing)
@@ -1189,7 +1126,7 @@ module cache
                                 begin
                                     data_we = 1'b1;
                                     if(pending_write && (counter == CpuWordOffset_reg))
-                                        data_wdata = MergeBytes(MRRData, pending_write_data, pending_write_be);  // Store miss
+                                        data_wdata = MergeBytes(MRRData, pending_write_data, pending_write_be);
                                 end
                                 else
                                 begin
@@ -1233,7 +1170,7 @@ module cache
                                 begin
                                     data_we = 1'b1;
                                     if(pending_write && (counter == CpuWordOffset_reg))
-                                        data_wdata = MergeBytes(MRRData, pending_write_data, pending_write_be);  // Store miss
+                                        data_wdata = MergeBytes(MRRData, pending_write_data, pending_write_be);
                                 end
                                 else
                                 begin
@@ -1273,10 +1210,6 @@ module cache
                                     MARSize_next = '0;
                                     MARBurst_next = INCR;
                                     counter = '0;
-                                    if(!and_valid_bits)
-                                    begin
-                                        lru_way_empty[CpuIdx_reg] = lru_way_empty[CpuIdx_reg] + 1'b1;
-                                    end
                                 end
                             end
                         end:set_associative_read_loop

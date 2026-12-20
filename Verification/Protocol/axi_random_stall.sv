@@ -1,23 +1,6 @@
-// =============================================================================
-// axi_random_stall.sv
-// -----------------------------------------------------------------------------
-// Verification-only AXI4 back-pressure shim between one master and one slave.
-//
-// On every channel the VALID seen by the receiver and the READY seen by the
-// sender are both gated by the same random per-cycle "open" bit, so a beat
-// still transfers only when VALID and READY are high together, and the
-// sender keeps its payload stable while the gate is closed - the AXI rules
-// hold, only the timing changes. This exposes pipeline-freeze bugs that a
-// zero-wait memory hides.
-//
-// Stall probability per channel per cycle: +AXI_STALL_PCT=<0..95> (default
-// 0 = transparent).
-//
-// Error injection: +AXI_BRESP_ERR_PCT=<0..100> turns that share of write
-// responses into SLVERR (default 0 = off). The slave still performs the write.
-// =============================================================================
 import shared_pkg::*;
 
+// Instantiated in bus_top as DramStalls, RomStalls, ApbStalls and ClintStalls.
 module axi_random_stall
 #(
     parameter int DATA_WIDTH = 32,
@@ -27,7 +10,6 @@ module axi_random_stall
 (
     input  logic clk,
 
-    // ── Master side (core / cache) ───────────────────────────────────────────
     input  logic [ADDR_WIDTH-1:0]     m_MAWAddr,
     input  logic [7:0]                m_MAWLen,
     input  logic [AXI_SIZE-1:0]       m_MAWSize,
@@ -54,7 +36,6 @@ module axi_random_stall
     output logic                      m_MRRLast,
     output logic                      m_MRRValid,
 
-    // ── Slave side (memory) ───────────────────────────────────────────────────
     output logic [ADDR_WIDTH-1:0]     s_MAWAddr,
     output logic [7:0]                s_MAWLen,
     output logic [AXI_SIZE-1:0]       s_MAWSize,
@@ -87,6 +68,7 @@ module axi_random_stall
     logic        open_aw = 1, open_w = 1, open_b = 1, open_ar = 1, open_r = 1;
     logic        b_err = 0;
 
+    // Reads the stall and bresp error percentages from the command line.
     initial
     begin
         void'($value$plusargs("AXI_STALL_PCT=%d", stall_pct));
@@ -95,7 +77,7 @@ module axi_random_stall
         void'($value$plusargs("AXI_BRESP_ERR_PCT=%d", bresp_err_pct));
     end
 
-    // Once VALID is visible, keep the gate open until READY accepts the beat.
+    // Keeps each channel gate open once VALID is visible, until READY accepts the beat.
     always @(posedge clk)
     begin
         open_aw <= (s_MAWValid && !s_MAWReady) || ($urandom_range(0, 99) >= stall_pct);
@@ -103,37 +85,33 @@ module axi_random_stall
         open_b  <= (m_MBValid && !m_MBReady) || ($urandom_range(0, 99) >= stall_pct);
         open_ar <= (s_MARValid && !s_MARReady) || ($urandom_range(0, 99) >= stall_pct);
         open_r  <= (m_MRRValid && !m_MRReady) || ($urandom_range(0, 99) >= stall_pct);
-        if(bresp_err_pct != 0 && !(m_MBValid && !m_MBReady))   // BRESP stable while waiting
+        if(bresp_err_pct != 0 && !(m_MBValid && !m_MBReady))
             b_err <= ($urandom_range(0, 99) < bresp_err_pct);
     end
 
+    // Gates the VALID and READY of each channel with the stall state.
     always_comb
     begin
-        // Write address
         s_MAWAddr  = m_MAWAddr;
         s_MAWLen   = m_MAWLen;
         s_MAWSize  = m_MAWSize;
         s_MAWBurst = m_MAWBurst;
         s_MAWValid = m_MAWValid & open_aw;
         m_MAWReady = s_MAWReady & open_aw;
-        // Write data
         s_MWData   = m_MWData;
         s_MWStrb   = m_MWStrb;
         s_MWLast   = m_MWLast;
         s_MWValid  = m_MWValid & open_w;
         m_MWReady  = s_MWReady & open_w;
-        // Write response
         m_MBResp   = b_err ? AXI_SLVERR : s_MBResp;
         m_MBValid  = s_MBValid & open_b;
         s_MBReady  = m_MBReady & open_b;
-        // Read address
         s_MARAddr  = m_MARAddr;
         s_MARLen   = m_MARLen;
         s_MARSize  = m_MARSize;
         s_MARBurst = m_MARBurst;
         s_MARValid = m_MARValid & open_ar;
         m_MARReady = s_MARReady & open_ar;
-        // Read data
         m_MRRData  = s_MRRData;
         m_MRRResp  = s_MRRResp;
         m_MRRLast  = s_MRRLast;

@@ -1,16 +1,8 @@
-// =============================================================================
-// csr_wr.sv
-// -----------------------------------------------------------------------------
-// Bind wrapper for the CSR file inside the full core (risc_top).
-//
-// Bound into the CSR file instance; copies its ports onto a csr_interface
-// and publishes it in uvm_config_db, so the CSR file environment
-// monitors the stage passively inside riscv_processor.
-// =============================================================================
 import uvm_pkg::*;
 `include "uvm_macros.svh"
 import shared_pkg::*;
 
+// Used by execute_top and risc_top via bind.
 interface csr_wr
 (
     input clk,
@@ -58,6 +50,7 @@ interface csr_wr
         .clk(clk)
     );
 
+    // Copies the CSR-stage DUT signals into the interface.
     always_comb
     begin
         csr_intf.rst = rst;
@@ -103,6 +96,7 @@ interface csr_wr
         csr_intf.TLBFlushAnyAsid = TLBFlushAnyAsid;
     end
 
+    // Publishes the CSR virtual interface in the configuration database.
     initial
     begin
         uvm_config_db #(virtual csr_interface)::set(null,"","CSR_INTF",csr_intf);

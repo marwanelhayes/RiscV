@@ -1,14 +1,7 @@
-// =============================================================================
-// pmp_sva.sv
-// -----------------------------------------------------------------------------
-// Decode the entries as half-open intervals in four-byte granules. The extra
-// high bits hold the exclusive end of an all-memory NAPOT range. An access
-// spans ExtraGrains+1 granules; the lowest entry touching any of them must
-// contain all of them (Priv §3.7.1.3).
-// =============================================================================
 import shared_pkg::*;
 import uvm_pkg::*;
 
+// Used by pmp_top and risc_top via bind.
 module pmp_sva #(parameter int ENTRIES = PMP_ENTRIES)
 (
     input logic [PMP_PA_W-1:0] PAddr,
@@ -23,6 +16,7 @@ module pmp_sva #(parameter int ENTRIES = PMP_ENTRIES)
     int Winner;
     bit Partial, MidOutside, InputsKnown;
 
+    // Computes the lowest entry that matches the access, using the granule ranges.
     always_comb
     begin
         longint unsigned first, mid, last, lo, hi, span;
@@ -41,18 +35,19 @@ module pmp_sva #(parameter int ENTRIES = PMP_ENTRIES)
             InputsKnown &= !$isunknown({PmpCfg[i], PmpAddr[i]});
             lo = PmpAddr[i];
             hi = lo;
+            // Computes the granule range of entry i from its address-matching mode.
             case (PmpCfg[i][4:3])
-                1: lo = (i == 0) ? 0 : PmpAddr[i-1];       // TOR
-                2: hi = lo + 1;                            // NA4
+                1: lo = (i == 0) ? 0 : PmpAddr[i-1];
+                2: hi = lo + 1;
                 3:
                 begin
-                    span = 2;                              // NAPOT starts at two granules
+                    span = 2;
                     for (int b = 0; b < PMP_ADDR_W && PmpAddr[i][b]; b++)
                         span <<= 1;
                     lo = (lo / span) * span;
                     hi = lo + span;
                 end
-                default: ;                                 // OFF is empty
+                default: ;
             endcase
             if (Winner == -1 && lo < hi && first < hi && last >= lo)
             begin
@@ -63,18 +58,23 @@ module pmp_sva #(parameter int ENTRIES = PMP_ENTRIES)
         end
     end
 
+    // Checks the allow decision against the reference model whenever the inputs are known.
     always_comb
         if (InputsKnown)
         begin
+            // The decision must be known whenever the inputs are known.
             a_known: assert final (!$isunknown(Allow))
                 else uvm_report_error("SVA_PMP", "Unknown decision for known inputs");
+            // An unmatched M-mode access must be allowed.
             a_m_nomatch_allow: assert final ((Winner < 0 && Mode == MachineMode) -> Allow)
                 else uvm_report_error("SVA_PMP", "Unmatched M-mode access denied");
+            // An unmatched S-mode or U-mode access must be denied.
             a_su_nomatch_deny: assert final ((Winner < 0 && Mode != MachineMode) -> !Allow)
                 else uvm_report_error("SVA_PMP", "Unmatched S/U-mode access allowed");
-            // The lowest entry touching any granule must contain every granule (Priv §3.7.1.3)
+            // An access only partly covered by a matching entry must be denied.
             a_partial_deny: assert final (!Partial || !Allow)
                 else uvm_report_error("SVA_PMP", "Partially covered access allowed");
+            // An access whose middle granule lies outside the matching entry must be denied.
             a_mid_deny: assert final (!MidOutside || !Allow)
                 else uvm_report_error("SVA_PMP", "Middle granule outside the matching entry but access allowed");
         end

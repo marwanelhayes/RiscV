@@ -1,11 +1,4 @@
-// =============================================================================
-// writeback_test_pkg.sv
-// -----------------------------------------------------------------------------
-// Write-back stage test: active writeback_env driven by writeback_seq.
-//
-// Configuration, environment, main sequence and objection handling come from
-// tb_base_pkg::block_test.
-// =============================================================================
+// Used by writeback_top.
 package writeback_test_pkg;
 
     import uvm_pkg::*;
@@ -15,13 +8,12 @@ package writeback_test_pkg;
     import writeback_seq_pkg::*;
     import writeback_config_pkg::*;
 
-    // =========================================================================
-    // writeback_test: stand-alone Write-back stage test
-    // =========================================================================
+    // Used by writeback_top.
     class writeback_test extends block_test #(writeback_config, writeback_env, writeback_seq, virtual writeback_interface);
 
         `uvm_component_utils(writeback_test)
 
+        // Constructs the writeback_test object and passes its name and parent to the base class.
         function new (string name = "writeback_test", uvm_component parent = null);
             super.new(name,parent);
         endfunction:new

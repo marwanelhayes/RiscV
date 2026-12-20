@@ -1,13 +1,4 @@
-// =============================================================================
-// clint_item_pkg.sv
-// -----------------------------------------------------------------------------
-// CLINT sequence item: one clock cycle of the APB4 port, plus the DUT outputs.
-//
-// The driver turns a randomized item into one APB transfer (setup cycle, access
-// cycle, Gap idle cycles); the monitor publishes one item per clock, so the
-// predictor and the scoreboard follow the DUT cycle by cycle. The kind picks
-// the register the transfer targets (ACLINT layout).
-// =============================================================================
+// Used by clint_interface, clint_agent_pkg, clint_driver_pkg, clint_env_pkg, clint_monitor_pkg, clint_predictor_pkg, clint_reg_block_pkg, clint_scoreboard_pkg, clint_seq_pkg and clint_subscriber_pkg.
 package clint_item_pkg;
 
     import uvm_pkg::*;
@@ -17,33 +8,33 @@ package clint_item_pkg;
     typedef enum {K_MSIP_W, K_MSIP_R, K_CMP_LO_W, K_CMP_LO_R, K_CMP_HI_W, K_CMP_HI_R,
                   K_TIME_LO_W, K_TIME_LO_R, K_TIME_HI_W, K_TIME_HI_R, K_UNMAPPED} clint_kind_t;
 
+    // Used by clint_driver, clint_monitor, clint_predictor, clint_scoreboard, clint_subscriber and clint_seq as the APB transaction.
     class clint_item extends uvm_sequence_item;
 
         `uvm_object_utils(clint_item)
 
+        // Constructs the item.
         function new (string name = "clint_item");
             super.new(name);
         endfunction:new
 
-        // ─── Stimulus ───────────────────────────────────────────────────────
         rand clint_kind_t   kind;
         rand logic          rst;
         rand logic          PWrite;
         rand logic [15:0]   PAddr;
         rand logic [31:0]   PWData;
         rand logic [3:0]    PStrb;
-        rand int unsigned   Gap = 1;            // idle cycles after the access (RAL items keep 1)
+        rand int unsigned   Gap = 1;
 
-        // ─── Sampled by the monitor (the driver owns PSel/PEnable) ───────────
+        bit                 PSplit, rtc_i;
         logic               PSel, PEnable;
         logic [31:0]        PRData;
         logic               PReady, PSlvErr;
         logic               MTimerIrq, MSoftIrq;
         logic [63:0]        MTime;
 
-        bit chk_rdata = 0;                      // PRData is defined: an access phase of a read
+        bit chk_rdata = 0;
 
-        // Low reset probability: reset in the middle of a run, not all the time
         constraint LowResetProb { rst dist {0:=1, 1:=500}; }
 
         constraint KindProb
@@ -52,7 +43,6 @@ package clint_item_pkg;
                        K_TIME_LO_W:=6, K_TIME_LO_R:=6, K_TIME_HI_W:=4, K_TIME_HI_R:=6, K_UNMAPPED:=10};
         }
 
-        // The kind fixes the word and the direction; word-aligned, as the bridge issues
         constraint Aligned { PAddr[1:0] == 2'b00; }
         constraint Target
         {
@@ -73,7 +63,6 @@ package clint_item_pkg;
             kind inside {K_MSIP_W, K_CMP_LO_W, K_CMP_HI_W, K_TIME_LO_W, K_TIME_HI_W} -> PWrite == 1'b1;
             kind inside {K_MSIP_R, K_CMP_LO_R, K_CMP_HI_R, K_TIME_LO_R, K_TIME_HI_R} -> PWrite == 1'b0;
         }
-        // APB4: PSTRB is low on reads
         constraint Strobes
         {
             PWrite  -> PStrb dist {4'hF:=6, [4'h0:4'hE]:/4};
@@ -82,11 +71,13 @@ package clint_item_pkg;
         constraint Data { PWData dist {32'h0000_0000:=2, 32'hFFFF_FFFF:=2, [32'h0:32'hFFFF_FFFF]:/6}; }
         constraint GapProb { Gap dist {0:=3, 1:=2, 2:=1, 3:=1}; }
 
+        // Returns the item fields as a string.
         virtual function string convert2str();
             return $sformatf("Inputs: rst=%0d kind=%s PSel=%0d PEnable=%0d PWrite=%0d PAddr=%04h PWData=%08h PStrb=%04b Gap=%0d Outputs: PRData=%08h PReady=%0d PSlvErr=%0d MTimerIrq=%0d MSoftIrq=%0d MTime=%016h",
                              rst, kind.name(), PSel, PEnable, PWrite, PAddr, PWData, PStrb, Gap, PRData, PReady, PSlvErr, MTimerIrq, MSoftIrq, MTime);
         endfunction:convert2str
 
+        // Compares one field, logs a mismatch and returns whether the two values are equal.
         function bit chk(string name, logic [63:0] act, logic [63:0] exp);
             if(act !== exp)
             begin
@@ -96,7 +87,7 @@ package clint_item_pkg;
             return 1'b1;
         endfunction:chk
 
-        // this = actual, rhs = expected
+        // Compares the output fields of this actual item against the expected item rhs.
         virtual function bit do_compare(uvm_object rhs, uvm_comparer comparer);
             clint_item e;
             bit ok;
@@ -114,6 +105,7 @@ package clint_item_pkg;
             return ok;
         endfunction:do_compare
 
+        // Copies all fields of rhs into this item.
         virtual function void do_copy(uvm_object rhs);
             clint_item r;
             super.do_copy(rhs);
@@ -124,6 +116,8 @@ package clint_item_pkg;
             end
             kind = r.kind;
             rst = r.rst;
+            PSplit = r.PSplit;
+            rtc_i = r.rtc_i;
             PSel = r.PSel;
             PEnable = r.PEnable;
             PWrite = r.PWrite;
@@ -140,10 +134,12 @@ package clint_item_pkg;
             chk_rdata = r.chk_rdata;
         endfunction:do_copy
 
-        // The predictor builds the expected item from the inputs of the sampled one
+        // Copies the input fields of r into this item.
         function void copy_inputs(clint_item r);
             kind = r.kind;
             rst = r.rst;
+            PSplit = r.PSplit;
+            rtc_i = r.rtc_i;
             PSel = r.PSel;
             PEnable = r.PEnable;
             PWrite = r.PWrite;

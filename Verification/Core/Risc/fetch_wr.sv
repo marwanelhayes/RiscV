@@ -1,15 +1,8 @@
-// =============================================================================
-// fetch_wr.sv
-// -----------------------------------------------------------------------------
-// Bind wrapper for the Fetch stage inside the full core (risc_top).
-//
-// Bound into the Fetch stage instance; copies its ports onto a fetch_interface
-// and publishes it in uvm_config_db, so the Fetch stage environment
-// monitors the stage passively inside riscv_processor.
-// =============================================================================
 import uvm_pkg::*;
 `include "uvm_macros.svh"
 import shared_pkg::*;
+import pipe_pkg::*;
+// Used by risc_top via bind.
 interface fetch_wr 
 (
     input clk,
@@ -43,14 +36,8 @@ interface fetch_wr
     input logic ITLBVAFault,
     input logic FaultClearI,
     
-    input logic [FINAL_DATA_WIDTH-1:0] PCPlus4D,
-    input logic [INSTR_WIDTH-1:0] InstructionD,
-    input logic ValidD,
-    input logic FetchExcD,
-    input exc_cause_t FetchExcCauseD,
+    input ifid_t IfIdD,
     input logic [FINAL_DATA_WIDTH-1:0] PCPlus4F,
-    input logic IsCompressedD,
-    input logic FetchExcHiD,
     input logic [FINAL_DATA_WIDTH-1:0] FetchVAddrF,
     input logic CacheHitF,
     input logic CacheHitRawF,
@@ -61,6 +48,7 @@ interface fetch_wr
     (
         .clk(clk)
     );
+    // Copies the fetch-stage DUT signals into the interface.
     always_comb 
     begin
         fetch_intf.rst = rst;
@@ -70,7 +58,7 @@ interface fetch_wr
         fetch_intf.PCF = PCF;
         fetch_intf.StallD = StallD;
         fetch_intf.FlushD = FlushD;
-        fetch_intf.StallBit = StallD;     // in the core the request is the pin
+        fetch_intf.StallBit = StallD;
         fetch_intf.FlushBit = FlushD;
         fetch_intf.SatpMode = SatpMode;
         fetch_intf.SatpAsid = SatpAsid;
@@ -93,23 +81,24 @@ interface fetch_wr
         fetch_intf.ITLBMissF = ITLBMissF;
         fetch_intf.ITLBHit = ITLBHit;
         fetch_intf.ITLBVAFault = ITLBVAFault;
-        fetch_intf.HitLevel = '0;       // ITLB entry view is only tied in fetch_top
+        fetch_intf.HitLevel = '0;
         fetch_intf.HitClass = '0;
         fetch_intf.FaultClearI = FaultClearI;
-        fetch_intf.PCPlus4D = PCPlus4D ;
-        fetch_intf.InstructionD = InstructionD ;
-        fetch_intf.ValidD = ValidD ;
-        fetch_intf.FetchExcD = FetchExcD;
-        fetch_intf.FetchExcCauseD = FetchExcCauseD;
+        fetch_intf.PCPlus4D = IfIdD.PCPlus4D;
+        fetch_intf.InstructionD = IfIdD.InstructionD;
+        fetch_intf.ValidD = IfIdD.ValidD;
+        fetch_intf.FetchExcD = IfIdD.FetchExcD;
+        fetch_intf.FetchExcCauseD = IfIdD.FetchExcCauseD;
         fetch_intf.PCPlus4F = PCPlus4F ;
-        fetch_intf.IsCompressedD = IsCompressedD;
-        fetch_intf.FetchExcHiD = FetchExcHiD;
+        fetch_intf.IsCompressedD = IfIdD.IsCompressedD;
+        fetch_intf.FetchExcHiD = IfIdD.FetchExcHiD;
         fetch_intf.FetchVAddrF = FetchVAddrF;
         fetch_intf.CacheHitF = CacheHitF;
         fetch_intf.CacheHitRawF = CacheHitRawF;
         fetch_intf.ParcelF = ParcelF;
     end
 
+    // Publishes the fetch virtual interface in the configuration database.
     initial
     begin
         uvm_config_db #(virtual fetch_interface)::set(null,"","INTF",fetch_intf);

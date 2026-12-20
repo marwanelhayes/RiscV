@@ -1,10 +1,4 @@
-// =============================================================================
-// ptw_monitor_pkg.sv
-// -----------------------------------------------------------------------------
-// PTW monitor: samples ptw_interface and publishes each ptw_item.
-//
-// All behaviour is inherited from tb_base_pkg::base_monitor.
-// =============================================================================
+// Used by ptw_agent_pkg.
 package ptw_monitor_pkg;
 
     import uvm_pkg::*;
@@ -12,13 +6,12 @@ package ptw_monitor_pkg;
     import tb_base_pkg::*;
     import ptw_item_pkg::*;
 
-    // =========================================================================
-    // ptw_monitor: sample the PTW and publish a copy of each item
-    // =========================================================================
+    // Used by ptw_agent_pkg.
     class ptw_monitor extends base_monitor #(ptw_item, virtual ptw_interface);
 
         `uvm_component_utils(ptw_monitor)
 
+        // Constructs the ptw_monitor object and passes its name and parent to the base class.
         function new (string name = "ptw_monitor", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

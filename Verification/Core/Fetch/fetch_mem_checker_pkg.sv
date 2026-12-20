@@ -1,10 +1,4 @@
-// =============================================================================
-// fetch_mem_checker_pkg.sv
-// -----------------------------------------------------------------------------
-// Instruction memory checker: compares the TB instruction memory with the
-// program image (binary1.txt of the program directory) plus the code overlay of
-// fetch_code_pkg, through the RAL backdoor.
-// =============================================================================
+// Used by fetch_env_pkg.
 package fetch_mem_checker_pkg;
 
     import uvm_pkg::*;
@@ -15,16 +9,19 @@ package fetch_mem_checker_pkg;
     import fetch_reg_block_pkg::*;
     import fetch_code_pkg::*;
 
+    // Used by fetch_env_pkg.
     class fetch_mem_checker extends uvm_component;
         `uvm_component_utils(fetch_mem_checker)
 
         fetch_reg_block         reg_block;
         virtual fetch_interface vif;
 
+        // Constructs the fetch_mem_checker component with its name and parent.
         function new(string name = "fetch_mem_checker", uvm_component parent = null);
             super.new(name, parent);
         endfunction
 
+        // Fetches the register block and the interface from the config database.
         virtual function void build_phase(uvm_phase phase);
             super.build_phase(phase);
             if(!uvm_config_db #(fetch_reg_block)::get(this, "", "REG_BLOCK", reg_block))
@@ -34,9 +31,6 @@ package fetch_mem_checker_pkg;
         endfunction
 
         // The image holds one 32-bit instruction per line; a DATA_WIDTH ROM
-        // word packs DATA_WIDTH/32 consecutive instructions (lowest address in
-        // the low half). Words past the end of the image must be zero, except
-        // the overlaid straddle parcels.
         task check_image();
             localparam int PER_WORD = FINAL_DATA_WIDTH / INSTR_WIDTH;
             int fd;

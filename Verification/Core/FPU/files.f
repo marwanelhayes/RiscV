@@ -1,4 +1,5 @@
 fpu_sva.sv
+flp_div_sva.sv
 flp_item_pkg.sv
 flp_config_pkg.sv
 flp_driver_pkg.sv

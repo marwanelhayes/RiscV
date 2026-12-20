@@ -1,28 +1,12 @@
-// =============================================================================
-// riscv_soc.sv
-// -----------------------------------------------------------------------------
-// The Linux SoC: the core with the QEMU-virt platform map, the AXI
-// address decoder, the boot ROM, the AXI->APB bridge and the APB peripherals
-// (sifive,test0 finisher, ACLINT-layout CLINT, PLIC, ns16550a UART). DRAM is
-// outside: its AXI port leaves the SoC so the bench can provide a large sparse
-// model and Design/ stays free of simulation-only memory.
-//
-// Responsibilities:
-//   - Run the core at VIRT_MAP with the reset vector in the boot ROM
-//   - Route the core's one AXI4 master: DRAM, ROM, APB bridge, DECERR (decoder)
-//   - Wire the interrupt lines: CLINT -> MTI/MSI and time, PLIC ctx0/ctx1 -> MEI/SEI,
-//     UART -> PLIC source UART_PLIC_SOURCE
-//   - Bring the UART byte stream and the finisher out to the bench
-// =============================================================================
 import shared_pkg::*;
 
+// Instantiated in soc_top and soc_vtop as DUT.
 module riscv_soc
 #(
-    parameter int DATA_WIDTH   = FINAL_DATA_WIDTH,     // XLEN
-    parameter int ADDR_WIDTH   = SOC_ADDR_WIDTH,       // physical bus width
+    parameter int DATA_WIDTH   = FINAL_DATA_WIDTH,
+    parameter int ADDR_WIDTH   = SOC_ADDR_WIDTH,
     parameter int AXI_SIZE     = CACHE_AXI_SIZE,
-    parameter int TIMEBASE_DIV = SOC_TIMEBASE_DIV,     // DT timebase-frequency = clk / TIMEBASE_DIV
-    // ─── Core ─────────────────────────────────────────────────────────────────
+    parameter int PCLK_DIV     = SOC_PCLK_DIV,
     parameter int   ALU_SUB_CONTROL_WIDTH = FINAL_ALU_SUB_CONTROL_WIDTH,
     parameter int   STAGES             = FINAL_FPU_STAGES,
     parameter flp_t PRECISION          = FINAL_PRECISION,
@@ -43,7 +27,6 @@ module riscv_soc
     parameter int   VPN_IDX_W          = MMU_IDX_W,
     parameter int   PPN_W              = MMU_PPN_W,
     parameter int   PTE_OFF_W          = MMU_PTE_OFF_W,
-    // ─── Memory map and devices ───────────────────────────────────────────────
     parameter logic [63:0] DRAM_BASE   = SOC_DRAM_BASE,
     parameter int   DRAM_LOG2          = SOC_DRAM_LOG2,
     parameter logic [63:0] ROM_BASE    = SOC_ROM_BASE,
@@ -64,11 +47,10 @@ module riscv_soc
     parameter int   UART_IRQ           = UART_PLIC_SOURCE
 )
 (
-    // ─── Clock and reset ──────────────────────────────────────────────────────
     input  logic                      clk,
-    input  logic                      rst,             // active low, asynchronous
+    input  logic                      rst,
+    input  logic                      rtc_i,
 
-    // ─── DRAM AXI4 master port (bench memory at SOC_DRAM_BASE) ────────────────
     output logic [ADDR_WIDTH-1:0]    DramAWAddr,
     output logic [7:0]               DramAWLen,
     output logic [AXI_SIZE-1:0]     DramAWSize,
@@ -95,7 +77,6 @@ module riscv_soc
     input  logic                     DramRLast,
     input  logic                     DramRValid,
 
-    // ─── Console UART and test finisher ───────────────────────────────────────
     output logic [7:0]                UartTxByte,
     output logic                      UartTxValid,
     input  logic [7:0]                UartRxByte,
@@ -105,22 +86,29 @@ module riscv_soc
     output logic [15:0]               SimCode
 );
 
-    // ─── Interrupts and time ──────────────────────────────────────────────────
+    logic                    PClk;
+    logic                    ARst;
+    logic                    PRst;
+
     logic                    MTimerIrq;
     logic                    MSoftIrq;
     logic                    MExtIrq;
     logic                    SExtIrq;
+    logic                    MExtIrqP;
+    logic                    SExtIrqP;
+    logic                    MExtIrqMeta;
+    logic                    SExtIrqMeta;
     logic [63:0]             MTime;
     logic                    UartIrq;
     logic [PLIC_SRCS:1]   IrqSources;
 
+    // Maps the UART interrupt onto its PLIC source input.
     always_comb
     begin
         IrqSources                   = '0;
         IrqSources[UART_IRQ] = UartIrq;
     end
 
-    // ─── Core master port ─────────────────────────────────────────────────────
     logic [ADDR_WIDTH-1:0]            CoreAWAddr;
     logic [7:0]                       CoreAWLen;
     logic [AXI_SIZE-1:0]              CoreAWSize;
@@ -147,7 +135,6 @@ module riscv_soc
     logic                             CoreRLast;
     logic                             CoreRValid;
 
-    // ─── Decoder targets: ROM and APB bridge ──────────────────────────────────
     logic [ADDR_WIDTH-1:0]            RomAWAddr;
     logic [7:0]                       RomAWLen;
     logic [AXI_SIZE-1:0]              RomAWSize;
@@ -199,20 +186,42 @@ module riscv_soc
     logic                             ApbRLast;
     logic                             ApbRValid;
 
-    // ─── APB bus (bridge -> devices) ──────────────────────────────────────────
-    logic [PLIC_LOG2-1:0] PAddr;                 // offset inside the device (widest window)
+    logic [ADDR_WIDTH-1:0]            ClintAWAddr;
+    logic [7:0]                       ClintAWLen;
+    logic [AXI_SIZE-1:0]              ClintAWSize;
+    axi_burst_t                       ClintAWBurst;
+    logic                             ClintAWValid;
+    logic                             ClintAWReady;
+    logic [DATA_WIDTH-1:0]            ClintWData;
+    logic [(DATA_WIDTH/8)-1:0]        ClintWStrb;
+    logic                             ClintWLast;
+    logic                             ClintWValid;
+    logic                             ClintWReady;
+    logic                             ClintBReady;
+    axi_resp_t                        ClintBResp;
+    logic                             ClintBValid;
+    logic [ADDR_WIDTH-1:0]            ClintARAddr;
+    logic [7:0]                       ClintARLen;
+    logic [AXI_SIZE-1:0]              ClintARSize;
+    axi_burst_t                       ClintARBurst;
+    logic                             ClintARValid;
+    logic                             ClintARReady;
+    logic                             ClintRReady;
+    logic [DATA_WIDTH-1:0]            ClintRData;
+    axi_resp_t                        ClintRResp;
+    logic                             ClintRLast;
+    logic                             ClintRValid;
+
+    logic [PLIC_LOG2-1:0]     PAddr;
     logic                     PWrite;
     logic [31:0]              PWData;
     logic [3:0]               PStrb;
     logic                     PEnable;
+    logic                     PSplit;
     logic                     PSelFinisher;
     logic [31:0]              PRDataFinisher;
     logic                     PReadyFinisher;
     logic                     PSlvErrFinisher;
-    logic                     PSelClint;
-    logic [31:0]              PRDataClint;
-    logic                     PReadyClint;
-    logic                     PSlvErrClint;
     logic                     PSelPlic;
     logic [31:0]              PRDataPlic;
     logic                     PReadyPlic;
@@ -222,7 +231,26 @@ module riscv_soc
     logic                     PReadyUart;
     logic                     PSlvErrUart;
 
-    // ─── Core ─────────────────────────────────────────────────────────────────
+    logic [CLINT_LOG2-1:0]    CPAddr;
+    logic                     CPWrite;
+    logic [31:0]              CPWData;
+    logic [3:0]               CPStrb;
+    logic                     CPEnable;
+    logic                     CPSplit;
+    logic                     CPSelClint;
+    logic [31:0]              CPRDataClint;
+    logic                     CPReadyClint;
+    logic                     CPSlvErrClint;
+
+    rcc #(.PCLK_DIV(PCLK_DIV)) Rcc
+    (
+        .clk(clk),
+        .rst(rst),
+        .PClk(PClk),
+        .ARst(ARst),
+        .PRst(PRst)
+    );
+
     riscv_processor #(
         .DATA_WIDTH(DATA_WIDTH),
         .ADDR_WIDTH(ADDR_WIDTH),
@@ -251,7 +279,7 @@ module riscv_soc
     Core
     (
         .clk(clk),
-        .rst(rst),
+        .rst(ARst),
         .ExternalInterrupt(MExtIrq),
         .TimerInterrupt(MTimerIrq),
         .SoftwareInterrupt(MSoftIrq),
@@ -284,11 +312,12 @@ module riscv_soc
         .MRRValid(CoreRValid)
     );
 
-    // ─── Address decoder: DRAM, ROM, APB bridge, DECERR ───────────────────────
     axi_decoder #(
         .DATA_WIDTH(DATA_WIDTH),
         .ADDR_WIDTH(ADDR_WIDTH),
         .AXI_SIZE(AXI_SIZE),
+        .CLINT_BASE(64'(CLINT_BASE)),
+        .CLINT_LOG2(CLINT_LOG2),
         .IO_BASE(IO_BASE),
         .IO_LIMIT(IO_LIMIT),
         .ROM_BASE(ROM_BASE),
@@ -298,7 +327,7 @@ module riscv_soc
     ) Decoder
     (
         .clk(clk),
-        .rst(rst),
+        .rst(ARst),
         .MAWAddr(CoreAWAddr),
         .MAWLen(CoreAWLen),
         .MAWSize(CoreAWSize),
@@ -398,14 +427,38 @@ module riscv_soc
         .ApbRData(ApbRData),
         .ApbRResp(ApbRResp),
         .ApbRLast(ApbRLast),
-        .ApbRValid(ApbRValid)
+        .ApbRValid(ApbRValid),
+        .ClintAWAddr(ClintAWAddr),
+        .ClintAWLen(ClintAWLen),
+        .ClintAWSize(ClintAWSize),
+        .ClintAWBurst(ClintAWBurst),
+        .ClintAWValid(ClintAWValid),
+        .ClintAWReady(ClintAWReady),
+        .ClintWData(ClintWData),
+        .ClintWStrb(ClintWStrb),
+        .ClintWLast(ClintWLast),
+        .ClintWValid(ClintWValid),
+        .ClintWReady(ClintWReady),
+        .ClintBReady(ClintBReady),
+        .ClintBResp(ClintBResp),
+        .ClintBValid(ClintBValid),
+        .ClintARAddr(ClintARAddr),
+        .ClintARLen(ClintARLen),
+        .ClintARSize(ClintARSize),
+        .ClintARBurst(ClintARBurst),
+        .ClintARValid(ClintARValid),
+        .ClintARReady(ClintARReady),
+        .ClintRReady(ClintRReady),
+        .ClintRData(ClintRData),
+        .ClintRResp(ClintRResp),
+        .ClintRLast(ClintRLast),
+        .ClintRValid(ClintRValid)
     );
 
-    // ─── Boot ROM (reset vector) ──────────────────────────────────────────────
     boot_rom #(.DATA_WIDTH(DATA_WIDTH), .ADDR_WIDTH(ADDR_WIDTH), .AXI_SIZE(AXI_SIZE), .ROM_LOG2(ROM_LOG2)) Rom
     (
         .clk(clk),
-        .rst(rst),
+        .rst(ARst),
         .MAWAddr(RomAWAddr),
         .MAWLen(RomAWLen),
         .MAWSize(RomAWSize),
@@ -433,24 +486,20 @@ module riscv_soc
         .MRRValid(RomRValid)
     );
 
-    // ─── AXI -> APB bridge ────────────────────────────────────────────────────
     axi_apb_bridge #(
         .DATA_WIDTH(DATA_WIDTH),
         .ADDR_WIDTH(ADDR_WIDTH),
         .AXI_SIZE(AXI_SIZE),
         .OFF_W(PLIC_LOG2),
-        .FINISHER_LOG2(FINISHER_LOG2),
-        .CLINT_LOG2(CLINT_LOG2),
-        .PLIC_LOG2(PLIC_LOG2),
-        .UART_LOG2(UART_LOG2),
-        .FINISHER_BASE(FINISHER_BASE),
-        .CLINT_BASE(CLINT_BASE),
-        .PLIC_BASE(PLIC_BASE),
-        .UART_BASE(UART_BASE)
-    ) Bridge
+        .NDEV(3),
+        .DEV_BASE({UART_BASE, PLIC_BASE, FINISHER_BASE}),
+        .DEV_LOG2({8'(UART_LOG2), 8'(PLIC_LOG2), 8'(FINISHER_LOG2)})
+    ) ApbBridge
     (
         .clk(clk),
-        .rst(rst),
+        .rst(ARst),
+        .PClk(PClk),
+        .PRst(PRst),
         .MAWAddr(ApbAWAddr),
         .MAWLen(ApbAWLen),
         .MAWSize(ApbAWSize),
@@ -481,29 +530,68 @@ module riscv_soc
         .PWData(PWData),
         .PStrb(PStrb),
         .PEnable(PEnable),
-        .PSelFinisher(PSelFinisher),
-        .PRDataFinisher(PRDataFinisher),
-        .PReadyFinisher(PReadyFinisher),
-        .PSlvErrFinisher(PSlvErrFinisher),
-        .PSelClint(PSelClint),
-        .PRDataClint(PRDataClint),
-        .PReadyClint(PReadyClint),
-        .PSlvErrClint(PSlvErrClint),
-        .PSelPlic(PSelPlic),
-        .PRDataPlic(PRDataPlic),
-        .PReadyPlic(PReadyPlic),
-        .PSlvErrPlic(PSlvErrPlic),
-        .PSelUart(PSelUart),
-        .PRDataUart(PRDataUart),
-        .PReadyUart(PReadyUart),
-        .PSlvErrUart(PSlvErrUart)
+        .PSplit(PSplit),
+        .PSel({PSelUart, PSelPlic, PSelFinisher}),
+        .PRData({PRDataUart, PRDataPlic, PRDataFinisher}),
+        .PReady({PReadyUart, PReadyPlic, PReadyFinisher}),
+        .PSlvErr({PSlvErrUart, PSlvErrPlic, PSlvErrFinisher})
     );
 
-    // ─── APB peripherals ──────────────────────────────────────────────────────
-    sim_finisher #(.OFF_W(FINISHER_LOG2)) Finisher
+    axi_apb_bridge #(
+        .DATA_WIDTH(DATA_WIDTH),
+        .ADDR_WIDTH(ADDR_WIDTH),
+        .AXI_SIZE(AXI_SIZE),
+        .OFF_W(CLINT_LOG2),
+        .NDEV(1),
+        .DEV_BASE(CLINT_BASE),
+        .DEV_LOG2(8'(CLINT_LOG2))
+    ) ClintBridge
     (
         .clk(clk),
-        .rst(rst),
+        .rst(ARst),
+        .PClk(clk),
+        .PRst(ARst),
+        .MAWAddr(ClintAWAddr),
+        .MAWLen(ClintAWLen),
+        .MAWSize(ClintAWSize),
+        .MAWBurst(ClintAWBurst),
+        .MAWValid(ClintAWValid),
+        .MAWReady(ClintAWReady),
+        .MWData(ClintWData),
+        .MWStrb(ClintWStrb),
+        .MWLast(ClintWLast),
+        .MWValid(ClintWValid),
+        .MWReady(ClintWReady),
+        .MBReady(ClintBReady),
+        .MBResp(ClintBResp),
+        .MBValid(ClintBValid),
+        .MARAddr(ClintARAddr),
+        .MARLen(ClintARLen),
+        .MARSize(ClintARSize),
+        .MARBurst(ClintARBurst),
+        .MARValid(ClintARValid),
+        .MARReady(ClintARReady),
+        .MRReady(ClintRReady),
+        .MRRData(ClintRData),
+        .MRRResp(ClintRResp),
+        .MRRLast(ClintRLast),
+        .MRRValid(ClintRValid),
+        .PAddr(CPAddr),
+        .PWrite(CPWrite),
+        .PWData(CPWData),
+        .PStrb(CPStrb),
+        .PEnable(CPEnable),
+        .PSplit(CPSplit),
+        .PSel(CPSelClint),
+        .PRData(CPRDataClint),
+        .PReady(CPReadyClint),
+        .PSlvErr(CPSlvErrClint)
+    );
+
+    sim_finisher #(.OFF_W(FINISHER_LOG2)) Finisher
+    (
+        .clk(PClk),
+        .rst(PRst),
         .PSel(PSelFinisher),
         .PEnable(PEnable),
         .PWrite(PWrite),
@@ -518,19 +606,21 @@ module riscv_soc
         .SimCode(SimCode)
     );
 
-    clint #(.TIMEBASE_DIV(TIMEBASE_DIV)) Clint
+    clint Clint
     (
         .clk(clk),
-        .rst(rst),
-        .PSel(PSelClint),
-        .PEnable(PEnable),
-        .PWrite(PWrite),
-        .PAddr(PAddr[CLINT_LOG2-1:0]),
-        .PWData(PWData),
-        .PStrb(PStrb),
-        .PRData(PRDataClint),
-        .PReady(PReadyClint),
-        .PSlvErr(PSlvErrClint),
+        .rst(ARst),
+        .rtc_i(rtc_i),
+        .PSel(CPSelClint),
+        .PEnable(CPEnable),
+        .PSplit(CPSplit),
+        .PWrite(CPWrite),
+        .PAddr(CPAddr),
+        .PWData(CPWData),
+        .PStrb(CPStrb),
+        .PRData(CPRDataClint),
+        .PReady(CPReadyClint),
+        .PSlvErr(CPSlvErrClint),
         .MTimerIrq(MTimerIrq),
         .MSoftIrq(MSoftIrq),
         .MTime(MTime)
@@ -538,8 +628,8 @@ module riscv_soc
 
     plic #(.SOURCES(PLIC_SRCS), .PRIO_W(PRIO_W), .OFF_W(PLIC_LOG2)) Plic
     (
-        .clk(clk),
-        .rst(rst),
+        .clk(PClk),
+        .rst(PRst),
         .PSel(PSelPlic),
         .PEnable(PEnable),
         .PWrite(PWrite),
@@ -550,14 +640,14 @@ module riscv_soc
         .PReady(PReadyPlic),
         .PSlvErr(PSlvErrPlic),
         .IrqSources(IrqSources),
-        .MExtIrq(MExtIrq),
-        .SExtIrq(SExtIrq)
+        .MExtIrq(MExtIrqP),
+        .SExtIrq(SExtIrqP)
     );
 
     uart_16550 #(.OFF_W(UART_LOG2), .RX_DEPTH(RX_DEPTH)) Uart
     (
-        .clk(clk),
-        .rst(rst),
+        .clk(PClk),
+        .rst(PRst),
         .PSel(PSelUart),
         .PEnable(PEnable),
         .PWrite(PWrite),
@@ -574,12 +664,31 @@ module riscv_soc
         .Irq(UartIrq)
     );
 
-    // Bits a device never reads: the high offset bits of the narrower windows
+    // Synchronizes the PLIC external interrupt levels from PCLK to ACLK through two flops.
+    always_ff @(posedge clk or negedge ARst)
+    begin
+        if (!ARst)
+        begin
+            MExtIrqMeta <= 1'b0;
+            MExtIrq     <= 1'b0;
+            SExtIrqMeta <= 1'b0;
+            SExtIrq     <= 1'b0;
+        end
+        else
+        begin
+            MExtIrqMeta <= MExtIrqP;
+            MExtIrq     <= MExtIrqMeta;
+            SExtIrqMeta <= SExtIrqP;
+            SExtIrq     <= SExtIrqMeta;
+        end
+    end
+
     logic unused_bits;
 
+    // Ties the unused address and split bits into a dummy signal.
     always_comb
     begin
-        unused_bits = ^PAddr[PLIC_LOG2-1:FINISHER_LOG2];
+        unused_bits = ^{PAddr[PLIC_LOG2-1:FINISHER_LOG2], PSplit};
     end
 
 endmodule

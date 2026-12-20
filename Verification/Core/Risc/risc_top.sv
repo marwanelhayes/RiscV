@@ -1,11 +1,7 @@
-// =============================================================================
-// risc_top.sv
-// -----------------------------------------------------------------------------
-// RISC-V processor top-level testbench module for UVM verification.
-// =============================================================================
+// Used by the simulator as the top-level testbench.
 module risc_top
 #(
-    parameter string PROGRAM_DIR = ""   // program image directory: vsim -gPROGRAM_DIR=<dir>
+    parameter string PROGRAM_DIR = ""
 );
 
     import uvm_pkg::*;
@@ -19,11 +15,10 @@ module risc_top
     risc_interface intf (clk);
     axi_interface #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) iaxi_intf (clk);
     axi_interface #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) daxi_intf (clk);
-    axi_interface #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) core_bus (clk);    // the core's one master port
+    axi_interface #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) core_bus (clk);
 
-    // mtime until the CLINT (B7.3): free-running from an offset that keeps
-    // time != mcycle and makes timeh roll over after 256 cycles.
     logic [63:0] MTime;
+    // Advances the machine timer each cycle after reset.
     always_ff @(posedge clk or negedge intf.rst)
         if(!intf.rst)
             MTime <= 64'h0000_0000_FFFF_FF00;
@@ -72,11 +67,8 @@ module risc_top
         .MRRValid(core_bus.MRRValid)
     );
 
-    // Published to the TB before any initial block runs (variable initializer)
     bit program_dir_set = tb_base_pkg::set_program_dir(PROGRAM_DIR);
 
-    // The core has one AXI4 master (axi_arbiter merges the I-cache and the D side).
-    // +AXI_STALL_PCT exercises every transaction under backpressure.
     axi_interface #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) ram_bus (clk);
     axi_random_stall #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) BusStalls
     (
@@ -139,8 +131,6 @@ module risc_top
         .MRRValid(ram_bus.MRRValid)
     );
 
-    // Passive taps: the I-cache and D-side channels in front of the arbiter, for the
-    // fetch predictor (I_AXI) and the memory-side envs (AXI_INTF); nothing drives the DUT.
     assign iaxi_intf.MARAddr = DUT.IMARAddr;
     assign iaxi_intf.MARLen = DUT.IMARLen;
     assign iaxi_intf.MARSize = DUT.IMARSize;
@@ -192,6 +182,7 @@ module risc_top
     assign daxi_intf.MBResp = DUT.DMBResp;
     assign daxi_intf.MBValid = DUT.DMBValid;
 
+    // Copies the reset into the AXI interfaces.
     always_comb
     begin
         iaxi_intf.rst = intf.rst;
@@ -234,16 +225,29 @@ module risc_top
         .*
     );
 
-    // ISA golden-model lock-step checker (the architectural reference)
     bind DUT commit_checker ISSChecker
     (
         .*,
+        .ValidM(ExMemM.ValidM),
+        .MemWriteM(ExMemM.MemWriteM),
+        .ALUOutM(ExMemM.ALUOutM),
+        .funct3M(ExMemM.funct3M),
+        .WriteDataM(ExMemM.WriteDataM),
+        .PCPlus4M(ExMemM.PCPlus4M),
+        .AmoM(ExMemM.AmoM),
+        .FpStoreDataM(ExMemM.FpStoreDataM),
+        .ValidW(MemWbW.ValidW),
+        .RegWriteW(MemWbW.RegWriteW),
+        .RdW(MemWbW.RdW),
+        .FPURegWriteW(MemWbW.FPURegWriteW),
+        .RdFW(MemWbW.RdFW),
+        .FPUOutW(MemWbW.FPUOutW),
         .ExternalInterruptM(Execute.ExternalInterruptM),
         .TimerInterruptM(Execute.TimerInterruptM),
         .SoftwareInterruptM(Execute.SoftwareInterruptM),
         .SExternalInterruptM(Execute.SExternalInterruptM),
         .MTime(Execute.MTimeM),
-        .IsCompressedM(Execute.IsCompressedM),
+        .IsCompressedM(ExMemM.IsCompressedM),
         .MepcM(Execute.CSR.Mepc),
         .McauseM(Execute.CSR.Mcause),
         .MtvalM(Execute.CSR.Mtval),
@@ -253,8 +257,12 @@ module risc_top
         .PrivModeM(Execute.CSR.PrivMode),
         .FflagsM(Execute.CSR.Fflags),
         .MStatusFSM(Execute.CSR.MStatusFS),
-        .AtomicStoreM(Memory.AmoM && Memory.CacheWriteEnM && Memory.CacheHitC),
-        .AtomicStoreDataM(Memory.StoreSrcM)
+        .AtomicStoreM(ExMemM.AmoM &&Memory.CacheWriteEnM && Memory.CacheHitC),
+        .AtomicStoreDataM(Memory.StoreSrcM),
+        .DataWriteM(Memory.CacheWriteEnM && Memory.CacheHitC),
+        .DataWriteAddrM(Memory.MemVAddrM),
+        .DataWriteDataM(Memory.StoreDataM),
+        .DataWriteByteEnM(Memory.ByteEnM)
     );
 
     bind DUT.Hazard hazard_wr HazardBind
@@ -263,43 +271,96 @@ module risc_top
     );
     
 
-    // Timing assertions (Verification/Core/<unit>/<unit>_sva.sv)
     bind fetch_stage   fetch_sva   FetchSva   (.*);
     bind decode_stage  decode_sva  DecodeSva  (.*);
-    bind execute_stage execute_sva ExecuteSva (.FpuIssue(FPU.valid), .DivIssue(DIVIDER.start), .*);
-    bind memory_stage  memory_sva  MemorySva  (.*);
+    bind execute_stage execute_sva ExecuteSva
+    (
+        .ValidE(IdExE.ValidE),
+        .RdE(IdExE.RdE),
+        .RegWriteE(IdExE.RegWriteE),
+        .MemWriteE(IdExE.MemWriteE),
+        .MemReadE(IdExE.MemReadE),
+        .AmoE(IdExE.AmoE),
+        .IllegaleInstructionE(IdExE.IllegaleInstructionE),
+        .FpLoadE(IdExE.FpLoadE),
+        .FpStoreE(IdExE.FpStoreE),
+        .FetchExcE(IdExE.FetchExcE),
+        .AmoOpE(IdExE.AmoOpE),
+        .funct3E(IdExE.funct3E),
+        .ValidM(ExMemM.ValidM),
+        .RdM(ExMemM.RdM),
+        .RegWriteM(ExMemM.RegWriteM),
+        .MemWriteM(ExMemM.MemWriteM),
+        .MemReadM(ExMemM.MemReadM),
+        .FPURegWriteM(ExMemM.FPURegWriteM),
+        .ALUOutM(ExMemM.ALUOutM),
+        .AmoM(ExMemM.AmoM),
+        .AmoOpM(ExMemM.AmoOpM),
+        .FpuIssue(FPU.valid),
+        .DivIssue(DIVIDER.start),
+        .*
+    );
+    bind memory_stage  memory_sva  MemorySva
+    (
+        .*,
+        .ValidM(ExMemM.ValidM),
+        .FenceIM(ExMemM.FenceIM),
+        .RegWriteM(ExMemM.RegWriteM),
+        .MemWriteM(ExMemM.MemWriteM),
+        .MemReadM(ExMemM.MemReadM),
+        .AmoM(ExMemM.AmoM),
+        .AmoOpM(ExMemM.AmoOpM),
+        .ALUOutM(ExMemM.ALUOutM),
+        .WriteDataM(ExMemM.WriteDataM),
+        .RdM(ExMemM.RdM),
+        .funct3M(ExMemM.funct3M),
+        .FpLoadM(ExMemM.FpLoadM),
+        .ValidW(MemWbW.ValidW),
+        .ReadDataW(MemWbW.ReadDataW),
+        .RegWriteW(MemWbW.RegWriteW),
+        .RdW(MemWbW.RdW),
+        .ALUOutW(MemWbW.ALUOutW),
+        .FPUOutW(MemWbW.FPUOutW),
+        .FPURegWriteW(MemWbW.FPURegWriteW)
+    );
     bind wb_stage      wb_sva      WbSva      (.*);
     bind hazard_unit   hazard_sva  HazardSva  (.*);
     bind risc_fpu fpu_sva #(.WIDTH(WIDTH)) FpuSva (.*);
     bind csr_file csr_sva CsrSva (.*);
-    bind tlb tlb_sva #(.ENTRIES(ENTRIES)) TlbSva (.*);           // ITLB and DTLB
+    bind tlb tlb_sva #(.ENTRIES(ENTRIES)) TlbSva (.*);
     bind ptw ptw_sva PtwSva (.*);
-    bind pmp pmp_sva #(.ENTRIES(ENTRIES)) PmpSva (.*);           // fetch and data/PTE PMP
-    bind axi_arbiter axi_arbiter_sva ArbiterSva (.*);                 // one transaction at a time
-    bind axi_arbiter AXI_Assertions #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) CoreAxiProtocol (.*);   // core master port
+    bind pmp pmp_sva #(.ENTRIES(ENTRIES)) PmpSva (.*);
+    bind axi_arbiter axi_arbiter_sva ArbiterSva (.*);
+    bind axi_arbiter AXI_Assertions #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) CoreAxiProtocol (.*);
     bind cache cache_sva #(.DATA_WIDTH(DATA_WIDTH), .ADDR_WIDTH(ADDR_WIDTH), .TOTAL_LINES(TOTAL_LINES), .WAY(WAY), .LINE_WORDS(LINE_WORDS)) CacheSva (.*);
 
+    // The CSR commit flag must match an advancing M-stage instruction.
     a_csr_commit: assert property (@(posedge clk) disable iff ($sampled(intf.rst) !== 1'b1)
-        DUT.Execute.CSR.Commit == (DUT.ValidM && !DUT.StallM))
+        DUT.Execute.CSR.Commit == (DUT.ExMemM.ValidM && !DUT.StallM))
         else uvm_report_error("SVA_COMMIT", "CSR commit differs from the advancing M instruction");
 
-    // FENCE.I drains MEM before an instruction can reach EX again.
+    // A FENCE.I start must squash the younger instructions in decode and execute.
     a_fence_issue: assert property (@(posedge clk) disable iff ($sampled(intf.rst) !== 1'b1)
-        DUT.FenceIStartE |=> DUT.FenceIM && !DUT.ValidD && !DUT.ValidE)
+        DUT.FenceIStartE |=> DUT.ExMemM.FenceIM && !DUT.IfIdD.ValidD && !DUT.IdExE.ValidE)
         else uvm_report_error("SVA_FENCE_I", "FENCE.I did not squash younger instructions on issue");
+    // While FENCE.I cache maintenance is busy, the pipeline must not advance or fetch.
     a_fence_wait: assert property (@(posedge clk) disable iff ($sampled(intf.rst) !== 1'b1)
-        DUT.FenceIBusyM |-> DUT.StallW && !DUT.ValidE && !DUT.Fetch.ICache.CPUReadEn)
+        DUT.FenceIBusyM |-> DUT.StallW && !DUT.IdExE.ValidE && !DUT.Fetch.ICache.CPUReadEn)
         else uvm_report_error("SVA_FENCE_I", "Pipeline advanced or fetched during cache maintenance");
+    // The I-cache invalidation must follow the D-cache write-back.
     a_fence_invalidate: assert property (@(posedge clk) disable iff ($sampled(intf.rst) !== 1'b1)
         DUT.CPUInvalidateAll |-> DUT.Memory.CPUFlushDone && DUT.FenceIBusyM)
         else uvm_report_error("SVA_FENCE_I", "I-cache invalidated before D-cache write-back completed");
+    // After FENCE.I completes, fetch restarts at PC+4.
     a_fence_restart: assert property (@(posedge clk) disable iff ($sampled(intf.rst) !== 1'b1)
-        DUT.FenceIRestartM |-> DUT.FenceIM && DUT.CPUInvalidateDone && !DUT.StallW ##1
-        DUT.PCF == $past(DUT.PCPlus4M) && DUT.ValidW && !DUT.ValidM)
+        DUT.FenceIRestartM |-> DUT.ExMemM.FenceIM && DUT.CPUInvalidateDone && !DUT.StallW ##1
+        DUT.PCF == $past(DUT.ExMemM.PCPlus4M) && DUT.MemWbW.ValidW && !DUT.ExMemM.ValidM)
         else uvm_report_error("SVA_FENCE_I", "FENCE.I did not complete and restart fetch at PC+4");
+    // Cover: FENCE.I restart reaches the next fetch PC.
     a_fence_restart_cover: cover property (@(posedge clk) disable iff ($sampled(intf.rst) !== 1'b1)
-        DUT.FenceIRestartM ##1 DUT.PCF == $past(DUT.PCPlus4M));
+        DUT.FenceIRestartM ##1 DUT.PCF == $past(DUT.ExMemM.PCPlus4M));
 
+    // Generates the clock.
     initial 
     begin
         clk = 0;
@@ -309,8 +370,7 @@ module risc_top
         end
     end
 
-    // Load 32-bit instructions into XLEN-wide little-endian RAM after its
-    // time-zero clear. Compliance images include code and initialized data.
+    // Loads the program image into data memory.
     initial
     begin
         localparam int PER_WORD = FINAL_DATA_WIDTH / INSTR_WIDTH;
@@ -328,7 +388,7 @@ module risc_top
         end
     end
 
-    // +UVM_TESTNAME selects the test (risc_test, risc_compliance_test)
+    // Publishes the interfaces in the configuration database and starts the test.
     initial
     begin
         uvm_config_db #(virtual risc_interface)::set(null,"","INTF",intf);

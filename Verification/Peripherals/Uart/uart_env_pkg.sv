@@ -1,23 +1,4 @@
-// =============================================================================
-// uart_env_pkg.sv
-// -----------------------------------------------------------------------------
-// UART environment.
-//
-// Agent, coverage subscriber, predictor and scoreboard come from
-// tb_base_pkg::base_env (monitor -> subscriber, predictor, scoreboard).
-//
-// Adds the register model (uart_ral_pkg) and the frontdoor adapter
-// (apb_reg_adapter_pkg): RAL accesses become uart_items on the agent sequencer,
-// so they take the same driver, monitor, predictor and scoreboard path as the
-// random traffic. auto_predict keeps the mirror of the RAL's own accesses.
-//
-// Exclusions (registers volatile by spec): RBR,
-// IIR, LSR, MSR are left out of uvm_reg_bit_bash_seq and of the reset compare of
-// uvm_reg_hw_reset_seq (NO_REG_BIT_BASH_TEST, NO_REG_HW_RESET_TEST). Nothing else
-// is excluded. Why: RBR pops the FIFO, IIR / LSR / MSR follow the FIFO and
-// interrupt state, so a write-then-read-back or a fixed reset value does not
-// exist for them.
-// =============================================================================
+// Used by uart_test_pkg.
 package uart_env_pkg;
 
     import uvm_pkg::*;
@@ -32,13 +13,12 @@ package uart_env_pkg;
     import uart_config_pkg::*;
     import uart_ral_pkg::*;
 
-    // =========================================================================
-    // uart_env: UART agent, coverage, predictor, scoreboard and register model
-    // =========================================================================
+    // Used by uart_test_pkg as the env parameter of uart_test.
     class uart_env extends base_env #(uart_config, uart_agent, uart_scoreboard, uart_subscriber, uart_predictor);
 
         `uvm_component_utils(uart_env)
 
+        // Creates the env with its UVM name and parent.
         function new (string name = "uart_env", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new
@@ -46,6 +26,7 @@ package uart_env_pkg;
         uart_reg_block                regmodel;
         apb_reg_adapter #(uart_item)  adapter;
 
+        // Creates the register model and its adapter, and disables bit-bash and reset tests on volatile and write-only registers.
         virtual function void build_phase (uvm_phase phase);
             uart_byte_reg volatile_regs[4];
             uart_byte_reg wo_regs[2];
@@ -61,9 +42,6 @@ package uart_env_pkg;
                 uvm_resource_db #(bit)::set({"REG::", volatile_regs[i].get_full_name()}, "NO_REG_BIT_BASH_TEST", 1, this);
                 uvm_resource_db #(bit)::set({"REG::", volatile_regs[i].get_full_name()}, "NO_REG_HW_RESET_TEST", 1, this);
             end
-            // THR, FCR are write-only: UVM refuses to read them (UVM/REG/WRTEONLY), so the
-            // reset compare and the read-back access test cannot run on them. THR's byte
-            // stream is checked by the scoreboard, FCR (8 bits wide: uvm_reg_bit_bash_seq bashes every bit of the byte, and only an all-WO field is skipped) by the IIR[7:6] compare of the predictor, no backdoor.
             foreach(wo_regs[i])
             begin
                 uvm_resource_db #(bit)::set({"REG::", wo_regs[i].get_full_name()}, "NO_REG_HW_RESET_TEST", 1, this);
@@ -71,6 +49,7 @@ package uart_env_pkg;
             end
         endfunction:build_phase
 
+        // Assigns the predictor to every register and sets the sequencer on both register maps.
         virtual function void connect_phase (uvm_phase phase);
             uart_byte_reg all_regs[12];
             super.connect_phase(phase);

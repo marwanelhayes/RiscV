@@ -1,33 +1,4 @@
-// =============================================================================
-// csr_predictor_pkg.sv
-// -----------------------------------------------------------------------------
-// Reference model (predictor) for the CSR file, built on the CSR state of the
-// ISA golden model (riscv_iss_pkg), so CSR semantics are defined once, from
-// the Privileged spec, for the CSR env, the execute env and the full-core
-// checker.
-//
-// Every CSR output is combinational (the trap is taken in the same cycle):
-//   - CsrOut   = read value of CsrIndex as the read mux gives it, whatever the
-//     mode (cycle counters and missing CSRs, which trap, are not predicted;
-//     time/timeh read MTime)
-//   - TrapTaken = Commit && (enabled interrupt pending || exception), where an
-//     interrupt is taken before the instruction (MEI > MSI > MTI; always
-//     enabled below M) and an unknown CSR, a CSR above the current mode, a
-//     U-mode counter read blocked by mcounteren, MRET outside M or WFI in U
-//     with TW = 1, or an fcsr access with mstatus.FS = Off is an
-//     illegal-instruction exception (an F opcode with FS = Off is decode's job)
-//   - FsOff = (mstatus.FS == Off)
-//   - fflags accrue (OR) the flags of an FP instruction, and FS becomes Dirty when it
-//     wrote an FPR or raised a flag, when it commits without a trap (Unpriv §20.2,
-//     Priv §3.1.6.7)
-//   - TrapIsSet = TrapTaken || (Commit && mret)
-//   - CsrOutPC = trap vector (vectored interrupts: base + 4*cause) or mepc
-//   - PrivMode = current mode; WfiStall = WFI retired and no enabled
-//     interrupt line (mip & mie) yet, regardless of mstatus.MIE and mode
-// State changes when Commit is high and is then mirrored into the RAL; the
-// privilege rules come from the ISA model's helpers (irq_code, sys_illegal,
-// do_mret). WfiWait is the only state that changes without Commit.
-// =============================================================================
+// Used by csr_env_pkg.
 package csr_predictor_pkg;
 
     import uvm_pkg::*;
@@ -38,27 +9,25 @@ package csr_predictor_pkg;
     import csr_reg_block_pkg::*;
     import riscv_iss_pkg::*;
 
+    // Used by csr_env as the predictor type.
     class csr_predictor extends base_predictor #(csr_item);
 
         `uvm_component_utils(csr_predictor)
 
         localparam int XL = FINAL_DATA_WIDTH;
-        localparam int S_SRC[3] = '{1, 5, 9};           // SSI, STI, SEI
+        localparam int S_SRC[3] = '{1, 5, 9};
         typedef logic [XL-1:0] x_t;
 
-        // ── B3 coverage (model state at the cycle the item is sampled) ──────
         covergroup priv_cg with function sample(logic [1:0] mode, bit csr, csr_index_t idx, bit exists,
                                                 logic [2:0] cen, bit trap, bit intr, int code,
                                                 bit wfi, bit tw, int wake);
             mode_cp:    coverpoint mode { bins u = {2'b00}; bins s = {2'b01}; bins m = {2'b11}; }
             csr_lvl_cp: coverpoint idx[9:8] iff(csr) { bins lvl[] = {[0:3]}; }
             exists_cp:  coverpoint exists iff(csr) { bins no = {0}; bins yes = {1}; }
-            // CSR privilege field x mode x exists
             csr_priv_cx: cross mode_cp, csr_lvl_cp, exists_cp iff(csr)
             {
-                ignore_bins no_h_csrs = binsof(csr_lvl_cp) intersect {2} && binsof(exists_cp.yes);   // no hypervisor CSRs
+                ignore_bins no_h_csrs = binsof(csr_lvl_cp) intersect {2} && binsof(exists_cp.yes);
             }
-            // User counter x its mcounteren bit x mode
             counter_cp: coverpoint idx iff(csr)
             {
                 bins cy = {cycle, cycleh};
@@ -67,18 +36,15 @@ package csr_predictor_pkg;
             }
             cen_bit_cp: coverpoint (idx inside {cycle, cycleh} ? cen[0] : idx inside {time_csr, timeh_csr} ? cen[1] : cen[2]) iff(csr);
             counter_cx: cross counter_cp, cen_bit_cp, mode_cp iff(csr);
-            // Exception cause / interrupt x mode
             exc_cp:  coverpoint code iff(trap && !intr) { bins c[] = {[0:11], 12, 13, 15}; }
             irq_cp:  coverpoint code iff(trap && intr) { bins c[] = {3, 7, 11}; }
             exc_cx:  cross mode_cp, exc_cp iff(trap && !intr);
             irq_cx:  cross mode_cp, irq_cp iff(trap && intr);
-            // WFI x mode x TW x wake source (0 none, 1 MEI, 2 MSI, 3 MTI)
             tw_cp:   coverpoint tw iff(wfi);
             wake_cp: coverpoint wake iff(wfi) { bins w[] = {[0:3]}; }
             wfi_cx:  cross mode_cp, tw_cp, wake_cp iff(wfi);
         endgroup
 
-        // mstatus.MPP written x MPP read back (WARL: 01/10 -> 00)
         covergroup mpp_cg with function sample(logic [1:0] wr, logic [1:0] rd);
             wr_cp: coverpoint wr { bins w[] = {[0:3]}; }
             rd_cp: coverpoint rd { bins u = {2'b00}; bins s = {2'b01}; bins m = {2'b11}; }
@@ -90,10 +56,6 @@ package csr_predictor_pkg;
             }
         endgroup
 
-        // B4 mode x delegation x enable, one sample per S-line (SSI/STI/SEI) that is pending
-        // while the CSR instruction commits: mie bit, mideleg bit, the global enable the
-        // line is subject to (SIE in S, always in U, never in M when delegated; MIE below M
-        // always on, in M MIE, when routed to M) and whether it was the interrupt taken
         covergroup s_irq_cg with function sample(logic [1:0] mode, int src, bit ie, bit dlg, bit gie, bit taken);
             mode_cp:  coverpoint mode { bins u = {2'b00}; bins s = {2'b01}; bins m = {2'b11}; }
             src_cp:   coverpoint src { bins ssi = {1}; bins sti = {5}; bins sei = {9}; }
@@ -104,20 +66,17 @@ package csr_predictor_pkg;
             irq_cx:   cross mode_cp, src_cp, ie_cp, dlg_cp, gie_cp, taken_cp
             {
                 ignore_bins taken_not_ready = binsof(taken_cp) intersect {1} && (binsof(ie_cp) intersect {0} || binsof(gie_cp) intersect {0});
-                ignore_bins m_not_deleg_gie = binsof(mode_cp.m) && binsof(dlg_cp) intersect {1} && binsof(gie_cp) intersect {1};   // delegated never enabled in M
-                ignore_bins u_gie_low = binsof(mode_cp.u) && binsof(gie_cp) intersect {0};   // enabled below M, always
-                ignore_bins s_gie_low = binsof(mode_cp.s) && binsof(dlg_cp) intersect {0} && binsof(gie_cp) intersect {0};   // M-routed is on in S
+                ignore_bins m_not_deleg_gie = binsof(mode_cp.m) && binsof(dlg_cp) intersect {1} && binsof(gie_cp) intersect {1};
+                ignore_bins u_gie_low = binsof(mode_cp.u) && binsof(gie_cp) intersect {0};
+                ignore_bins s_gie_low = binsof(mode_cp.s) && binsof(dlg_cp) intersect {0} && binsof(gie_cp) intersect {0};
             }
         endgroup
 
-        // B4 S trap entry (mode x delegated synchronous cause) and SRET (SPP x SPIE x SIE, TSR x mode)
         covergroup s_trap_cg with function sample(logic [1:0] mode, int code);
             mode_cp:  coverpoint mode { bins u = {2'b00}; bins s = {2'b01}; }
             cause_cp: coverpoint code
             {
                 bins c[] = {2, 3, 5, 7, 8, 9};
-                // IALIGN = 16: cause 0 cannot occur (Unpriv §27.1); misaligned loads and stores succeed in
-                // main memory, and misaligned I/O or LR/SC/AMO take access faults 5/7 (Unpriv §2.6, §13.4)
                 illegal_bins misaligned = {0, 4, 6};
             }
             trap_cx:  cross mode_cp, cause_cp;
@@ -132,8 +91,7 @@ package csr_predictor_pkg;
             tsr_cx:  cross tsr_cp, mode_cp;
         endgroup
 
-        // B4 mstatus.FS: state x fcsr access x outcome (an fcsr access traps only with FS = Off)
-        covergroup fs_cg with function sample(logic [1:0] fs, bit fcsr_acc, bit trap);   // trap = illegal-instruction exception
+        covergroup fs_cg with function sample(logic [1:0] fs, bit fcsr_acc, bit trap);
             fs_cp:   coverpoint fs { bins off = {0}; bins initial_ = {1}; bins clean = {2}; bins dirty = {3}; }
             use_cp:  coverpoint fcsr_acc { bins none = {0}; bins fcsr = {1}; }
             trap_cp: coverpoint trap;
@@ -144,9 +102,6 @@ package csr_predictor_pkg;
             }
         endgroup
 
-        // FS transitions at every commit: state before / after x what the instruction did
-        // (nothing, FPR write, flags only, both) x trap. Dirty is reached from every state exactly when the
-        // instruction wrote an FPR or raised a flag and did not trap (Priv §3.1.6.7).
         covergroup fs_dirty_cg with function sample(logic [1:0] fs_pre, logic [1:0] fs_post, bit wr, bit flags, bit trap);
             trans_cp: coverpoint {fs_pre, fs_post}
             {
@@ -162,7 +117,6 @@ package csr_predictor_pkg;
             trap_cp:  coverpoint trap;
             fs_dirty_cx: cross trans_cp, cause_cp, trap_cp
             {
-                // moving to Dirty needs a cause and no trap; staying below Dirty needs no cause or a trap
                 illegal_bins dirty_without_cause = (binsof(trans_cp.off_to_dirty) || binsof(trans_cp.initial_to_dirty) || binsof(trans_cp.clean_to_dirty)) &&
                                                   (binsof(cause_cp.none) || binsof(trap_cp) intersect {1});
                 illegal_bins stays_with_cause    = (binsof(trans_cp.off_stays) || binsof(trans_cp.initial_stays) || binsof(trans_cp.clean_stays)) &&
@@ -170,8 +124,6 @@ package csr_predictor_pkg;
             }
         endgroup
 
-        // fflags accrual at every commit: flags raised x whether fflags changed x trap.
-        // The OR of a flag already set changes nothing, and a trapping instruction accrues nothing.
         covergroup fflags_cg with function sample(logic [4:0] flags, bit changed, bit trap);
             flags_cp: coverpoint flags
             {
@@ -192,7 +144,6 @@ package csr_predictor_pkg;
             }
         endgroup
 
-        // B5.3: SFENCE.VMA and satp access in each mode with TVM clear / set (legal in M, in S iff TVM = 0, never in U)
         covergroup mmu_cg with function sample(logic [1:0] mode, bit tvm, bit sfence);
             mode_cp: coverpoint mode { bins u = {2'b00}; bins s = {2'b01}; bins m = {2'b11}; }
             tvm_cp:  coverpoint tvm  { bins clear = {0}; bins set = {1}; }
@@ -200,9 +151,6 @@ package csr_predictor_pkg;
             mmu_cx:  cross mode_cp, tvm_cp, op_cp;
         endgroup
 
-        // B5.4 satp write (committed, no trap): MODE written x flush (MODE change flushes, same MODE does not),
-        // ASID value class, medeleg page-fault delegation. wmode is the MODE field of the written value
-        // (RV32: bit 31 as 0 / 1); an RV64 MODE other than 0, 8, 9, 10 is unsupported and must change nothing.
         covergroup satp_cg with function sample(logic [3:0] wmode, bit asid_zero, bit asid_ones, bit flush);
             wmode_cp: coverpoint wmode
             {
@@ -218,34 +166,28 @@ package csr_predictor_pkg;
             asid_cp:  coverpoint {asid_ones, asid_zero} { bins zero = {2'b01}; bins ones = {2'b10}; bins other = {2'b00}; }
             wmode_x_flush: cross wmode_cp, flush_cp
             {
-                // an unsupported MODE changes nothing, so it can never flush (Priv 12.1.11)
                 illegal_bins unsupported_flush = binsof(flush_cp.mode_change) && (binsof(wmode_cp.unsup_lo) || binsof(wmode_cp.unsup_hi));
             }
             supported_cp: coverpoint (wmode inside {4'd0, 4'd8, 4'd9, 4'd10} || (XL == 32)) { bins unsupported = {[0:1]} with (item == 0 && XL == 64); bins supported = {1}; }
             asid_x_supported: cross asid_cp, supported_cp;
         endgroup
 
-        // B5.4 SFENCE.VMA flush shape and its cause: rs1 value zero -> any address, rs2 ASID bits zero -> any ASID
         covergroup flush_cg with function sample(bit sfence, bit mode_change, bit any_va, bit any_asid);
             cause_cp: coverpoint {sfence, mode_change} { bins sfence = {2'b10}; bins mode_change = {2'b01}; }
             va_cp:    coverpoint any_va;
             asid_cp:  coverpoint any_asid;
             shape_cx: cross cause_cp, va_cp, asid_cp
             {
-                // a MODE-change flush has no operands: both "any" outputs are 1
                 illegal_bins mode_change_selective = binsof(cause_cp.mode_change) && (binsof(va_cp) intersect {0} || binsof(asid_cp) intersect {0});
             }
         endgroup
 
-        // B5.4 medeleg: page faults 12 (fetch), 13 (load), 15 (store) delegable on both XLEN
         covergroup medeleg_cg with function sample(bit d12, bit d13, bit d15);
             d12_cp: coverpoint d12;
             d13_cp: coverpoint d13;
             d15_cp: coverpoint d15;
         endgroup
 
-        // Sstc stimecmp access (Priv 19.1.4, 19.3): mode x menvcfg.STCE x mcounteren.TM x outcome.
-        // M is always legal, U never (S-level CSR), S only with STCE = 1 and TM = 1.
         covergroup sstc_access_cg with function sample(logic [1:0] mode, bit stce, bit tm, bit legal);
             mode_cp:  coverpoint mode { bins u = {2'b00}; bins s = {2'b01}; bins m = {2'b11}; }
             stce_cp:  coverpoint stce { bins off = {0}; bins on = {1}; }
@@ -260,32 +202,30 @@ package csr_predictor_pkg;
             }
         endgroup
 
-        // Sstc mip.STIP: where the bit comes from (STCE = 0: software bit; STCE = 1: the compare) and its value
         covergroup sstc_stip_cg with function sample(bit stce, bit stip);
             stce_cp: coverpoint stce { bins software = {0}; bins compare = {1}; }
             stip_cp: coverpoint stip { bins low = {0}; bins high = {1}; }
             src_cx:  cross stce_cp, stip_cp;
         endgroup
 
-        // Sstc committed mip write: STCE x the STIP bit written (a write under STCE = 1 must be ignored)
         covergroup sstc_mipw_cg with function sample(bit stce, bit wstip);
             stce_cp:  coverpoint stce  { bins software = {0}; bins compare = {1}; }
             wstip_cp: coverpoint wstip { bins zero = {0}; bins one = {1}; }
             mipw_cx:  cross stce_cp, wstip_cp;
         endgroup
 
-        // Sstc compare: time against stimecmp, high word first (unsigned 64-bit, also across the RV32 halves)
         covergroup sstc_time_cg with function sample(int rel);
             rel_cp: coverpoint rel
             {
-                bins hi_below       = {0};     // time[63:32] < stimecmp[63:32]
+                bins hi_below       = {0};
                 bins hi_eq_lo_below = {1};
                 bins hi_eq_lo_eq    = {2};
                 bins hi_eq_lo_above = {3};
-                bins hi_above       = {4};     // time[63:32] > stimecmp[63:32]
+                bins hi_above       = {4};
             }
         endgroup
 
+        // Constructs the predictor and its coverage groups.
         function new (string name = "csr_predictor", uvm_component parent = null);
             super.new(name,parent);
             sstc_access_cg = new();
@@ -307,10 +247,11 @@ package csr_predictor_pkg;
         endfunction:new
 
         csr_reg_block reg_block;
-        riscv_iss     m;                // CSR state of the ISA model
-        bit           wfi_wait;         // WFI retired, waiting for an interrupt line
+        riscv_iss     m;
+        bit           wfi_wait;
 
 
+        // Fetches the register block, creates the reference ISS model, and mirrors the reset state.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             if(!uvm_config_db #(csr_reg_block)::get(this,"","REG_BLOCK",reg_block))
@@ -319,6 +260,7 @@ package csr_predictor_pkg;
             mirror();
         endfunction:build_phase
 
+        // Resets the reference ISS model at the start of reset.
         virtual task reset_phase (uvm_phase phase);
             super.reset_phase(phase);
             m.reset();
@@ -326,7 +268,7 @@ package csr_predictor_pkg;
             mirror();
         endtask:reset_phase
 
-        // Copy the model's stored CSR state into the RAL mirror
+        // Copies the model's stored CSR state into the RAL mirror.
         function void mirror();
             x_t v;
             foreach (m.pmpaddr[i])
@@ -392,7 +334,7 @@ package csr_predictor_pkg;
             v = '0;
             v[1] = m.mip_ssip;
             v[5] = m.mip_stip;
-            v[9] = m.mip_seip_sw;   // software bits only
+            v[9] = m.mip_seip_sw;
             void'(reg_block.regs[mip].predict(v, .kind(UVM_PREDICT_DIRECT)));
             v = '0;
             v[1] = m.mideleg[0];
@@ -414,6 +356,7 @@ package csr_predictor_pkg;
             void'(reg_block.regs[minstret].predict(m.minstret[XL-1:0], .kind(UVM_PREDICT_DIRECT)));
         endfunction:mirror
 
+        // Computes the expected CSR outputs for one item and updates the reference model.
         virtual function void write (csr_item t);
             csr_item exp;
             x_t rv, src, wv, base, rmw, tvec;
@@ -433,7 +376,6 @@ package csr_predictor_pkg;
                 mirror();
             end
 
-            // ── Combinational outputs from the current state ────────────────
             m.irq_ext = t.ExternalInterrupt;
             m.irq_tmr = t.TimerInterrupt;
             m.irq_sw = t.SoftwareInterrupt;
@@ -442,9 +384,9 @@ package csr_predictor_pkg;
             m.mtime = t.MTime;
             m.time_sync();
             priv = m.priv;
-            legal = m.csr_read(t.CsrIndex, rv);             // exists and accessible in this mode
+            legal = m.csr_read(t.CsrIndex, rv);
             m.priv = 2'b11;
-            exists = m.csr_read(t.CsrIndex, rv);            // read mux value, whatever the mode
+            exists = m.csr_read(t.CsrIndex, rv);
             m.priv = priv;
             illegal = (t.CsrAccess && !legal) || m.sys_illegal(t.mret, t.sret, t.Wfi) ||
                       (t.SfenceVma && (priv == 2'b00 || (priv == 2'b01 && m.mstatus_tvm)));
@@ -452,26 +394,24 @@ package csr_predictor_pkg;
             code = illegal ? 2 : int'(t.ExcCause);
             irq_code = m.irq_code(t.ExternalInterrupt, t.TimerInterrupt, t.SoftwareInterrupt, t.SExternalInterrupt);
             irq  = (irq_code >= 0);
-            wake = |(m.mip_value() & m.mie_value());       // mip & mie, ignores MIE and mode
+            wake = |(m.mip_value() & m.mie_value());
             trap_taken = t.Commit && (irq || exc);
             mret_taken = t.Commit && t.mret && !trap_taken;
             sret_taken = t.Commit && t.sret && !trap_taken;
             to_s = m.trap_to_s(irq, irq ? irq_code : code);
 
-            // Value a committed CSR instruction writes (the update below applies it)
             src = (t.CsrOperation inside {csrrwi, csrrsi, csrrci}) ? x_t'(t.Rs) : t.CsrIn;
             wr  = (t.CsrOperation inside {csrrw, csrrwi}) || (t.Rs != zero);
             rmw = rv;
             if(t.CsrIndex == mip)
-                rmw[9] = m.mip_seip_sw;   // RMW base: software SEIP, not the line
+                rmw[9] = m.mip_seip_sw;
+            // Selects the new CSR value for a write, set, or clear operation.
             case(t.CsrOperation)
                 csrrw, csrrwi: wv = src;
                 csrrs, csrrsi: wv = rmw | src;
                 default:       wv = rmw & ~src;
             endcase
 
-            // satp (Priv 12.1.11): MODE is WARL, a write with an unsupported MODE changes no field; a write
-            // that changes MODE flushes both TLBs (an unchanged MODE does not: ASID tags make it pointless)
             w64        = 64'(wv);
             wr_mode    = (XL == 64) ? w64[63:60] : {3'b000, w64[31]};
             mode_ok    = (XL == 64) ? (wr_mode inside {4'd0, 4'd8, 4'd9, 4'd10}) : 1'b1;
@@ -483,7 +423,7 @@ package csr_predictor_pkg;
             exp = csr_item::type_id::create("exp");
             exp.copy_inputs(t);
             exp.CsrOut       = rv;
-            exp.chk_csrout   = exists && !(t.CsrIndex inside {mcycle, cycle, mcycleh, cycleh});   // a missing CSR traps, its read value is never used
+            exp.chk_csrout   = exists && !(t.CsrIndex inside {mcycle, cycle, mcycleh, cycleh});
             exp.TrapTaken    = trap_taken;
             exp.InterruptPending = irq;
             exp.TrapIsSet    = trap_taken || mret_taken || sret_taken;
@@ -493,8 +433,8 @@ package csr_predictor_pkg;
             exp.WfiStall     = wfi_wait && !wake;
             exp.FsOff        = (m.mstatus_fs == 2'b00);
             exp.TLBFlush     = t.Commit && !trap_taken && (t.SfenceVma || mode_change);
-            exp.TLBFlushAnyVA   = !t.SfenceVma || (t.CsrIn == '0);              // rs1 value
-            exp.TLBFlushAnyAsid = !t.SfenceVma || (t.SfenceAsid == '0);         // rs2 value, ASID bits
+            exp.TLBFlushAnyVA   = !t.SfenceVma || (t.CsrIn == '0);
+            exp.TLBFlushAnyAsid = !t.SfenceVma || (t.SfenceAsid == '0);
             exp.SatpMode     = m.satp_mode;
             exp.SatpAsid     = m.satp_asid;
             exp.SatpPpn      = m.satp_ppn;
@@ -512,7 +452,6 @@ package csr_predictor_pkg;
                                (m.mie_meie && t.ExternalInterrupt) ? 1 : (m.mie_msie && t.SoftwareInterrupt) ? 2 :
                                (m.mie_mtie && t.TimerInterrupt) ? 3 : 0);
 
-            // B4 coverage: every pending S line, the S trap entry, SRET and FS
             if(t.rst && t.Commit)
             begin
                 x_t pend = m.mip_value();
@@ -533,7 +472,6 @@ package csr_predictor_pkg;
                 if(exp.TLBFlush)
                     flush_cg.sample(t.SfenceVma, mode_change, exp.TLBFlushAnyVA, exp.TLBFlushAnyAsid);
                 fs_cg.sample(m.mstatus_fs, t.CsrAccess && (t.CsrIndex inside {fflags, frm, fcsr}), illegal);
-                // Sstc: access rules, STIP source, time against stimecmp
                 if(t.CsrAccess && t.CsrIndex == stimecmp)
                     sstc_access_cg.sample(priv, m.menvcfg_stce, m.mcounteren[1], legal);
                 sstc_stip_cg.sample(m.menvcfg_stce, pend[5]);
@@ -543,7 +481,6 @@ package csr_predictor_pkg;
                                     (t.MTime[31:0] > m.stimecmp[31:0]) ? 3 : 2);
             end
 
-            // ── State update on Commit ──────────────────────────────────────
             if(t.rst)
             begin
                 minstret_written = 0;
@@ -558,8 +495,6 @@ package csr_predictor_pkg;
                     m.do_sret();
                 else if(t.Commit && t.CsrAccess)
                 begin
-                    // Writes to the read-only space are trapped by decode, so the
-                    // CSR file just ignores them (as the model's csr_write does).
                     if(wr && (t.CsrIndex[11:10] != 2'b11))
                         minstret_written = m.csr_write(t.CsrIndex, wv);
                     if(wr && (t.CsrIndex == mip) && !illegal)
@@ -578,9 +513,9 @@ package csr_predictor_pkg;
                 end
                 if(t.Commit && !trap_taken)
                 begin
-                    m.fflags = m.fflags | 5'(t.FpFlags);               // Unpriv §20.2: accrued flags are ORed
+                    m.fflags = m.fflags | 5'(t.FpFlags);
                     if(t.FpRegWrite || (t.FpFlags != '0))
-                        m.mstatus_fs = 2'b11;                          // Priv §3.1.6.7: FPR write or flags dirty FS
+                        m.mstatus_fs = 2'b11;
                 end
                 if(t.Commit)
                 begin

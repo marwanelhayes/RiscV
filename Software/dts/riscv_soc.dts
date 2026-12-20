@@ -1,0 +1,102 @@
+/dts-v1/;
+
+/*
+ * riscv_soc.dts: riscv_soc (Design/Soc/riscv_soc.sv), RV32, single hart.
+ * The ISA strings name what the kernel and OpenSBI are built for (no "f": the
+ * kernel is built without FPU support). Change both ISA properties together.
+ * timebase-frequency = rtc_i = 10 MHz / 4 (sim nominal clock).
+ */
+/ {
+	#address-cells = <1>;
+	#size-cells = <1>;
+	compatible = "planb,riscv-soc";
+	model = "riscv-planb-soc";
+
+	chosen {
+		bootargs = "earlycon=sbi console=ttyS0 panic=-1";
+		stdout-path = "/soc/serial@10000000";
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		timebase-frequency = <2500000>;
+
+		cpu0: cpu@0 {
+			device_type = "cpu";
+			reg = <0>;
+			status = "okay";
+			compatible = "riscv";
+			riscv,isa = "rv32ima_zicsr_zifencei_zicntr_sstc";	/* Spike reads only this */
+			riscv,isa-base = "rv32i";
+			riscv,isa-extensions = "i", "m", "a", "zicntr", "zicsr", "zifencei", "sstc";
+			mmu-type = "riscv,sv32";
+			riscv,pmpregions = <16>;		/* Spike: else 0 PMP entries */
+			riscv,pmpgranularity = <4>;
+
+			cpu0_intc: interrupt-controller {
+				#interrupt-cells = <1>;
+				interrupt-controller;
+				compatible = "riscv,cpu-intc";
+			};
+		};
+	};
+
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x80000000 0x4000000>;		/* 64 MiB */
+	};
+
+	poweroff {					/* BusyBox poweroff -> SBI SRST -> PASS */
+		compatible = "syscon-poweroff";
+		regmap = <&finisher>;
+		offset = <0x0>;
+		value = <0x5555>;
+	};
+
+	reboot {					/* panic=-1 -> reboot -> FAIL, ends the run */
+		compatible = "syscon-reboot";
+		regmap = <&finisher>;
+		offset = <0x0>;
+		value = <0x3333>;
+	};
+
+	soc {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		compatible = "simple-bus";
+		ranges;
+
+		finisher: test@100000 {
+			compatible = "sifive,test0", "syscon";
+			reg = <0x100000 0x1000>;
+		};
+
+		clint@2000000 {
+			compatible = "sifive,clint0", "riscv,clint0";
+			reg = <0x2000000 0x10000>;
+			interrupts-extended = <&cpu0_intc 3>, <&cpu0_intc 7>;
+		};
+
+		plic: interrupt-controller@c000000 {
+			compatible = "sifive,plic-1.0.0", "riscv,plic0";
+			reg = <0xc000000 0x4000000>;
+			#address-cells = <0>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupts-extended = <&cpu0_intc 11>, <&cpu0_intc 9>;
+			riscv,ndev = <31>;
+		};
+
+		serial@10000000 {
+			compatible = "ns16550a";
+			reg = <0x10000000 0x100>;
+			reg-shift = <0>;
+			reg-io-width = <1>;
+			clock-frequency = <3686400>;
+			current-speed = <115200>;
+			interrupt-parent = <&plic>;
+			interrupts = <10>;
+		};
+	};
+};

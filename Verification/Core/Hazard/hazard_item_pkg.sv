@@ -1,18 +1,16 @@
-// =============================================================================
-// hazard_item_pkg.sv
-// -----------------------------------------------------------------------------
-// Hazard unit sequence item package for UVM verification.
-// =============================================================================
+// Used by hazard_agent_pkg and hazard_driver_pkg and hazard_interface and hazard_monitor_pkg and hazard_predictor_pkg and hazard_scoreboard_pkg and hazard_seq_pkg and hazard_subscriber_pkg.
 package hazard_item_pkg;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
     import shared_pkg::*;
 
+    // Used by hazard_agent_pkg and hazard_driver_pkg and hazard_interface and hazard_monitor_pkg and hazard_predictor_pkg and hazard_scoreboard_pkg and hazard_seq_pkg and hazard_subscriber_pkg.
     class hazard_item extends uvm_sequence_item;
         
         `uvm_object_utils(hazard_item)
 
+        // Constructs the hazard_item object and passes its name to the base class.
         function new (string name = "hazard_item");
             super.new(name);
         endfunction: new
@@ -71,7 +69,6 @@ package hazard_item_pkg;
         logic [1:0] ForwardFloatingCE;
 
 
-        // EX and M redirects each require their own stage to advance.
         constraint RedirectOnlyWhenEAdvances
         {
             (PCSrcE || FenceIFlush) ->
@@ -87,6 +84,7 @@ package hazard_item_pkg;
         constraint FpLoadProb   { FpLoadE dist {0:=70, 1:=30}; FpReadsD dist {0:=30, 1:=70}; }
         constraint PtwProb      { PTWBusy dist {0:=90, 1:=10}; ITLBWaitF dist {0:=85, 1:=15}; }
 
+        // Formats the item inputs as text.
         virtual function string convert2str();
             return $sformatf("Inputs: Rs1E = %s | Rs2E = %s | RdE = %s | Rs1D = %s | Rs2D = %s | RdM = %s | RdW = %s | RegWriteM = %0d | RegWriteW = %0d | SelectorE = %s | PCSrcE = %0d | TrapIsSet = %0d | TrapTakenM = %0d | SerializeM = %0d | RdFM = %s | RdFW = %s | Rs1FE = %s | Rs2FE = %s | Rs3FE = %s | RdFE = %s | Rs1FD = %s | Rs2FD = %s | Rs3FD = %s | FpLoadE = %0b | FpReadsD = %0b | FPURegWriteM = %0d | FPURegWriteW = %0d | FPUValidE = %0d | FPUDoneE = %0d | ICacheHit = %0b | DCacheHit = %0b | FenceIBusyM = %0b | FenceIFlush = %0b | WfiStallE = %0b | PTWBusy = %0b | ITLBWaitF = %0b
             Outputs: ForwardAE = %0b | ForwardBE = %0b | StallD = %0d | StallF = %0d | StallE = %0d | StallM = %0d | StallW = %0d | FlushE = %0d | FlushD = %0d | FlushM = %0d | FlushW = %0d | ForwardFloatingAE = %0b | ForwardFloatingBE = %0b | ForwardFloatingCE = %0b",
@@ -95,9 +93,7 @@ package hazard_item_pkg;
             ForwardAE,ForwardBE,StallD,StallF,StallE,StallM,StallW,FlushE,FlushD,FlushM,FlushW,ForwardFloatingAE,ForwardFloatingBE,ForwardFloatingCE);
         endfunction: convert2str
 
-        // ── UVM do_compare ───────────────────────────────────────────────
-        // Field-by-field equality on the combinational outputs. Used
-        // by the scoreboard's in-order comparator via uvm_object::compare.
+        // Compares the item fields with another item and returns true when they match.
         virtual function bit do_compare(uvm_object rhs, uvm_comparer comparer);
             hazard_item other;
             bit ok;
@@ -156,7 +152,7 @@ package hazard_item_pkg;
             return ok;
         endfunction:do_compare
 
-        // ── UVM do_copy ──────────────────────────────────────────────────
+        // Copies all item fields from another item.
         virtual function void do_copy (uvm_object rhs);
             hazard_item other;
             if(!$cast(other, rhs)) begin
@@ -218,7 +214,7 @@ package hazard_item_pkg;
             this.ForwardFloatingCE = other.ForwardFloatingCE;
         endfunction:do_copy
 
-        // ── UVM do_copy ──────────────────────────────────────────────────
+        // Copies only the input fields from another item.
         virtual function void copy_inputs (uvm_object rhs);
             hazard_item other;
             if(!$cast(other, rhs)) begin

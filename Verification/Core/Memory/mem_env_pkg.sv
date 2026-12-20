@@ -1,15 +1,4 @@
-// =============================================================================
-// mem_env_pkg.sv
-// -----------------------------------------------------------------------------
-// Memory stage environment.
-//
-// Agent, coverage subscriber, predictor and scoreboard come from
-// tb_base_pkg::base_env (monitor -> subscriber, predictor, scoreboard).
-//
-// The predictor is the flat-memory ISA model (mem_flat_predictor). Adds the
-// data-memory register model (RAL) and a checker that compares it with the DUT
-// data memory by backdoor.
-// =============================================================================
+// Used by mem_test_pkg and risc_test_pkg.
 package mem_env_pkg;
 
     import uvm_pkg::*;
@@ -23,13 +12,12 @@ package mem_env_pkg;
     import mem_reg_block_pkg::*;
     import mem_ral_checker_pkg::*;
 
-    // =========================================================================
-    // mem_env: Memory stage agent, coverage, predictor and scoreboard
-    // =========================================================================
+    // Instantiated in risc_test_pkg as MemoryEnvironment.
     class mem_env extends base_env #(mem_config, mem_agent, mem_scoreboard, mem_subscriber, mem_flat_predictor);
 
         `uvm_component_utils(mem_env)
 
+        // Constructs the memory environment with the given name and parent.
         function new (string name = "mem_env", uvm_component parent = null);
             super.new(name,parent);
         endfunction:new
@@ -37,6 +25,7 @@ package mem_env_pkg;
         mem_reg_block   reg_block;
         mem_ral_checker memory_checker;
 
+        // Builds the register model and the RAL checker, and shares the register block through the config DB.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             reg_block = mem_reg_block::type_id::create("mem_reg_block");

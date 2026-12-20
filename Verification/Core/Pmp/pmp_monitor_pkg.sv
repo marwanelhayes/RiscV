@@ -1,10 +1,4 @@
-// =============================================================================
-// pmp_monitor_pkg.sv
-// -----------------------------------------------------------------------------
-// PMP monitor: samples pmp_interface and publishes each pmp_item.
-//
-// All behaviour is inherited from tb_base_pkg::base_monitor.
-// =============================================================================
+// Used by pmp_agent_pkg.
 package pmp_monitor_pkg;
 
     import uvm_pkg::*;
@@ -12,13 +6,12 @@ package pmp_monitor_pkg;
     import tb_base_pkg::*;
     import pmp_item_pkg::*;
 
-    // =========================================================================
-    // pmp_monitor: sample the PMP and publish a copy of each item
-    // =========================================================================
+    // Used by pmp_agent_pkg.
     class pmp_monitor extends base_monitor #(pmp_item, virtual pmp_interface);
 
         `uvm_component_utils(pmp_monitor)
 
+        // Constructs the pmp_monitor object and passes its name and parent to the base class.
         function new (string name = "pmp_monitor", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

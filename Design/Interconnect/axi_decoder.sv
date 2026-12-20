@@ -1,34 +1,14 @@
-// =============================================================================
-// axi_decoder.sv
-// -----------------------------------------------------------------------------
-// AXI4 1-to-N address decoder of the SoC: one slave port (the core's fused bus,
-// same port names as risc_data_memory) and three master ports: Dram* (leaves the
-// SoC), Rom* (boot ROM) and Apb* (AXI to APB bridge, all I/O devices). An
-// address that no region claims is answered inside the decoder with DECERR
-// (AXI4 A3.4.4: ARLEN+1 read beats with RLAST, or one write response after the
-// last write beat).
-//
-// Responsibilities:
-//   - decode the AR / AW address with the shared_pkg SOC_* constants, in the
-//     lookup order of pma.sv: I/O window, then ROM, then DRAM
-//   - latch the read target at the AR handshake until RLAST, the write target
-//     at the AW handshake until B; route R / B from that target
-//   - route W to the AW target; a W beat may precede the AW handshake, in which
-//     case it follows the decode of the (held) AW address
-//   - hole responder: DECERR beats and DECERR write response
-//
-// ponytail: one read and one write transaction at a time, no AXI IDs (the core
-// issues one transaction at a time); an N x M crossbar replaces this module
-// when a second master appears.
-// =============================================================================
 import shared_pkg::*;
 
+// Instantiated in riscv_soc as Decoder and in bus_top as DUT.
 module axi_decoder
 #(
     parameter int DATA_WIDTH = 32,
     parameter int ADDR_WIDTH = 32,
     parameter int AXI_SIZE   = 4,
-    parameter logic [63:0] IO_BASE   = 64'h0010_0000,   // I/O window [IO_BASE, IO_LIMIT)
+    parameter logic [63:0] CLINT_BASE = 64'h0200_0000,
+    parameter int          CLINT_LOG2 = 16,
+    parameter logic [63:0] IO_BASE   = 64'h0010_0000,
     parameter logic [63:0] IO_LIMIT  = 64'h1000_1000,
     parameter logic [63:0] ROM_BASE  = 64'h0000_1000,
     parameter int          ROM_LOG2  = 12,
@@ -36,11 +16,9 @@ module axi_decoder
     parameter int          DRAM_LOG2 = 26
 )
 (
-    // ─── Clock and reset ──────────────────────────────────────────────────────
     input  logic                  clk,
-    input  logic                  rst,          // active low, asynchronous
+    input  logic                  rst,
 
-    // ─── Slave port (core side; names as risc_data_memory) ───────────────────
     input  logic [ADDR_WIDTH-1:0] MAWAddr,
     input  logic [7:0]            MAWLen,
     input  logic [AXI_SIZE-1:0]   MAWSize,
@@ -67,7 +45,6 @@ module axi_decoder
     output logic                  MRRLast,
     output logic                  MRRValid,
 
-    // ─── Master port: DRAM (leaves the SoC) ───────────────────────────────
     output logic [ADDR_WIDTH-1:0] DramAWAddr,
     output logic [7:0]            DramAWLen,
     output logic [AXI_SIZE-1:0]   DramAWSize,
@@ -94,7 +71,6 @@ module axi_decoder
     input  logic                  DramRLast,
     input  logic                  DramRValid,
 
-    // ─── Master port: boot ROM ───────────────────────────────
     output logic [ADDR_WIDTH-1:0] RomAWAddr,
     output logic [7:0]            RomAWLen,
     output logic [AXI_SIZE-1:0]   RomAWSize,
@@ -121,7 +97,6 @@ module axi_decoder
     input  logic                  RomRLast,
     input  logic                  RomRValid,
 
-    // ─── Master port: AXI to APB bridge ───────────────────────────────
     output logic [ADDR_WIDTH-1:0] ApbAWAddr,
     output logic [7:0]            ApbAWLen,
     output logic [AXI_SIZE-1:0]   ApbAWSize,
@@ -146,22 +121,51 @@ module axi_decoder
     input  logic [DATA_WIDTH-1:0] ApbRData,
     input  axi_resp_t             ApbRResp,
     input  logic                  ApbRLast,
-    input  logic                  ApbRValid
+    input  logic                  ApbRValid,
+
+    output logic [ADDR_WIDTH-1:0] ClintAWAddr,
+    output logic [7:0]            ClintAWLen,
+    output logic [AXI_SIZE-1:0]   ClintAWSize,
+    output axi_burst_t            ClintAWBurst,
+    output logic                  ClintAWValid,
+    input  logic                  ClintAWReady,
+    output logic [DATA_WIDTH-1:0] ClintWData,
+    output logic [(DATA_WIDTH/8)-1:0] ClintWStrb,
+    output logic                  ClintWLast,
+    output logic                  ClintWValid,
+    input  logic                  ClintWReady,
+    output logic                  ClintBReady,
+    input  axi_resp_t             ClintBResp,
+    input  logic                  ClintBValid,
+    output logic [ADDR_WIDTH-1:0] ClintARAddr,
+    output logic [7:0]            ClintARLen,
+    output logic [AXI_SIZE-1:0]   ClintARSize,
+    output axi_burst_t            ClintARBurst,
+    output logic                  ClintARValid,
+    input  logic                  ClintARReady,
+    output logic                  ClintRReady,
+    input  logic [DATA_WIDTH-1:0] ClintRData,
+    input  axi_resp_t             ClintRResp,
+    input  logic                  ClintRLast,
+    input  logic                  ClintRValid
 );
 
-    localparam int NTGT = 3;
+    localparam int NTGT = 4;
 
-    typedef enum logic [1:0] {
-        TgtDram = 2'd0,
-        TgtRom  = 2'd1,
-        TgtApb  = 2'd2,
-        TgtErr  = 2'd3             // hole: answered by this module
+    typedef enum logic [2:0] {
+        TgtDram  = 3'd0,
+        TgtRom   = 3'd1,
+        TgtApb   = 3'd2,
+        TgtClint = 3'd3,
+        TgtErr   = 3'd4
     } target_t;
 
-    // ─── Address decode ───────────────────────────────────────────────────────
+    // Returns the target port selected by the address: CLINT, APB, ROM, DRAM or the error responder.
     function automatic target_t decode (input logic [ADDR_WIDTH-1:0] Addr);
         decode = TgtErr;
-        if ((Addr >= ADDR_WIDTH'(IO_BASE)) && (Addr < ADDR_WIDTH'(IO_LIMIT)))
+        if ((Addr >> CLINT_LOG2) == (ADDR_WIDTH'(CLINT_BASE) >> CLINT_LOG2))
+            decode = TgtClint;
+        else if ((Addr >= ADDR_WIDTH'(IO_BASE)) && (Addr < ADDR_WIDTH'(IO_LIMIT)))
             decode = TgtApb;
         else if ((Addr >> ROM_LOG2) == (ADDR_WIDTH'(ROM_BASE) >> ROM_LOG2))
             decode = TgtRom;
@@ -169,23 +173,22 @@ module axi_decoder
             decode = TgtDram;
     endfunction:decode
 
-    target_t RdSel;                 // target of the AR address now on the bus
-    target_t AwSel;                 // target of the AW address now on the bus
-    target_t RdTgt;                 // latched read target (valid while RdBusy)
-    target_t WrTgt;                 // latched write target (valid while WrBusy)
-    target_t WrSel;                 // target the W channel follows
-    logic    WrSelOk;               // W has a target: latched, or AW address present
-    logic    RdBusy;                // AR accepted, R not finished
-    logic    WrBusy;                // AW accepted, B not finished
-    logic    ErrWDone;              // hole write: last W beat taken, DECERR B pending
-    logic [7:0] ErrRCnt;            // hole read: beats still to send after this one
+    target_t RdSel;
+    target_t AwSel;
+    target_t RdTgt;
+    target_t WrTgt;
+    target_t WrSel;
+    logic    WrSelOk;
+    logic    RdBusy;
+    logic    WrBusy;
+    logic    ErrWDone;
+    logic [7:0] ErrRCnt;
     logic    ArHs;
     logic    AwHs;
     logic    RHs;
     logic    BHs;
     logic    ErrWHs;
 
-    // Per-target channel handshake lines (index = target_t value)
     logic [NTGT-1:0]                 ArValidT;
     logic [NTGT-1:0]                 AwValidT;
     logic [NTGT-1:0]                 WValidT;
@@ -201,7 +204,7 @@ module axi_decoder
     logic [NTGT-1:0][2:0]            RRespT;
     logic [NTGT-1:0][2:0]            BRespT;
 
-    // ─── Target ports ─────────────────────────────────────────────────────────
+    // Forwards the master address, data and write channels to every target port.
     always_comb
     begin
         DramAWAddr  = MAWAddr;
@@ -227,19 +230,31 @@ module axi_decoder
         RomARSize  = MARSize;
         RomARBurst = MARBurst;
         ApbAWAddr  = MAWAddr;
+        ClintAWAddr  = MAWAddr;
         ApbAWLen   = MAWLen;
+        ClintAWLen   = MAWLen;
         ApbAWSize  = MAWSize;
+        ClintAWSize  = MAWSize;
         ApbAWBurst = MAWBurst;
+        ClintAWBurst = MAWBurst;
         ApbWData   = MWData;
+        ClintWData   = MWData;
         ApbWStrb   = MWStrb;
+        ClintWStrb   = MWStrb;
         ApbWLast   = MWLast;
+        ClintWLast   = MWLast;
         ApbARAddr  = MARAddr;
+        ClintARAddr  = MARAddr;
         ApbARLen   = MARLen;
+        ClintARLen   = MARLen;
         ApbARSize  = MARSize;
+        ClintARSize  = MARSize;
         ApbARBurst = MARBurst;
+        ClintARBurst = MARBurst;
 
     end
 
+    // Drives the valid and ready outputs of each target from the per-target vectors.
     always_comb
     begin
         DramARValid = ArValidT[0];
@@ -257,23 +272,30 @@ module axi_decoder
         ApbWValid  = WValidT[2];
         ApbBReady  = BReadyT[2];
         ApbRReady  = RReadyT[2];
+        ClintARValid = ArValidT[3];
+        ClintAWValid = AwValidT[3];
+        ClintWValid  = WValidT[3];
+        ClintBReady  = BReadyT[3];
+        ClintRReady  = RReadyT[3];
 
     end
 
+    // Collects the ready, valid and last signals of the four targets into per-target vectors.
     always_comb
     begin
-        ArReadyT = {ApbARReady, RomARReady, DramARReady};
-        AwReadyT = {ApbAWReady, RomAWReady, DramAWReady};
-        WReadyT  = {ApbWReady, RomWReady, DramWReady};
-        BValidT  = {ApbBValid, RomBValid, DramBValid};
-        RValidT  = {ApbRValid, RomRValid, DramRValid};
-        RLastT   = {ApbRLast, RomRLast, DramRLast};
-        RDataT   = {ApbRData, RomRData, DramRData};
-        RRespT   = {ApbRResp, RomRResp, DramRResp};
-        BRespT   = {ApbBResp, RomBResp, DramBResp};
+        ArReadyT = {ClintARReady, ApbARReady, RomARReady, DramARReady};
+        AwReadyT = {ClintAWReady, ApbAWReady, RomAWReady, DramAWReady};
+        WReadyT  = {ClintWReady, ApbWReady, RomWReady, DramWReady};
+        BValidT  = {ClintBValid, ApbBValid, RomBValid, DramBValid};
+        RValidT  = {ClintRValid, ApbRValid, RomRValid, DramRValid};
+        RLastT   = {ClintRLast, ApbRLast, RomRLast, DramRLast};
+        RDataT   = {ClintRData, ApbRData, RomRData, DramRData};
+        RRespT   = {ClintRResp, ApbRResp, RomRResp, DramRResp};
+        BRespT   = {ClintBResp, ApbBResp, RomBResp, DramBResp};
 
     end
 
+    // Decodes the read and write target of the current address and holds the write target while a write is in progress.
     always_comb
     begin
         RdSel = decode(MARAddr);
@@ -285,7 +307,7 @@ module axi_decoder
         WrSelOk = WrBusy || MAWValid;
     end
 
-    // ─── Read address ─────────────────────────────────────────────────────────
+    // Routes the read address to the selected target or accepts it for the error responder.
     always_comb
     begin
         MARReady = 1'b0;
@@ -296,7 +318,7 @@ module axi_decoder
                 MARReady = 1'b1;
             for (int t = 0; t < NTGT; t++)
             begin
-                if (RdSel == target_t'(2'(t)))
+                if (RdSel == target_t'(3'(t)))
                 begin
                     ArValidT[t] = MARValid;
                     MARReady    = ArReadyT[t];
@@ -305,7 +327,7 @@ module axi_decoder
         end
     end
 
-    // ─── Read data: from the latched target, or the hole responder ───────────
+    // Returns read data from the latched target, or from the error responder for an unmapped address.
     always_comb
     begin
         MRRData  = '0;
@@ -323,7 +345,7 @@ module axi_decoder
             end
             for (int t = 0; t < NTGT; t++)
             begin
-                if (RdTgt == target_t'(2'(t)))
+                if (RdTgt == target_t'(3'(t)))
                 begin
                     MRRData  = RDataT[t];
                     MRRResp  = axi_resp_t'(RRespT[t]);
@@ -335,7 +357,7 @@ module axi_decoder
         end
     end
 
-    // ─── Write address ────────────────────────────────────────────────────────
+    // Routes the write address to the selected target or accepts it for the error responder.
     always_comb
     begin
         MAWReady = 1'b0;
@@ -346,7 +368,7 @@ module axi_decoder
                 MAWReady = 1'b1;
             for (int t = 0; t < NTGT; t++)
             begin
-                if (AwSel == target_t'(2'(t)))
+                if (AwSel == target_t'(3'(t)))
                 begin
                     AwValidT[t] = MAWValid;
                     MAWReady    = AwReadyT[t];
@@ -355,7 +377,7 @@ module axi_decoder
         end
     end
 
-    // ─── Write data: follows the AW target ───────────────────────────────────
+    // Routes the write data to the target of the write address, or discards it for the error responder.
     always_comb
     begin
         MWReady = 1'b0;
@@ -366,7 +388,7 @@ module axi_decoder
                 MWReady = !ErrWDone;
             for (int t = 0; t < NTGT; t++)
             begin
-                if (WrSel == target_t'(2'(t)))
+                if (WrSel == target_t'(3'(t)))
                 begin
                     WValidT[t] = MWValid;
                     MWReady    = WReadyT[t];
@@ -375,7 +397,7 @@ module axi_decoder
         end
     end
 
-    // ─── Write response: from the latched target, or the hole responder ──────
+    // Returns the write response from the latched target, or from the error responder for an unmapped address.
     always_comb
     begin
         MBResp  = AXI_OKAY;
@@ -390,7 +412,7 @@ module axi_decoder
             end
             for (int t = 0; t < NTGT; t++)
             begin
-                if (WrTgt == target_t'(2'(t)))
+                if (WrTgt == target_t'(3'(t)))
                 begin
                     MBResp  = axi_resp_t'(BRespT[t]);
                     MBValid = BValidT[t];
@@ -400,6 +422,7 @@ module axi_decoder
         end
     end
 
+    // Derives the address, data and response handshake strobes of the master port.
     always_comb
     begin
         ArHs   = MARValid && MARReady;
@@ -409,7 +432,7 @@ module axi_decoder
         ErrWHs = MWValid && MWReady && (WrSel == TgtErr);
     end
 
-    // ─── Transaction state (control, reset) ──────────────────────────────────
+    // Registers the read and write busy flags and the error write done flag.
     always_ff @(posedge clk or negedge rst)
     begin
         if (!rst)
@@ -437,7 +460,7 @@ module axi_decoder
         end
     end
 
-    // ─── Latched targets and hole beat counter (payload, read behind RdBusy / WrBusy) ─
+    // Latches the read and write targets and counts the beats of the error responder, read only behind RdBusy and WrBusy.
     always_ff @(posedge clk)
     begin
         if (ArHs)
@@ -445,7 +468,7 @@ module axi_decoder
             RdTgt   <= RdSel;
             ErrRCnt <= MARLen;
         end
-        else if (RHs)
+        else if (RHs && (RdTgt == TgtErr))
         begin
             ErrRCnt <= ErrRCnt - 8'd1;
         end

@@ -1,27 +1,14 @@
-// =============================================================================
-// decode_wr.sv
-// -----------------------------------------------------------------------------
-// Bind wrapper for the Decode stage inside the full core (risc_top).
-//
-// Bound into the Decode stage instance; copies its ports onto a decode_interface
-// and publishes it in uvm_config_db, so the Decode stage environment
-// monitors the stage passively inside riscv_processor.
-// =============================================================================
 import uvm_pkg::*;
 `include "uvm_macros.svh"
 import shared_pkg::*;
+import pipe_pkg::*;
 
-interface decode_wr 
+// Used by risc_top via bind.
+interface decode_wr
 (
     input clk,
     input rst,
-    input [FINAL_DATA_WIDTH-1:0] PCPlus4D,
-    input [INSTR_WIDTH-1:0] InstructionD,
-    input ValidD,
-    input FetchExcD,
-    input exc_cause_t FetchExcCauseD,
-    input IsCompressedD,
-    input FetchExcHiD,
+    input ifid_t IfIdD,
     input gpr_t RdW,
     input RegWriteW,
     input signed [FINAL_DATA_WIDTH-1:0] ResultW,
@@ -32,63 +19,13 @@ interface decode_wr
     input FsOff,
     input FlushE,
     input StallE,
-    input gpr_t Rs1E,
-    input gpr_t Rs2E,
     input gpr_t Rs1D,
     input gpr_t Rs2D,
-    input gpr_t RdE,
-    input logic signed [FINAL_DATA_WIDTH-1:0] RD1E,
-    input logic signed [FINAL_DATA_WIDTH-1:0] RD2E,
-    input logic ValidE,
-    input logic FetchExcE,
-    input exc_cause_t FetchExcCauseE,
-    input logic IsCompressedE,
-    input logic FetchExcHiE,
-    input logic JumpE,
-    input logic JalrE,
-    input alu_operation_t ALUControlE,
-    input logic signed [FINAL_DATA_WIDTH-1:0] SignImmE,
-    input logic [FINAL_DATA_WIDTH-1:0] PCBranchE,
-    input logic RegWriteE,
-    input selector_t SelectorE,
-    input logic MemWriteE,
-    input logic MemReadE,
-    input logic BranchE,
-    input logic ALUSrcE,
-    input logic AuipcE,
-    input logic WordOpE,
-    input logic AmoE,
-    input amo_op_t AmoOpE,
-    input csr_t CsrOperationE,
-    input csr_index_t CsrIndexE,
-    input logic CsrAccessE,
-    input logic EcallE,
-    input logic EbreakE,
-    input logic MRetE,
-    input logic SRetE,
-    input logic WfiE,
-    input logic SFenceVmaE,
-    input logic IllegaleInstructionE,
-    input logic [2:0] funct3E,
-    input logic [FINAL_DATA_WIDTH-1:0] PCPlus4E,
-    input fpr_t RdFE,
-    input logic [FINAL_FLP_WIDTH-1:0] RD1FE,
-    input logic [FINAL_FLP_WIDTH-1:0] RD2FE,
-    input fpu_operation_t FPUControlE,
-    input round_mode_t RoundModeE,
-    input logic FPURegWriteE,
-    input move_operation_t MoveOperationE,
-    input fpr_t Rs1FE,
-    input fpr_t Rs2FE,
-    input logic FPUValidE,
+    input idex_t IdExE,
     input fpr_t Rs1FD,
     input fpr_t Rs2FD,
     input fpr_t Rs3FD,
-    input fpr_t Rs3FE,
-    input logic [FINAL_FLP_WIDTH-1:0] RD3FE,
-    input logic FpReadsD,
-    input logic FpLoadE,
-    input logic FpStoreE
+    input logic FpReadsD
 );
 
     decode_interface decode_intf
@@ -96,16 +33,17 @@ interface decode_wr
         .clk(clk)
     );
 
+    // Copies the decode-stage DUT signals into the interface.
     always_comb
     begin
         decode_intf.rst = rst;
-        decode_intf.PCPlus4D = PCPlus4D;
-        decode_intf.InstructionD = InstructionD;
-        decode_intf.ValidD = ValidD;
-        decode_intf.FetchExcD = FetchExcD;
-        decode_intf.FetchExcCauseD = FetchExcCauseD;
-        decode_intf.IsCompressedD = IsCompressedD;
-        decode_intf.FetchExcHiD = FetchExcHiD;
+        decode_intf.PCPlus4D = IfIdD.PCPlus4D;
+        decode_intf.InstructionD = IfIdD.InstructionD;
+        decode_intf.ValidD = IfIdD.ValidD;
+        decode_intf.FetchExcD = IfIdD.FetchExcD;
+        decode_intf.FetchExcCauseD = IfIdD.FetchExcCauseD;
+        decode_intf.IsCompressedD = IfIdD.IsCompressedD;
+        decode_intf.FetchExcHiD = IfIdD.FetchExcHiD;
         decode_intf.RdW = RdW;
         decode_intf.RegWriteW = RegWriteW;
         decode_intf.ResultW = ResultW;
@@ -116,65 +54,67 @@ interface decode_wr
         decode_intf.FsOff = FsOff;
         decode_intf.FlushE = FlushE;
         decode_intf.StallE = StallE;
-        decode_intf.Rs1E = Rs1E;
-        decode_intf.Rs2E = Rs2E;
+        decode_intf.Rs1E = IdExE.Rs1E;
+        decode_intf.Rs2E = IdExE.Rs2E;
         decode_intf.Rs1D = Rs1D;
         decode_intf.Rs2D = Rs2D;
-        decode_intf.RdE = RdE;
-        decode_intf.RD1E = RD1E;
-        decode_intf.RD2E = RD2E;
-        decode_intf.ValidE = ValidE;
-        decode_intf.FetchExcE = FetchExcE;
-        decode_intf.FetchExcCauseE = FetchExcCauseE;
-        decode_intf.IsCompressedE = IsCompressedE;
-        decode_intf.FetchExcHiE = FetchExcHiE;
-        decode_intf.JumpE = JumpE;
-        decode_intf.JalrE = JalrE;
-        decode_intf.ALUControlE = ALUControlE;
-        decode_intf.SignImmE = SignImmE;
-        decode_intf.PCBranchE = PCBranchE;
-        decode_intf.RegWriteE = RegWriteE;
-        decode_intf.SelectorE = SelectorE;
-        decode_intf.MemWriteE = MemWriteE;
-        decode_intf.MemReadE = MemReadE;
-        decode_intf.BranchE = BranchE;
-        decode_intf.ALUSrcE = ALUSrcE;
-        decode_intf.AuipcE = AuipcE;
-        decode_intf.WordOpE = WordOpE;
-        decode_intf.AmoE = AmoE;
-        decode_intf.AmoOpE = AmoOpE;
-        decode_intf.CsrOperationE = CsrOperationE;
-        decode_intf.CsrIndexE = CsrIndexE;
-        decode_intf.CsrAccessE = CsrAccessE;
-        decode_intf.EcallE = EcallE;
-        decode_intf.EbreakE = EbreakE;
-        decode_intf.MRetE = MRetE;
-        decode_intf.SRetE = SRetE;
-        decode_intf.WfiE = WfiE;
-        decode_intf.SFenceVmaE = SFenceVmaE;
-        decode_intf.IllegaleInstructionE = IllegaleInstructionE;
-        decode_intf.funct3E = funct3E;
-        decode_intf.PCPlus4E = PCPlus4E;
-        decode_intf.RdFE = RdFE;
-        decode_intf.RD1FE = RD1FE;
-        decode_intf.RD2FE = RD2FE;
-        decode_intf.FPUControlE = FPUControlE;
-        decode_intf.RoundModeE = RoundModeE;
-        decode_intf.FPURegWriteE = FPURegWriteE;
-        decode_intf.MoveOperationE = MoveOperationE;
-        decode_intf.Rs1FE = Rs1FE;
-        decode_intf.Rs2FE = Rs2FE;
-        decode_intf.FPUValidE = FPUValidE;
+        decode_intf.RdE = IdExE.RdE;
+        decode_intf.RD1E = IdExE.RD1E;
+        decode_intf.RD2E = IdExE.RD2E;
+        decode_intf.ValidE = IdExE.ValidE;
+        decode_intf.FetchExcE = IdExE.FetchExcE;
+        decode_intf.FetchExcCauseE = IdExE.FetchExcCauseE;
+        decode_intf.IsCompressedE = IdExE.IsCompressedE;
+        decode_intf.FetchExcHiE = IdExE.FetchExcHiE;
+        decode_intf.JumpE = IdExE.JumpE;
+        decode_intf.JalrE = IdExE.JalrE;
+        decode_intf.ALUControlE = IdExE.ALUControlE;
+        decode_intf.SignImmE = IdExE.SignImmE;
+        decode_intf.PCBranchE = IdExE.PCBranchE;
+        decode_intf.RegWriteE = IdExE.RegWriteE;
+        decode_intf.SelectorE = IdExE.SelectorE;
+        decode_intf.MemWriteE = IdExE.MemWriteE;
+        decode_intf.MemReadE = IdExE.MemReadE;
+        decode_intf.BranchE = IdExE.BranchE;
+        decode_intf.ALUSrcE = IdExE.ALUSrcE;
+        decode_intf.AuipcE = IdExE.AuipcE;
+        decode_intf.WordOpE = IdExE.WordOpE;
+        decode_intf.AmoE = IdExE.AmoE;
+        decode_intf.AmoOpE = IdExE.AmoOpE;
+        decode_intf.CsrOperationE = IdExE.CsrOperationE;
+        decode_intf.CsrIndexE = IdExE.CsrIndexE;
+        decode_intf.CsrAccessE = IdExE.CsrAccessE;
+        decode_intf.EcallE = IdExE.EcallE;
+        decode_intf.EbreakE = IdExE.EbreakE;
+        decode_intf.MRetE = IdExE.MRetE;
+        decode_intf.SRetE = IdExE.SRetE;
+        decode_intf.WfiE = IdExE.WfiE;
+        decode_intf.SFenceVmaE = IdExE.SFenceVmaE;
+        decode_intf.IllegaleInstructionE = IdExE.IllegaleInstructionE;
+        decode_intf.funct3E = IdExE.funct3E;
+        decode_intf.PCPlus4E = IdExE.PCPlus4E;
+        decode_intf.RdFE = IdExE.RdFE;
+        decode_intf.RD1FE = IdExE.RD1FE;
+        decode_intf.RD2FE = IdExE.RD2FE;
+        decode_intf.FPUControlE = IdExE.FPUControlE;
+        decode_intf.FmtE = IdExE.FmtE;
+        decode_intf.RoundModeE = IdExE.RoundModeE;
+        decode_intf.FPURegWriteE = IdExE.FPURegWriteE;
+        decode_intf.MoveOperationE = IdExE.MoveOperationE;
+        decode_intf.Rs1FE = IdExE.Rs1FE;
+        decode_intf.Rs2FE = IdExE.Rs2FE;
+        decode_intf.FPUValidE = IdExE.FPUValidE;
         decode_intf.Rs1FD = Rs1FD;
         decode_intf.Rs2FD = Rs2FD;
         decode_intf.Rs3FD = Rs3FD;
-        decode_intf.Rs3FE = Rs3FE;
-        decode_intf.RD3FE = RD3FE;
+        decode_intf.Rs3FE = IdExE.Rs3FE;
+        decode_intf.RD3FE = IdExE.RD3FE;
         decode_intf.FpReadsD = FpReadsD;
-        decode_intf.FpLoadE = FpLoadE;
-        decode_intf.FpStoreE = FpStoreE;
+        decode_intf.FpLoadE = IdExE.FpLoadE;
+        decode_intf.FpStoreE = IdExE.FpStoreE;
     end
 
+    // Publishes the decode virtual interface in the configuration database.
     initial
     begin
         uvm_config_db #(virtual decode_interface)::set(null,"","INTF",decode_intf);

@@ -1,22 +1,6 @@
-// =============================================================================
-// plic_sva.sv
-// -----------------------------------------------------------------------------
-// PLIC assertions, bound inside the DUT (state signals by name):
-//   bind plic plic_sva #(.SOURCES(SOURCES), .PRIO_W(PRIO_W), .OFF_W(OFF_W)) PlicSva (.*);
-// Rules (PLIC spec ch. 5-9):
-//   a_eip_m / a_eip_s   EIP[c] <=> exists id: pending & enable[c] & prio > threshold[c]
-//   a_claim_value       a claim returns a pending source enabled for the context with priority > 0
-//   a_claim_clears      the claimed source is not pending and is in flight next cycle
-//   a_claim_idle        a claim with nothing claimable returns 0
-//   a_setup_no_effect   the APB setup phase changes no in-flight bit (side effects only in access)
-//   a_inflight_blocks   an in-flight, not pending source does not become pending
-//   a_gateway           line high and not in flight: pending (or just claimed) next cycle
-//   a_complete_clears   complete of an enabled ID clears its in-flight bit
-//   a_complete_ignored  complete of an ID not enabled for the context changes nothing
-// Each a_* has an a_*_cover that closes its non-vacuous case.
-// =============================================================================
 import uvm_pkg::*;
 
+// Used by plic_top via bind plic.
 module plic_sva
 #(
     parameter int SOURCES = 31,
@@ -45,17 +29,17 @@ module plic_sva
 
     default clocking @(posedge clk);
     endclocking
-    default disable iff ($sampled(rst) !== 1'b1);   // reset as the flops saw it at this edge
+    default disable iff ($sampled(rst) !== 1'b1);
 
-    // ─── Independent view of the bus and the state ────────────────────────────
-    logic [SOURCES:1] Above [2];                    // priority above the context threshold
-    logic [SOURCES:1] Prio0;                        // priority is 0 (never interrupts)
+    logic [SOURCES:1] Above [2];
+    logic [SOURCES:1] Prio0;
     logic             EipM, EipS;
-    logic [1:0]       ClaimRead;                    // claim read of a context, access phase
-    logic [1:0]       CompleteWrite;                // complete write of a context, access phase, full word
+    logic [1:0]       ClaimRead;
+    logic [1:0]       CompleteWrite;
     logic [4:0]       CompId;
     logic [OFF_W-1:0] ClaimAddr [2];
 
+    // Derives the per-context priority, claim and complete strobes from the APB bus and state.
     always_comb
     begin
         for (int c = 0; c < 2; c++)
@@ -81,55 +65,75 @@ module plic_sva
         CompId = PWData[4:0];
     end
 
-    // ─── Notification ─────────────────────────────────────────────────────────
+    // Checks that MExtIrq equals the machine-mode interrupt condition.
     a_eip_m: assert property (MExtIrq == EipM)
         else uvm_report_error("SVA_PLIC", "MExtIrq differs from exists pending & enable[0] & prio > threshold[0]");
+    // Covers a cycle with MExtIrq high.
     a_eip_m_cover: cover property (MExtIrq == EipM && EipM);
+    // Checks that SExtIrq equals the supervisor-mode interrupt condition.
     a_eip_s: assert property (SExtIrq == EipS)
         else uvm_report_error("SVA_PLIC", "SExtIrq differs from exists pending & enable[1] & prio > threshold[1]");
+    // Covers a cycle with SExtIrq high.
     a_eip_s_cover: cover property (SExtIrq == EipS && EipS);
-    c_eip_masked_m: cover property ((|(Pending & Enable[0])) && !EipM);     // pending and enabled, held back by priority / threshold
+    // Covers a pending enabled source for context 0 that does not raise MExtIrq.
+    c_eip_masked_m: cover property ((|(Pending & Enable[0])) && !EipM);
+    // Covers a pending enabled source for context 1 that does not raise SExtIrq.
     c_eip_masked_s: cover property ((|(Pending & Enable[1])) && !EipS);
+    // Covers both external interrupts high in one cycle.
     c_eip_both: cover property (EipM && EipS);
 
-    // ─── Claim ────────────────────────────────────────────────────────────────
+    // Checks that a claim returns only a pending, enabled source of priority above zero.
     property p_claim_value (int c);
         logic [4:0] id;
         (ClaimRead[c] && PRData != 0, id = PRData[4:0]) |-> Pending[id] && Enable[c][id] && !Prio0[id];
     endproperty
+    // Checks that a context 0 claim returns a pending enabled source of priority above zero.
     a_claim_value_m: assert property (p_claim_value(0))
         else uvm_report_error("SVA_PLIC", "context 0 claim returned a source that is not pending, enabled and above priority 0");
+    // Covers a context 0 claim with a non-zero return value.
     a_claim_value_m_cover: cover property (p_claim_value(0));
+    // Checks that a context 1 claim returns a pending enabled source of priority above zero.
     a_claim_value_s: assert property (p_claim_value(1))
         else uvm_report_error("SVA_PLIC", "context 1 claim returned a source that is not pending, enabled and above priority 0");
+    // Covers a context 1 claim with a non-zero return value.
     a_claim_value_s_cover: cover property (p_claim_value(1));
 
+    // Checks that a claim clears the pending bit and sets the in-flight bit of its source.
     property p_claim_clears (int c);
         logic [4:0] id;
         (ClaimRead[c] && PRData != 0, id = PRData[4:0]) |=> !Pending[id] && InFlight[id];
     endproperty
+    // Checks the pending and in-flight update of a context 0 claim.
     a_claim_clears_m: assert property (p_claim_clears(0))
         else uvm_report_error("SVA_PLIC", "context 0 claim did not clear pending / set in flight");
+    // Covers a context 0 claim that returns a source.
     a_claim_clears_m_cover: cover property (p_claim_clears(0));
+    // Checks the pending and in-flight update of a context 1 claim.
     a_claim_clears_s: assert property (p_claim_clears(1))
         else uvm_report_error("SVA_PLIC", "context 1 claim did not clear pending / set in flight");
+    // Covers a context 1 claim that returns a source.
     a_claim_clears_s_cover: cover property (p_claim_clears(1));
 
+    // Checks that a claim returning zero leaves the in-flight bits unchanged.
     a_claim_idle: assert property (((ClaimRead[0] || ClaimRead[1]) && (PRData == 0)) |=> (InFlight == $past(InFlight)))
         else uvm_report_error("SVA_PLIC", "a claim that returned 0 changed an in-flight bit");
+    // Covers a claim returning zero.
     a_claim_idle_cover: cover property (((ClaimRead[0] || ClaimRead[1]) && (PRData == 0)) |=> (InFlight == $past(InFlight)));
 
+    // Checks that an APB setup phase leaves the in-flight bits unchanged.
     a_setup_no_effect: assert property ((PSel && !PEnable) |=> (InFlight == $past(InFlight)))
         else uvm_report_error("SVA_PLIC", "in-flight bits changed after an APB setup phase (side effect outside the access phase)");
+    // Covers a claim-address setup phase with no side effect.
     a_setup_no_effect_cover: cover property ((PSel && !PEnable && !PWrite && (PAddr == ClaimAddr[0] || PAddr == ClaimAddr[1])) |=> (InFlight == $past(InFlight)));
 
-    // ─── Gateway ──────────────────────────────────────────────────────────────
+    // Checks that a source in flight does not pend again before its completion.
     a_inflight_blocks: assert property ((|(InFlight & ~Pending)) |=> ((Pending & $past(InFlight & ~Pending)) == '0))
         else uvm_report_error("SVA_PLIC", "a source in flight pended again before its complete");
+    // Covers a source in flight that is blocked from pending again.
     a_inflight_blocks_cover: cover property ((|(InFlight & ~Pending & IrqSources)) |=> ((Pending & $past(InFlight & ~Pending)) == '0));
 
-    // Source of a claim in this cycle as a vector
     logic [SOURCES:1] Claimed;
+    // Derives the claimed source vector from the claim reads.
     always_comb
     begin
         Claimed = '0;
@@ -138,31 +142,42 @@ module plic_sva
             Claimed[id] = (ClaimRead[0] || ClaimRead[1]) && (PRData == 32'(id));
         end
     end
+    // Checks that each interrupt line not in flight and not claimed is pending on the next cycle.
     a_gateway: assert property (1 |=> (($past(IrqSources & ~InFlight & ~Claimed)) & ~Pending) == '0)
         else uvm_report_error("SVA_PLIC", "line high and not in flight but not pending next cycle");
+    // Covers an interrupt line high while neither in flight nor pending.
     a_gateway_cover: cover property ((|(IrqSources & ~InFlight & ~Pending)) |=> (($past(IrqSources & ~InFlight & ~Claimed)) & ~Pending) == '0);
 
-    // ─── Complete ─────────────────────────────────────────────────────────────
+    // Checks that completing an enabled in-flight source clears its in-flight bit.
     property p_complete_clears (int c);
         logic [4:0] id;
         (CompleteWrite[c] && CompId != 0 && Enable[c][CompId] && InFlight[CompId], id = CompId) |=> !InFlight[id];
     endproperty
+    // Checks the in-flight update of a context 0 complete of an enabled source.
     a_complete_clears_m: assert property (p_complete_clears(0))
         else uvm_report_error("SVA_PLIC", "context 0 complete of an enabled in-flight ID did not clear in flight");
+    // Covers a context 0 complete of an enabled source.
     a_complete_clears_m_cover: cover property (p_complete_clears(0));
+    // Checks the in-flight update of a context 1 complete of an enabled source.
     a_complete_clears_s: assert property (p_complete_clears(1))
         else uvm_report_error("SVA_PLIC", "context 1 complete of an enabled in-flight ID did not clear in flight");
+    // Covers a context 1 complete of an enabled source.
     a_complete_clears_s_cover: cover property (p_complete_clears(1));
 
+    // Checks that completing a source the context does not enable leaves it in flight.
     property p_complete_ignored (int c);
         logic [4:0] id;
         (CompleteWrite[c] && CompId != 0 && !Enable[c][CompId] && InFlight[CompId], id = CompId) |=> InFlight[id];
     endproperty
+    // Checks that a context 0 complete of a not-enabled source keeps it in flight.
     a_complete_ignored_m: assert property (p_complete_ignored(0))
         else uvm_report_error("SVA_PLIC", "context 0 complete of a not-enabled ID released the source");
+    // Covers a context 0 complete of a not-enabled source.
     a_complete_ignored_m_cover: cover property (p_complete_ignored(0));
+    // Checks that a context 1 complete of a not-enabled source keeps it in flight.
     a_complete_ignored_s: assert property (p_complete_ignored(1))
         else uvm_report_error("SVA_PLIC", "context 1 complete of a not-enabled ID released the source");
+    // Covers a context 1 complete of a not-enabled source.
     a_complete_ignored_s_cover: cover property (p_complete_ignored(1));
 
 endmodule

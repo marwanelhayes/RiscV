@@ -1,18 +1,16 @@
-// =============================================================================
-// writeback_item_pkg.sv
-// -----------------------------------------------------------------------------
-// Write-back stage sequence item package for UVM verification.
-// =============================================================================
+// Used by writeback_agent_pkg and writeback_driver_pkg and writeback_interface and writeback_monitor_pkg and writeback_predictor_pkg and writeback_scoreboard_pkg and writeback_seq_pkg and writeback_subscriber_pkg.
 package writeback_item_pkg;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
     import shared_pkg::*;
 
+    // Used by writeback_agent_pkg and writeback_driver_pkg and writeback_interface and writeback_monitor_pkg and writeback_predictor_pkg and writeback_scoreboard_pkg and writeback_seq_pkg and writeback_subscriber_pkg.
     class writeback_item extends uvm_sequence_item;
         
         `uvm_object_utils(writeback_item)
 
+        // Constructs the writeback_item object and passes its name to the base class.
         function new (string name = "writeback_item");
             super.new(name);
         endfunction: new
@@ -35,7 +33,6 @@ package writeback_item_pkg;
         
 
 
-        //Insert random resets at random times
         constraint LowResetProb 
         {
             rst dist {0:=5,1:=200};
@@ -44,6 +41,7 @@ package writeback_item_pkg;
 
         
 
+        // Formats the item inputs as text.
         virtual function string convert2str();
             return $sformatf("Inputs: rst = %0d | PCSrcE = %0d | StallF = %0d | PCPlus4F = %0h | PCBranchE = %0h | ALUOutW = %0h | ReadDataW = %0h | SelectorW = %s | CsrOutW = %0h | PCPlus4W = %0h | TrapIsSet = %0d | CsrOutPC = %0h
             Outputs: ResultW = %0h | PCF = %0h",
@@ -51,6 +49,7 @@ package writeback_item_pkg;
             ResultW,PCF);
         endfunction: convert2str
 
+        // Compares the item fields with another item and returns true when they match.
         virtual function bit do_compare(uvm_object rhs, uvm_comparer comparer);
             writeback_item other;
             bit ok;
@@ -75,6 +74,7 @@ package writeback_item_pkg;
             return ok;
         endfunction:do_compare
 
+        // Copies all item fields from another item.
         virtual function void do_copy (uvm_object rhs);
             writeback_item other;
             if(!$cast(other, rhs))
@@ -100,6 +100,7 @@ package writeback_item_pkg;
             this.PCF       = other.PCF;
         endfunction:do_copy
 
+        // Copies only the input fields from another item.
         virtual function void copy_inputs (uvm_object rhs);
             writeback_item other;
             if(!$cast(other, rhs))
@@ -121,6 +122,7 @@ package writeback_item_pkg;
             this.CsrOutPC  = other.CsrOutPC;
         endfunction:copy_inputs
 
+        // Advances PCPlus4F by four after randomization.
         function void post_randomize;
             PCPlus4F = PCPlus4F + FINAL_DATA_WIDTH'(4);
         endfunction: post_randomize

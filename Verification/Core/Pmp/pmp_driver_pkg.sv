@@ -1,10 +1,4 @@
-// =============================================================================
-// pmp_driver_pkg.sv
-// -----------------------------------------------------------------------------
-// PMP driver: applies each pmp_item to the DUT through pmp_interface.
-//
-// All behaviour is inherited from tb_base_pkg::base_driver.
-// =============================================================================
+// Used by pmp_agent_pkg.
 package pmp_driver_pkg;
 
     import uvm_pkg::*;
@@ -12,13 +6,12 @@ package pmp_driver_pkg;
     import tb_base_pkg::*;
     import pmp_item_pkg::*;
 
-    // =========================================================================
-    // pmp_driver: drive PMP stimulus through the virtual interface
-    // =========================================================================
+    // Used by pmp_agent_pkg.
     class pmp_driver extends base_driver #(pmp_item, virtual pmp_interface);
 
         `uvm_component_utils(pmp_driver)
 
+        // Constructs the pmp_driver object and passes its name and parent to the base class.
         function new (string name = "pmp_driver", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

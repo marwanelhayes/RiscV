@@ -1,23 +1,16 @@
-// =============================================================================
-// writeback_config_pkg.sv
-// -----------------------------------------------------------------------------
-// Write-back stage environment configuration: agent mode and virtual interface.
-//
-// All behaviour is inherited from tb_base_pkg::base_config.
-// =============================================================================
+// Used by risc_test_pkg and writeback_agent_pkg and writeback_env_pkg and writeback_test_pkg.
 package writeback_config_pkg;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
     import tb_base_pkg::*;
 
-    // =========================================================================
-    // writeback_config: agent mode and writeback_interface handle
-    // =========================================================================
+    // Used by risc_test_pkg and writeback_agent_pkg and writeback_env_pkg and writeback_test_pkg.
     class writeback_config extends base_config #(virtual writeback_interface);
 
         `uvm_object_utils(writeback_config)
 
+        // Constructs the writeback_config object and passes its name to the base class.
         function new (string name = "writeback_config");
             super.new(name);
         endfunction:new

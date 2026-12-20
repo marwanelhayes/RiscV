@@ -1,20 +1,9 @@
-// =============================================================================
-// ptw_interface.sv
-// -----------------------------------------------------------------------------
-// PTW interface: DUT signals, clocking blocks, and the tasks used by the base
-// driver/monitor (initialize, drv2intf, intf2mon).
-//
-// The interface also plays the memory behind the D-cache CPU port: a sparse
-// image of PTEs answered after a random latency, PMP access faults on chosen
-// PTE addresses, and the TLB behaviour of dropping a request once its refill or
-// fault has come back. drv2intf runs one whole item (one or two walks);
-// intf2mon returns when a walk completes (a refill, or a fault appearing).
-// =============================================================================
 import uvm_pkg::*;
 `include "uvm_macros.svh"
 import shared_pkg::*;
 import ptw_item_pkg::*;
 
+// Instantiated in ptw_top.
 interface ptw_interface
 (
     input bit clk
@@ -23,7 +12,6 @@ interface ptw_interface
 
     logic rst;
 
-    // Requests: the driver holds ReqIh/ReqDh, the TLB drops them on refill or fault
     logic ReqIh, ReqDh;
     logic ReqI, ReqD;
     logic [FINAL_DATA_WIDTH-1:0] VAddrI, VAddrD;
@@ -32,14 +20,12 @@ interface ptw_interface
     logic [MMU_ASID_W-1:0] SatpAsid;
     logic FaultClearI, FaultClearD;
 
-    // D-cache port (memory side)
     logic PtwReadEn;
     logic [MMU_PA_W-1:0] PtwAddr;
     logic PtwAddrFault;
     logic PtwReadDone;
     logic [FINAL_DATA_WIDTH-1:0] PtwReadData;
 
-    // Walker outputs
     logic RefillI, RefillD;
     logic [MMU_VPN_W-1:0] RefillVPN;
     logic [MMU_PPN_W-1:0] RefillPPN;
@@ -49,7 +35,6 @@ interface ptw_interface
     logic FaultI, FaultAccI, FaultD, FaultAccD;
     logic PTWBusy;
 
-    // Memory image, current item, latency and walk counter
     pte_mem_t mem;
     pa_set_t fault_at;
     bit img_tick;
@@ -63,19 +48,21 @@ interface ptw_interface
     assign ReqI = ReqIh && !RefillI_q && !FaultI;
     assign ReqD = ReqDh && !RefillD_q && !FaultD;
 
+    // Registers the refill strobes for the next cycle.
     always_ff @(posedge clk)
     begin
         RefillI_q <= RefillI;
         RefillD_q <= RefillD;
     end
 
+    // Returns the PTE and the fault flag for the current walk address from the memory image.
     always @(PtwAddr or img_tick)
     begin
         PtwAddrFault = fault_at.exists(PtwAddr);
         PtwReadData  = mem.exists(PtwAddr[MMU_PA_W-1:MMU_PTE_OFF_W]) ? mem[PtwAddr[MMU_PA_W-1:MMU_PTE_OFF_W]] : 'x;
     end
 
-    // Memory responder: PtwReadDone one cycle after a read has waited its latency
+    // Asserts PtwReadDone one cycle after a read has waited its random latency.
     always @(posedge clk)
     begin
         if (!rst)
@@ -97,14 +84,13 @@ interface ptw_interface
         end
     end
 
-    // A PTE read must hit the image
+    // Reports a PTE read of an unmapped address as an error.
     always @(posedge clk)
     begin
         if (rst && PtwReadEn && PtwReadDone && !mem.exists(PtwAddr[MMU_PA_W-1:MMU_PTE_OFF_W]))
             `uvm_error("ptw_interface", $sformatf("PTE read of unmapped address %0h", PtwAddr))
     end
 
-    // For clocking blocks the signal direction is with respect to the testbench
     clocking mck @(posedge clk);
         default input #1step output #CLK;
         output rst;
@@ -140,6 +126,7 @@ interface ptw_interface
         input FaultAccD;
     endclocking:pck
 
+    // Clears the request and reset signals.
     task initialize;
         rst = 0;
         ReqIh <= 0;
@@ -159,8 +146,7 @@ interface ptw_interface
         mck.rst <= 1;
     endtask:initialize
 
-    // One item: build the image, raise the requests, play the memory until every
-    // requested walk has ended and every fault has been cleared
+    // Plays one item: builds the memory image, raises the requests and serves reads until each walk ends.
     task drv2intf (ptw_item drv);
         bit doneI, doneD;
         int holdI, holdD, watchdog;
@@ -187,7 +173,6 @@ interface ptw_interface
         holdI = -1;
         holdD = -1;
         watchdog = 0;
-        // A single walk sees a different satp once it has started: the walker must have latched its own
         if (drv.ReqI != drv.ReqD)
         begin
             @(mck);
@@ -240,7 +225,7 @@ interface ptw_interface
         mck.FaultClearD <= 0;
     endtask:drv2intf
 
-    // Returns when a walk ends: a refill pulse or a fault rising
+    // Samples the walk result into the monitor item when a walk ends.
     task intf2mon (ptw_item mon);
         static bit prevI, prevD;
         bit endI, endD;

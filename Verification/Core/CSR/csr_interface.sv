@@ -1,11 +1,7 @@
-// =============================================================================
-// csr_interface.sv
-// -----------------------------------------------------------------------------
-// CSR verification interface. mck=driver, pck=monitor, TEST=verif modport.
-// =============================================================================
 import shared_pkg::*;
 import csr_item_pkg::*;
 
+// Instantiated in csr_top as intf.
 interface csr_interface
 (
     input bit clk
@@ -60,6 +56,7 @@ interface csr_interface
         input rst, CsrOperation, Rs, ExcValid, ExcCause, mret, sret, PC, Address, CsrAccess, CsrIn, Commit, Wfi, SfenceVma, SfenceAsid, FpRegWrite, FpFlags, MTime, TimerInterrupt, ExternalInterrupt, SoftwareInterrupt, SExternalInterrupt, CsrIndex, CsrOutPC, CsrOut, TrapIsSet, TrapTaken, InterruptPending, RoundingMode, PrivMode, DataMode, WfiStall, FsOff, SatpMode, SatpAsid, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid;
     endclocking:pck
 
+    // Drives every input to its reset value and asserts rst after five clocks.
     task initialize ();
         rst <= 1'b0;
         CsrOperation <= csrrw;
@@ -88,6 +85,7 @@ interface csr_interface
         rst <= 1'b1;
     endtask:initialize
 
+    // Drives the driver item onto the master clocking block.
     task drv2intf (csr_item drv);
         @(mck);
         mck.rst <= drv.rst;
@@ -115,6 +113,7 @@ interface csr_interface
         mck.CsrIndex <= drv.CsrIndex;
     endtask:drv2intf
 
+    // Samples the passive clocking block into the monitor item.
     task intf2mon (csr_item mon);
         @(pck);
         mon.rst = pck.rst;

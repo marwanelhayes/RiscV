@@ -1,3 +1,2 @@
-risc_mem.sv
 risc_instruction_memory.sv
 risc_data_memory.sv

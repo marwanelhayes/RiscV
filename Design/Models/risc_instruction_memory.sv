@@ -1,27 +1,18 @@
-// =============================================================================
-// risc_instruction_memory.sv
-// -----------------------------------------------------------------------------
-// Instruction memory (ROM) with an AXI4 slave read interface.
-//
-// The program image (one 32-bit instruction per line, binary) is loaded from
-// INIT_FILE. With DATA_WIDTH = 64 each memory word packs two consecutive
-// instructions, the lower address in the low half (little endian).
-// =============================================================================
 import shared_pkg::*;
 
+// Instantiated in fetch_top as InstrMem.
 module risc_instruction_memory
 #(
     parameter int DATA_WIDTH = 32,
     parameter int ADDR_WIDTH = 32,
     parameter int AXI_SIZE   = 4,
-    parameter string INIT_FILE = "../../Program/Dump/binary1.txt",   // Program image ($readmemb format)
-    parameter int INSTR_W = 32                  // Instructions are 32-bit at any XLEN
+    parameter string INIT_FILE = "../../Program/Dump/binary1.txt",
+    parameter int INSTR_W = 32
 )
 (
     input  logic                  clk,
     input  logic                  rst,
 
-    // AXI4 slave write address channel
     input  logic [ADDR_WIDTH-1:0] MAWAddr,
     input  logic [7:0]            MAWLen,
     input  logic [AXI_SIZE-1:0]   MAWSize,
@@ -29,19 +20,16 @@ module risc_instruction_memory
     input  logic                  MAWValid,
     output logic                  MAWReady,
 
-    // AXI4 slave write data channel
     input  logic [DATA_WIDTH-1:0] MWData,
     input  logic [(DATA_WIDTH/8)-1:0] MWStrb,
     input  logic                  MWLast,
     input  logic                  MWValid,
     output logic                  MWReady,
 
-    // AXI4 slave write response channel
     input  logic                  MBReady,
     output axi_resp_t             MBResp,
     output logic                  MBValid,
 
-    // AXI4 slave read address channel
     input  logic [ADDR_WIDTH-1:0] MARAddr,
     input  logic [7:0]            MARLen,
     input  logic [AXI_SIZE-1:0]   MARSize,
@@ -49,7 +37,6 @@ module risc_instruction_memory
     input  logic                  MARValid,
     output logic                  MARReady,
 
-    // AXI4 slave read data channel
     input  logic                  MRReady,
     output logic [DATA_WIDTH-1:0] MRRData,
     output axi_resp_t             MRRResp,
@@ -70,6 +57,7 @@ module risc_instruction_memory
     logic [7:0]            rlen, rcnt, wlen, wcnt;
     logic                  read_active, write_active;
 
+    // Computes the next burst address, drives the address-channel readiness and answers every write with a SLVERR response.
     always_comb
     begin
         if (rburst == FIXED)
@@ -83,6 +71,7 @@ module risc_instruction_memory
         word_aligned_addr = MARAddr[ADDR_WIDTH-1:BYTE_OFF_W];
     end
 
+    // Loads the program image and packs its instructions into the memory words at the start of simulation.
     initial
     begin
         foreach (image[i]) image[i] = '0;
@@ -92,6 +81,7 @@ module risc_instruction_memory
                 mem[i][INSTR_W*k +: INSTR_W] = image[INSTR_PER_WORD*i + k];
     end
 
+    // Runs the AXI slave bursts, moving one beat per cycle and returning the read data and the write response.
     always_ff @(posedge clk or negedge rst)
     begin
         if(!rst)

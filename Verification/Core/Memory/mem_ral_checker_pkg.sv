@@ -1,9 +1,4 @@
-// =============================================================================
-// mem_ral_checker_pkg.sv
-// -----------------------------------------------------------------------------
-// Data memory checker: RAL backdoor checks of the AXI-visible data memory
-// (initial image and continuous mirror comparison).
-// =============================================================================
+// Used by mem_env_pkg.
 package mem_ral_checker_pkg;
 
     import uvm_pkg::*;
@@ -11,6 +6,7 @@ package mem_ral_checker_pkg;
     import shared_pkg::*;
     import mem_reg_block_pkg::*;
 
+    // Instantiated in mem_env as memory_checker.
     class mem_ral_checker extends uvm_component;
         `uvm_component_utils(mem_ral_checker)
 
@@ -27,10 +23,12 @@ package mem_ral_checker_pkg;
         int                          success;
         int                          fail;
 
+        // Constructs the RAL checker with the given name and parent.
         function new(string name = "mem_ral_checker", uvm_component parent = null);
             super.new(name, parent);
         endfunction
 
+        // Fetches the register block and AXI interface from the config DB.
         virtual function void build_phase(uvm_phase phase);
             super.build_phase(phase);
             if(!uvm_config_db #(mem_reg_block)::get(this, "", "REG_BLOCK", reg_block))
@@ -40,6 +38,7 @@ package mem_ral_checker_pkg;
                 `uvm_fatal(get_type_name(), "checker could not receive AXI interface")
         endfunction
 
+        // Checks that every word of the initial memory image reads as zero.
         task check_initial_image();
             uvm_reg_data_t actual;
             uvm_status_e status;
@@ -56,6 +55,7 @@ package mem_ral_checker_pkg;
             end
         endtask
 
+        // Checks one AXI write beat against the expected memory contents.
         task check_write_beat();
             logic [FINAL_ADDR_WIDTH-1:0] beat_addr;
             logic [FINAL_DATA_WIDTH-1:0] beat_data;
@@ -82,6 +82,7 @@ package mem_ral_checker_pkg;
                     expected[8*i +: 8] = beat_data[8*i +: 8];
 
             bytes = 1 << int'(write_size);
+            // Advances the write address according to the burst type.
             case(write_burst)
                 FIXED: ;
                 INCR:  write_addr = write_addr + bytes;
@@ -107,6 +108,7 @@ package mem_ral_checker_pkg;
                 success++;
         endtask
 
+        // Tracks AXI write handshakes and checks each accepted write beat.
         virtual task run_phase(uvm_phase phase);
             int unsigned transfer_bytes;
             bit          beat_last;
@@ -135,9 +137,6 @@ package mem_ral_checker_pkg;
                             `uvm_error(get_type_name(), "write data accepted prior a write address")
                         end
                         else begin
-                            // Latch WLAST at the handshake: check_write_beat()
-                            // waits to negedge, when WLAST may already belong
-                            // to the next beat.
                             beat_last = vif.MWLast;
                             check_write_beat();
                             if(beat_last)
@@ -148,6 +147,7 @@ package mem_ral_checker_pkg;
             end
         endtask
 
+        // Reports the success and fail counts of the backdoor write checks.
         virtual function void report_phase(uvm_phase phase);
             super.report_phase(phase);
             `uvm_info(get_type_name(), $sformatf("backdoor write checks: success=%0d fail=%0d",

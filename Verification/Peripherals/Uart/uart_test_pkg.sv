@@ -1,15 +1,4 @@
-// =============================================================================
-// uart_test_pkg.sv
-// -----------------------------------------------------------------------------
-// UART test: active uart_env driven by uart_seq.
-//
-// Before the random traffic the three built-in RAL sequences run through the
-// frontdoor (reset values first, while the DUT is still at reset, then
-// access and bit-bash); after it uart_drain_seq empties the RX FIFO so the
-// scoreboard byte-stream check can demand that no byte is left.
-// Configuration, environment, main sequence and objection handling come from
-// tb_base_pkg::block_test.
-// =============================================================================
+// Used by uart_top.
 package uart_test_pkg;
 
     import uvm_pkg::*;
@@ -19,17 +8,17 @@ package uart_test_pkg;
     import uart_seq_pkg::*;
     import uart_config_pkg::*;
 
-    // =========================================================================
-    // uart_test: stand-alone UART test
-    // =========================================================================
+    // Used by uart_top via run_test.
     class uart_test extends block_test #(uart_config, uart_env, uart_seq, virtual uart_interface);
 
         `uvm_component_utils(uart_test)
 
+        // Creates the test with its UVM name and parent.
         function new (string name = "uart_test", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new
 
+        // Runs the register hardware reset, access and bit-bash sequences before the main phase.
         virtual task pre_main ();
             uvm_reg_hw_reset_seq reset_seq;
             uvm_reg_access_seq   access_seq;
@@ -45,6 +34,7 @@ package uart_test_pkg;
             bash_seq.start(null);
         endtask:pre_main
 
+        // Drains the RX FIFO after the register tests.
         virtual task post_main ();
             uart_drain_seq drain_seq;
             drain_seq = uart_drain_seq::type_id::create("drain_seq");

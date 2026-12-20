@@ -1,23 +1,11 @@
-// =============================================================================
-// plic_interface.sv
-// -----------------------------------------------------------------------------
-// PLIC bench interface: APB4 slave signals, the source lines and the two
-// interrupt outputs. mck = driver (APB master), pck = monitor (one sample per
-// clock, taken just before the edge, like the flops).
-//
-// drv2intf runs one AMBA APB transfer: setup phase (PSel, PEnable low), access
-// phase (PEnable high), then the bus returns to idle. The access-phase read
-// data and PSlvErr are copied back into the item so a RAL adapter and the
-// sequences can read them.
-// =============================================================================
 import shared_pkg::*;
 import plic_item_pkg::*;
 
+// Instantiated in plic_top as intf.
 interface plic_interface (input bit clk);
 
     localparam CLK = (CLK_PERIOD/5.0);
 
-    // ─── DUT inputs ───────────────────────────────────────────────────────────
     logic                       rst;
     logic                       PSel;
     logic                       PEnable;
@@ -27,7 +15,6 @@ interface plic_interface (input bit clk);
     logic [3:0]                 PStrb;
     logic [PLIC_SOURCES:1]      IrqSources;
 
-    // ─── DUT outputs ──────────────────────────────────────────────────────────
     logic [31:0]                PRData;
     logic                       PReady;
     logic                       PSlvErr;
@@ -46,6 +33,7 @@ interface plic_interface (input bit clk);
         input PRData, PReady, PSlvErr, MExtIrq, SExtIrq;
     endclocking:pck
 
+    // Drives all APB master inputs and the reset to their idle values.
     task initialize ();
         rst <= 1'b0;
         PSel <= 1'b0;
@@ -59,10 +47,10 @@ interface plic_interface (input bit clk);
         mck.rst <= 1'b1;
     endtask:initialize
 
+    // Drives one APB transfer from a PLIC item on the master clock.
     task drv2intf (plic_item drv);
         if (!drv.rst)
         begin
-            // Reset item: one cycle with rst low and the bus idle
             @(mck);
             mck.rst <= 1'b0;
             mck.PSel <= 1'b0;
@@ -78,7 +66,7 @@ interface plic_interface (input bit clk);
         end
         else
         begin
-            @(mck);                                 // setup phase
+            @(mck);
             mck.rst <= 1'b1;
             mck.PSel <= 1'b1;
             mck.PEnable <= 1'b0;
@@ -87,9 +75,9 @@ interface plic_interface (input bit clk);
             mck.PWData <= drv.PWData;
             mck.PStrb <= drv.PStrb;
             mck.IrqSources <= drv.IrqSources;
-            @(mck);                                 // access phase
+            @(mck);
             mck.PEnable <= 1'b1;
-            @(mck);                                 // end of access: PReady is always 1, capture the response
+            @(mck);
             drv.PRData = mck.PRData;
             drv.PSlvErr = mck.PSlvErr;
             mck.PSel <= 1'b0;
@@ -97,6 +85,7 @@ interface plic_interface (input bit clk);
         end
     endtask:drv2intf
 
+    // Samples one APB cycle into a PLIC item on the monitor clock.
     task intf2mon (plic_item mon);
         @(pck);
         mon.rst = (pck.rst === 1'b1);

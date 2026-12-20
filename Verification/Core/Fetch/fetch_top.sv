@@ -1,22 +1,42 @@
-// =============================================================================
-// fetch_top.sv
-// -----------------------------------------------------------------------------
-// Fetch stage top-level testbench module for UVM verification.
-// =============================================================================
+// Used by sim_fetch.do as the simulation top.
 module fetch_top
 #(
-    parameter string PROGRAM_DIR = ""   // program image directory: vsim -gPROGRAM_DIR=<dir>
+    parameter string PROGRAM_DIR = ""
 );
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
     import uvm_pkg::uvm_cmdline_processor;
     import shared_pkg::*;
+    import pipe_pkg::*;
     import fetch_test_pkg::*;
 
     bit clk;
 
     fetch_interface intf (clk);
+
+    ifid_t IfIdD;
+    // Copies the IF/ID register members onto the interface signals the monitor samples.
+    always_comb
+    begin
+        intf.PCPlus4D       = IfIdD.PCPlus4D;
+        intf.InstructionD   = IfIdD.InstructionD;
+        intf.ValidD         = IfIdD.ValidD;
+        intf.FetchExcD      = IfIdD.FetchExcD;
+        intf.FetchExcCauseD = IfIdD.FetchExcCauseD;
+        intf.IsCompressedD  = IfIdD.IsCompressedD;
+        intf.FetchExcHiD    = IfIdD.FetchExcHiD;
+    end
+
+    logic [PMP_ADDR_W:0] PmpNapotMask [PMP_ENTRIES];
+    // Derives the PMP NAPOT end masks for each PMP entry from its address.
+    always_comb
+    begin
+        for (int i = 0; i < PMP_ENTRIES; i++)
+        begin
+            PmpNapotMask[i] = ~({1'b0, intf.PmpAddr[i]} ^ ({1'b0, intf.PmpAddr[i]} + 1'b1));
+        end
+    end
     axi_interface #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) axi_intf (clk);
 
 
@@ -43,6 +63,7 @@ module fetch_top
         .PrivMode(intf.PrivMode),
         .PmpCfg(intf.PmpCfg),
         .PmpAddr(intf.PmpAddr),
+        .PmpNapotMask(PmpNapotMask),
         .SatpMode(intf.SatpMode),
         .SatpAsid(intf.SatpAsid),
         .MStatusSUM(intf.MStatusSUM),
@@ -62,19 +83,13 @@ module fetch_top
         .FaultAccI(intf.FaultAccI),
         .ITLBMissF(intf.ITLBMissF),
         .FaultClearI(intf.FaultClearI),
-        .StallD(intf.StallD), // Stall on cache miss
-        .FlushD(intf.FlushD), // Flush on control hazard
+        .StallD(intf.StallD),
+        .FlushD(intf.FlushD),
         .FenceIM(intf.FenceIM),
         .CPUInvalidateAll(1'b0),
         .CPUInvalidateDone(),
-        .PCPlus4D(intf.PCPlus4D),
-        .InstructionD(intf.InstructionD),
-        .ValidD(intf.ValidD),
-        .FetchExcD(intf.FetchExcD),
-        .FetchExcCauseD(intf.FetchExcCauseD),
+        .IfIdD(IfIdD),
         .PCPlus4F(intf.PCPlus4F),
-        .IsCompressedD(intf.IsCompressedD),
-        .FetchExcHiD(intf.FetchExcHiD),
         .FetchVAddrF(intf.FetchVAddrF),
         .CacheHitF(intf.CacheHitF),
         .MAWAddr(axi_intf.MAWAddr),
@@ -104,7 +119,6 @@ module fetch_top
         .MRRValid(axi_intf.MRRValid)
     );
 
-    // Published to the TB before any initial block runs (variable initializer)
     bit program_dir_set = tb_base_pkg::set_program_dir(PROGRAM_DIR);
 
     risc_instruction_memory #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(FINAL_ADDR_WIDTH),
@@ -172,8 +186,6 @@ module fetch_top
     bind cache cache_sva #(.DATA_WIDTH(DATA_WIDTH), .ADDR_WIDTH(ADDR_WIDTH), .TOTAL_LINES(TOTAL_LINES), .WAY(WAY), .LINE_WORDS(LINE_WORDS)) CacheSva (.*);
 
     // Code placement (fetch_code_pkg): straddling instructions at page and line boundaries.
-    // The ROM is patched after its image load; the predictor follows the refills (I_AXI) and
-    // the memory checker applies the same overlay to the expected image.
     initial
     begin
         #1;
@@ -186,16 +198,14 @@ module fetch_top
         end
     end
 
-    // Timing assertions (Verification/Core/<unit>/<unit>_sva.sv)
     bind fetch_stage fetch_sva FetchSva (.*);
 
+    // Derives the fetch stall and flush controls and the TLB flush signals from the cache and ITLB state.
     always_comb
     begin
         axi_intf.rst = intf.rst;
-        // Stall on cache miss, ITLB miss (walk or ITLBWaitF in the core) or if the sequence item explicitly requests a stall
         intf.StallD = intf.StallBit | (!intf.CacheHitF) | intf.ITLBMissF;
-        intf.FlushD = intf.FlushBit & (!intf.StallD); // Flush on control hazard
-        // A flush commits in M, which a cache miss freezes (MemStall): never during a miss
+        intf.FlushD = intf.FlushBit & (!intf.StallD);
         intf.TLBFlush = intf.TLBFlushBit & intf.CacheHitF;
         intf.TLBFlushAnyVA = intf.TLBFlushAnyVABit;
         intf.TLBFlushAnyAsid = intf.TLBFlushAnyAsidBit;
@@ -203,11 +213,10 @@ module fetch_top
         intf.TLBFlushAsid = intf.TLBFlushAsidBit;
     end
 
-    // Coverage-only view of the ITLB (never compared): the lowest entry that hits, else the
-    // lowest entry whose VPN matches under another ASID. Mask rule restated from Priv §12.3.2 step 10.
-    localparam int ITLB_ENTRIES = 8;        // matches the ITLB's ENTRIES
+    localparam int ITLB_ENTRIES = 8;
     logic [MMU_VPN_W-1:0] LookupVpn;
     logic                 VpnMatch;
+    // Derives the ITLB hit level and class for the current fetch address from the ITLB contents.
     always_comb
     begin
         intf.FenceIM     = 1'b0;
@@ -240,13 +249,12 @@ module fetch_top
         end
     end
 
-    // Walker stand-in (memory_stage PTW): answers the current ITLB miss after
-    // 1-4 cycles with a one-cycle refill for PCF's page, or with a walk fault
-    // held until FaultClearI (ptw.sv: a new fault wins over the clear)
     int unsigned WalkWait;
-    int unsigned WalkLevel;     // page level of the next refill: half 4 KiB, the rest a superpage of the mode
+    int unsigned WalkLevel;
+    // Draws a random page-walk level on every clock.
     always @(posedge clk)
         WalkLevel <= $urandom_range(0, 1) ? 0 : $urandom_range(0, vm_levels(intf.SatpMode) - 1);
+    // Returns random refills or faults to the ITLB after a random walk wait.
     always_ff @(posedge clk or negedge intf.rst)
     begin
         if (!intf.rst)
@@ -282,7 +290,6 @@ module fetch_top
                     intf.RefillVPN <= intf.PCF[MMU_VPN_W+11:12];
                     intf.RefillLevel <= 3'(WalkLevel);
                     intf.RefillAsid <= intf.SatpAsid;
-                    // PPN: RAM pages 0-33; superpage: PA = VA low bits, or one superpage above
                     intf.RefillPPN <= MMU_PPN_W'($urandom_range(0, 33));
                     if (WalkLevel != 0)
                     begin
@@ -290,7 +297,6 @@ module fetch_top
                         if ($urandom_range(0, 1))
                             intf.RefillPPN[WalkLevel * MMU_IDX_W] <= 1'b1;
                     end
-                    // Half of the leaves are executable with A set and U matching the mode; a quarter are global
                     if ($urandom_range(0, 1))
                         intf.RefillFlags <= {1'($urandom_range(0, 3) == 0), (6'($urandom) & 6'b110111) | 6'b010100 | ((intf.PrivMode == UserMode) ? 6'b001000 : 6'b0)};
                     else
@@ -306,6 +312,7 @@ module fetch_top
         end
     end
 
+    // Generates the clock by toggling clk every half CLK_PERIOD.
     initial
     begin
         clk = 0;
@@ -315,6 +322,7 @@ module fetch_top
         end
     end
 
+    // Publishes the interfaces to the UVM config database and starts the test named by +UVM_TESTNAME.
     initial
     begin
         string test_name;

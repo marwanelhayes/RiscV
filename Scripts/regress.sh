@@ -25,7 +25,7 @@
 #   soc/            SoC directed test program directories (-S)
 #   merged.ucdb     all runs merged; coverage.txt its per-covergroup summary
 #
-# Usage: Scripts/regress.sh [-n N] [-s "seed ..."] [-x "32 64"] [-t "top ..."] [-c|-f] [-S]
+# Usage: Scripts/regress.sh [-n N] [-s "seed ..."] [-x "32 64"] [-t "top ..."] [-c|-f] [-S] [-P "n ..."] [-K "a:p ..."]
 #   -n N     number of random seeds (default 3)
 #   -s LIST  explicit seeds instead of random ones
 #   -x LIST  XLEN values (default "32 64")
@@ -33,25 +33,61 @@
 #   -c       also run the riscv-tests compliance suite (Program/build_tests.py)
 #            (the -v- programs run Sv32 at XLEN 32, Sv39 at XLEN 64)
 #   -f       run just the two FENCE.I tests from that suite
+#   SOC_SEED overrides the fixed SoC seed (default 1).
 #   -S       also run the SoC directed tests (Verification/Soc/tests/*.S) on soc_top,
 #            ISS + Spike lock-step at the virt map (contract: Verification/Soc/README.md)
+#   -P LIST  PCLK_DIV values (default "1"): every soc_top run is repeated per value with
+#            -gPCLK_DIV=<n>, row name suffix .p<n>
+#   -K LIST  bus_top clock pairs "<aclk_ns>:<pclk_ns>[:<clint_pclk_ns>]" (default: the bench default only): every
+#            bus_top run is repeated per pair with +ACLK_NS=<a> +PCLK_NS=<p>, row name suffix .k<a>_<p>
 #   WORK     scratch directory (default <repo>/Scratch; deleted at the start of every run)
 #   JOBS     parallel simulations (default 12; each needs ~250 MB RAM)
+#   MEM_MIN_MB  RAM guard (default 2048): a new simulation starts only when MemAvailable (capped by the
+#            cgroup v2 memory.max - memory.current) is at least this many MB, or when none of this script runs
+#   FAIL_FAST=1  stop at the first FAIL row: no further simulation starts, the running ones are killed,
+#            `FAIL_FAST: stopped after <row name> FAIL` is printed, exit status 1 (2 for the mutant-mode
+#            baseline). Unset or not 1: every run, every row.
+#
+# Mutant mode (only when MUT_V is set):
+#   MUT_V=<netlist.v>  compile this netlist into library mutlib (work stays the RTL library,
+#                      also mapped as rtllib); per top a config binds the instances listed
+#                      in MUT_INST to mutlib, all others keep the RTL module
+#   MUT_INST="<top>=<path>[,<path>...] ..."  per test top, the hierarchical instance paths
+#                      (from the testbench top, e.g. bus_top.ClintBridge) bound to the netlist
+#   MUTANTS="<k...>"   run the unmutated set first (+MUTSEL=0, must be all PASS,
+#                      else exit 2), then one pool of (mutant, run) pairs, up to JOBS at once
+#                      under the RAM guard, in three phases, each only for the mutants not
+#                      yet caught: the first test top, the other non-compliance runs, the
+#                      compliance runs.
+#                      A failing run marks its mutant CAUGHT and its queued pairs are dropped.
+#                      $WORK/x<xlen>/mutants.txt gets
+#                      "<k> CAUGHT <run> <first error>" or "<k> SURVIVED".
+#                      A run killed by the hang limit (3 x baseline time + 60 s) is not counted at once (a
+#                      load-slowed correct run looks the same): at the end of each phase `TIMEOUT RECHECK <n> pairs`
+#                      is printed and every such pair reruns alone, one at a time, with the same limit. Hung again:
+#                      CAUGHT "TIMEOUT after <s> s (run hung, rechecked alone)"; error: CAUGHT with it; pass: no verdict.
+#   MUT_TMO_PCT=<p>    (default 100) scales the first-attempt hang limit to <p> %, minimum 1 s; the recheck is unscaled
 # =============================================================================
 set -u
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 WORK=${WORK:-$REPO/Scratch}
 JOBS=${JOBS:-12}
+MUT_V=${MUT_V:-}
+MUT_INST=${MUT_INST:-}
+MUTANTS=${MUTANTS:-}
+RUNS=()
 NSEEDS=3
 SEEDS=""
 XLENS="32 64"
-TOPS="risc_top fetch_top decode_top execute_top mem_top writeback_top hazard_top csr_top flp_top tlb_top ptw_top pmp_top rvc_top clint_top plic_top uart_top bus_top"
+TOPS="risc_top fetch_top decode_top execute_top mem_top writeback_top hazard_top csr_top flp_top tlb_top ptw_top pmp_top rvc_top clint_top plic_top uart_top bus_top rcc_top"
 COMPLIANCE=0
 FENCE_I=0
 SOC=0
+PDIVS="1"
+KPAIRS=""
 
-while getopts "n:s:x:t:cfS" opt; do
+while getopts "n:s:x:t:cfSP:K:" opt; do
     case $opt in
         n) NSEEDS=$OPTARG ;;
         s) SEEDS=$OPTARG ;;
@@ -60,6 +96,8 @@ while getopts "n:s:x:t:cfS" opt; do
         c) COMPLIANCE=1 ;;
         f) FENCE_I=1 ;;
         S) SOC=1 ;;
+        P) PDIVS=$OPTARG ;;
+        K) KPAIRS=$OPTARG ;;
         *) sed -n '/^# Usage/,/^# ===/p' "$0"; exit 2 ;;
     esac
 done
@@ -81,11 +119,13 @@ SPIKE_WARN="WARN: $SPIKE_LIB.so missing: rows marked NOSPIKE ran ISS-only (build
 run_one() {
     local xlen=$1 seed=$2 top=$3 name=$4; shift 4
     local log=$PWD/logs/$name.log errs fatals cov status
+    local t0=$SECONDS
     mkdir -p "jobs/$name" && ln -s ../../work "jobs/$name/work"
-    (cd "jobs/$name" && vsim -c -64 "$@" "${top}_opt" -sv_seed "$seed" \
-        +UVM_VERBOSITY=UVM_LOW +UVM_MAX_QUIT_COUNT=100 \
+    (cd "jobs/$name" && ${MUT_TMO:+timeout $MUT_TMO} vsim -c -64 ${MUT_V:+-L "$PWD/mutlib"} "$@" "${top}_opt" -sv_seed "$seed" \
+        +UVM_VERBOSITY=UVM_LOW +UVM_MAX_QUIT_COUNT=${MUT_QUIT:-100} \
         -do "onfinish stop; run -all; coverage save ../../logs/$name.ucdb; coverage report -summary; quit -f" \
         </dev/null > "$log" 2>&1)
+    [ -n "$MUT_V" ] && echo $((SECONDS - t0)) > "logs/$name.secs"
 
     errs=$(sed -n 's/^# UVM_ERROR : *\([0-9]*\)$/\1/p' "$log" | tail -1)
     fatals=$(sed -n 's/^# UVM_FATAL : *\([0-9]*\)$/\1/p' "$log" | tail -1)
@@ -99,19 +139,168 @@ run_one() {
         "$xlen" "$seed" "$name" "$status" "${errs:-?}" "${fatals:-?}" "${cov:--}" "$NOSPIKE" > "logs/$name.row"
 }
 
-# launch <run_one args...>: run_one in the background, at most JOBS at a time
+# mem_free_mb: free RAM in MB, MemAvailable, capped by the cgroup v2 limit (memory.max - memory.current) when numeric
+mem_free_mb() {
+    local free cg max cur
+    free=$(awk '/^MemAvailable:/ {print int($2 / 1024)}' /proc/meminfo)
+    cg=$(sed -n '1s/^0:://p' /proc/self/cgroup 2>/dev/null)
+    if [ -n "$cg" ]; then
+        max=$(cat "/sys/fs/cgroup$cg/memory.max" 2>/dev/null)
+        cur=$(cat "/sys/fs/cgroup$cg/memory.current" 2>/dev/null)
+        if [[ $max =~ ^[0-9]+$ && $cur =~ ^[0-9]+$ ]] && [ $(( (max - cur) / 1048576 )) -lt "$free" ]; then
+            free=$(( (max - cur) / 1048576 ))
+        fi
+    fi
+    echo "$free"
+}
+
+# wait_slot: return when a simulation may start: fewer than JOBS jobs running and
+# at least MEM_MIN_MB free, or no job running at all (never deadlocks)
+wait_slot() {
+    local n
+    while n=$(jobs -rp | wc -l); [ "$n" -gt 0 ]; do
+        if [ "$n" -ge "$JOBS" ]; then
+            wait -n
+        elif [ "$(mem_free_mb)" -ge "${MEM_MIN_MB:-2048}" ]; then
+            return
+        else
+            sleep 5
+        fi
+    done
+}
+
+# killtree <pid>: kill a process and all its descendants
+killtree() {
+    local c
+    for c in $(pgrep -P "$1"); do killtree "$c"; done
+    kill "$1" 2>/dev/null
+}
+
+# fail_fast: with FAIL_FAST=1 and a finished row FAIL: kill the running simulations, print the
+# stop line, exit 1 (2 in mutant mode, where the unmutated baseline is the only row source)
+fail_fast() {
+    [ "${FAIL_FAST:-}" = 1 ] || return 0
+    local row f p
+    for row in "${ROWS[@]}"; do
+        [[ $row == @* ]] || continue
+        f=${row#@}
+        if [ -f "$f" ] && grep -q ' FAIL' "$f"; then
+            for p in $(jobs -rp); do killtree "$p"; done
+            wait 2>/dev/null
+            echo "FAIL_FAST: stopped after $(basename "$f" .row) FAIL"
+            [ -n "$MUT_V" ] && exit 2
+            exit 1
+        fi
+    done
+}
+
+# launch <run_one args...>: run_one in the background, at most JOBS at a time, under the RAM guard
 launch() {
-    while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; done
+    wait_slot
+    fail_fast
     ROWS+=("@$PWD/logs/$4.row")
     run_one "$@" &
 }
 
+# queue <run_one args...>: collect the run in mutant mode, launch it otherwise
+queue() {
+    if [ -n "$MUT_V" ]; then
+        RUNS+=("$1|$2|$3|$4|$NOSPIKE|${*:5}")
+    else
+        launch "$@"
+    fi
+}
+
+# Compliance runs (riscv-tests, names rv*) form the last pool phase
+COMP_RE='\|rv(32|64)[a-z]+-[pv]-'
+
+# mutant_out <k>: verdict file of mutant k
+mutant_out() { echo "$WORK/x${RUNS[0]%%|*}/mutants.$k.txt"; }
+
+# pool_pair <k> <spec>: run of one (mutant, run) pair; a non-PASS row marks mutant k
+# CAUGHT in $WORK/x<xlen>/mutants.<k>.txt (the first failure to finish wins)
+pool_pair() {
+    local k=$1 xlen seed top name nos rest row log err
+    local MUT_QUIT=1
+    local out; out=$(mutant_out)
+    IFS='|' read -r xlen seed top name nos rest <<< "$2"
+    cd "$WORK/x$xlen/run" || exit 1
+    NOSPIKE=$nos
+    # a mutant can hang a run: limit it to 3x the unmutated run's time + 60 s; the first attempt
+    # is scaled by MUT_TMO_PCT, the recheck ($3 set) never
+    local MUT_TMO=$(( 3 * $(cat "logs/$name.secs" 2>/dev/null || echo 600) + 60 ))
+    [ -n "${3:-}" ] || MUT_TMO=$(( MUT_TMO * ${MUT_TMO_PCT:-100} / 100 ))
+    [ "$MUT_TMO" -ge 1 ] || MUT_TMO=1
+    run_one "$xlen" "$seed" "$top" "mut$k.$name" $rest "+MUTSEL=$k"
+    row=$PWD/logs/mut$k.$name.row
+    if ! grep -q ' PASS' "$row"; then
+        log=$PWD/logs/mut$k.$name.log
+        err=$(grep -m1 -E 'UVM_(ERROR|FATAL)' "$log" || true)
+        if ! grep -q "UVM Report Summary" "$log" && [ -z "$err" ]; then
+            [ -n "${3:-}" ] || { echo "$k|$2" >> "$WORK/recheck.txt"; return 0; }   # hang limit: rerun alone
+            err="TIMEOUT after ${MUT_TMO} s (run hung, rechecked alone)"
+        fi
+        set -o noclobber                                   # O_EXCL: an existing verdict stays
+        { echo "$k CAUGHT $name ${err:--}" > "$out"; } 2>/dev/null
+    fi
+    return 0
+}
+
+# run_pool <0|1|2>: the pairs of every mutant not yet caught, mutant-major in MUTANTS
+# order, 0 = runs of the first test top, 2 = compliance runs, 1 = all others; up to JOBS
+# at once under the RAM guard; the queued pairs of a caught mutant are dropped
+run_pool() {
+    local k spec c first
+    first=$(cut -d'|' -f3 <<< "${RUNS[0]}")
+    for k in $MUTANTS; do
+        for spec in "${RUNS[@]}"; do
+            if [[ $spec =~ $COMP_RE ]]; then c=2
+            elif [ "$(cut -d'|' -f3 <<< "$spec")" = "$first" ]; then c=0
+            else c=1; fi
+            [ "$c" = "$1" ] || continue
+            [ -f "$(mutant_out)" ] && break
+            wait_slot
+            [ -f "$(mutant_out)" ] && break
+            pool_pair "$k" "$spec" &
+        done
+    done
+    wait
+    if [ -s "$WORK/recheck.txt" ]; then
+        echo "TIMEOUT RECHECK $(wc -l < "$WORK/recheck.txt") pairs"
+        while IFS='|' read -r k spec; do
+            [ -f "$(mutant_out)" ] || ( pool_pair "$k" "$spec" recheck )
+        done < "$WORK/recheck.txt"
+        rm -f "$WORK/recheck.txt"
+    fi
+}
+
 # vopt_tops <top...>: optimise each top once (+acc; PROGRAM_DIR left
-# overridable with -g at vsim time)
+# overridable with -g at vsim time). Mutant mode: optimise the config of the top,
+# which binds the netlist to the instances of MUT_INST.
 vopt_tops() {
-    local top
+    local top e paths p src
     for top in "$@"; do
-        vopt -64 +acc +floatparameters "$top" -o "${top}_opt" </dev/null > "logs/vopt_$top.log" 2>&1 ||
+        src=work.$top
+        if [ -n "$MUT_V" ]; then
+            src=""
+            paths=""
+            for e in $MUT_INST; do [ "${e%%=*}" = "$top" ] && paths=${e#*=}; done
+            if [ -z "$paths" ]; then
+                echo "regress.sh: no MUT_INST paths for $top" > "logs/vopt_$top.log"
+            else
+                {
+                    echo "config ${top}_mcfg;"
+                    echo "    design work.$top;"
+                    echo "    default liblist work;"
+                    for p in ${paths//,/ }; do echo "    instance $p liblist mutlib work;"; done
+                    echo "endconfig"
+                } > "logs/mcfg_$top.sv"
+                if vlog -sv -work work "logs/mcfg_$top.sv" > "logs/vopt_$top.log" 2>&1; then
+                    src=work.${top}_mcfg
+                fi
+            fi
+        fi
+        [ -n "$src" ] && vopt -64 +acc +floatparameters "$src" ${MUT_V:+-L mutlib} -o "${top}_opt" </dev/null > "logs/vopt_$top.log" 2>&1 ||
             { ROWS+=("$(printf '%-5s %-8s %-24s %-5s %s' "$xlen" "-" "vopt $top" "FAIL" "see $PWD/logs/vopt_$top.log")"); FAILED=1; }
     done
 }
@@ -131,6 +320,17 @@ for xlen in $XLENS; do
         FAILED=1
         continue
     fi
+    if [ -n "$MUT_V" ]; then
+        echo "[XLEN=$xlen] compiling mutant netlist..."
+        vmap rtllib "$S/run/work" > logs/vlog_mut.log 2>&1 && vlib mutlib >> logs/vlog_mut.log 2>&1 &&
+            vlog -sv -work mutlib -L rtllib +define+XLEN=$xlen "$MUT_V" >> logs/vlog_mut.log 2>&1
+        if [ $? != 0 ]; then
+            grep -m10 -i error logs/vlog_mut.log
+            ROWS+=("$(printf '%-5s %-8s %-24s %-5s %s' "$xlen" "-" "vlog mutant" "FAIL" "see $S/run/logs/vlog_mut.log")")
+            FAILED=1
+            continue
+        fi
+    fi
     vtops=$TOPS
     [ $COMPLIANCE = 1 ] || [ $FENCE_I = 1 ] && [[ " $TOPS " != *" risc_top "* ]] && vtops="$vtops risc_top"
     [ $SOC = 1 ] && vtops="$vtops soc_top"
@@ -149,8 +349,16 @@ for xlen in $XLENS; do
                                if [ -f "$SPIKE_LIB.so" ]; then extra+=(-sv_lib "$SPIKE_LIB" +SPIKE)   # Spike lock-step next to the ISS
                                else NOSPIKE=" NOSPIKE"; fi ;;
                 esac
-                echo "[XLEN=$xlen seed=$seed] $top"
-                launch "$xlen" "$seed" "$top" "$top.s$seed" "${extra[@]}"
+                if [ "$top" = bus_top ] && [ -n "$KPAIRS" ]; then     # one run per ACLK:PCLK pair
+                    for k in $KPAIRS; do                              # ACLK:PCLK[:CLINT PCLK]
+                        IFS=: read -r ka kp kc <<< "$k"
+                        echo "[XLEN=$xlen seed=$seed] $top $k"
+                        queue "$xlen" "$seed" "$top" "$top.s$seed.k${ka}_${kp}${kc:+_c$kc}" "${extra[@]}" +ACLK_NS="$ka" +PCLK_NS="$kp" ${kc:+"+CLINT_PCLK_NS=$kc"}
+                    done
+                else
+                    echo "[XLEN=$xlen seed=$seed] $top"
+                    queue "$xlen" "$seed" "$top" "$top.s$seed" "${extra[@]}"
+                fi
             done
         done
     fi
@@ -173,10 +381,10 @@ for xlen in $XLENS; do
             echo "[XLEN=$xlen] $name"
             # Spike only on the directed privilege tests: riscv-tests use F loads/stores the ISS does not model
             extra=(); NOSPIKE=""
-            if [[ $name == *priv_u_mode || $name == *priv_s_mode || $name == *pa_fault || $name == *priv_pmp || $name == *priv_vm || $name == *priv_sstc ]]; then
+            if [[ $name == *priv_u_mode || $name == *priv_s_mode || $name == *pa_fault || $name == *priv_pmp || $name == *priv_vm || $name == *priv_sstc || $name == *priv_counters ]]; then
                 [ -f "$SPIKE_LIB.so" ] && extra=(-sv_lib "$SPIKE_LIB" +SPIKE) || NOSPIKE=" NOSPIKE"
             fi
-            launch "$xlen" 1 risc_top "$name" -gPROGRAM_DIR="$rest" +UVM_TESTNAME=risc_compliance_test "${extra[@]}"
+            queue "$xlen" 1 risc_top "$name" -gPROGRAM_DIR="$rest" +UVM_TESTNAME=risc_compliance_test "${extra[@]}"
         done < <(grep -E '^(SKIP )?rv[0-9]+' logs/compliance_build.log)
     fi
 
@@ -194,21 +402,62 @@ for xlen in $XLENS; do
                 continue
             fi
             [ -d "$rest" ] || continue
-            echo "[XLEN=$xlen] soc-$name"
             extra=(); NOSPIKE=""
             [ -f "$SPIKE_LIB.so" ] && extra=(-sv_lib "$SPIKE_LIB" +SPIKE) || NOSPIKE=" NOSPIKE"
             [ -f "$rest/uart.rx" ] && extra+=(+UART_RX="$rest/uart.rx")
-            launch "$xlen" 1 soc_top "soc-$name" -gPROGRAM_DIR="$rest" "${extra[@]}"
+            for pdiv in $PDIVS; do                                      # one run per PCLK_DIV value
+                echo "[XLEN=$xlen] soc-$name PCLK_DIV=$pdiv"
+                queue "$xlen" "${SOC_SEED:-1}" soc_top "soc-$name.p$pdiv" -gPROGRAM_DIR="$rest" -gPCLK_DIV="$pdiv" "${extra[@]}"
+            done
         done < logs/soc_build.log
     fi
 done
+
+# ── Mutant mode: unmutated baseline first, then the mutants ─────────────────
+if [ -n "$MUT_V" ] && [ ${#RUNS[@]} -gt 0 ]; then
+    for spec in "${RUNS[@]}"; do
+        IFS='|' read -r xlen seed top name nos rest <<< "$spec"
+        NOSPIKE=$nos
+        launch "$xlen" "$seed" "$top" "$name" $rest +MUTSEL=0
+    done
+    wait
+    fail_fast
+    bad=0
+    for row in "${ROWS[@]}"; do
+        if [[ $row == @* ]] && grep -q ' FAIL' "${row#@}"; then
+            cat "${row#@}"
+            bad=1
+        fi
+    done
+    if [ $bad != 0 ]; then
+        echo "FAILURES in the unmutated baseline (+MUTSEL=0)"
+        exit 2
+    fi
+
+    run_pool 0
+    run_pool 1
+    run_pool 2
+    first=${RUNS[0]%%|*}
+    for k in $MUTANTS; do [ -f "$(mutant_out)" ] || echo "$k SURVIVED" > "$(mutant_out)"; done
+    for k in $MUTANTS; do cat "$WORK/x$first/mutants.$k.txt"; done > "$WORK/x$first/mutants.txt"
+fi
 wait
+fail_fast
 
 # ── Merged functional coverage of every run of each XLEN ────────────────────
 for xlen in $XLENS; do
     S=$WORK/x$xlen
     cd "$S/run" 2>/dev/null || continue
-    if ls logs/*.ucdb > /dev/null 2>&1; then
+    if [ -n "$MUT_V" ]; then
+        mapfile -t ucdbs < <(ls logs/*.ucdb 2>/dev/null | grep -v '/mut' || true)
+        if [ ${#ucdbs[@]} -gt 0 ]; then
+            vcover merge -out "$S/merged.ucdb" "${ucdbs[@]}" > logs/merge.log 2>&1
+            vcover report -cvg "$S/merged.ucdb" 2>/dev/null | awk -v x="$xlen" '
+                /^=== Instance: / { inst = $3; sub(/^\//, "", inst); sub(/_pkg$/, "", inst) }
+                /^ *Covergroups /  { printf "%-5s %-24s %s\n", x, inst, $NF }' > "$S/coverage.txt"
+            while read -r line; do COVERAGE+=("$line"); done < "$S/coverage.txt"
+        fi
+    elif ls logs/*.ucdb > /dev/null 2>&1; then
         vcover merge -out "$S/merged.ucdb" logs/*.ucdb > logs/merge.log 2>&1
         vcover report -cvg "$S/merged.ucdb" 2>/dev/null | awk -v x="$xlen" '
             /^=== Instance: / { inst = $3; sub(/^\//, "", inst); sub(/_pkg$/, "", inst) }

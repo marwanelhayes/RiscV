@@ -1,12 +1,7 @@
-// =============================================================================
-// pmp_interface.sv
-// -----------------------------------------------------------------------------
-// Drive each access on the falling edge and sample the settled combinational
-// result on the rising edge.
-// =============================================================================
 import shared_pkg::*;
 import pmp_item_pkg::*;
 
+// Instantiated in pmp_top.
 interface pmp_interface (input bit clk);
 
     logic [PMP_PA_W-1:0] PAddr;
@@ -20,6 +15,7 @@ interface pmp_interface (input bit clk);
     bit Partial;
     bit MidOutside;
 
+    // Drives all PMP inputs to their idle values.
     task initialize;
         PAddr = '0;
         ExtraGrains = 0;
@@ -30,6 +26,7 @@ interface pmp_interface (input bit clk);
         PmpAddr = '{default:0};
     endtask:initialize
 
+    // Drives the PMP inputs from the item on the negative clock edge.
     task drv2intf (pmp_item drv);
         @(negedge clk);
         PAddr = drv.PAddr;
@@ -42,6 +39,7 @@ interface pmp_interface (input bit clk);
         @(posedge clk);
     endtask:drv2intf
 
+    // Samples the PMP inputs and outputs into the monitor item on the positive clock edge.
     task intf2mon (pmp_item mon);
         @(posedge clk);
         mon.PAddr = PAddr;

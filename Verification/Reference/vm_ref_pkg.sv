@@ -1,20 +1,11 @@
-// =============================================================================
-// vm_ref_pkg.sv
-// -----------------------------------------------------------------------------
-// Page-based virtual-memory reference rules written from the Privileged spec
-// (Priv §12.3.2 translation process, §12.4 Sv39 PTE format, Svade). Sv32 on
-// RV32; Sv39 / Sv48 / Sv57 on RV64 (the PTE format is the same for all three,
-// only the level count differs). pte_check (steps 6, 8, 9) is shared by the
-// TLB predictor and the ISS, pte_eval (steps 3-5, 7) is one walk step.
-// =============================================================================
+// Used by riscv_iss_pkg, tlb_predictor_pkg, ptw_predictor_pkg, fetch_predictor_pkg and mem_flat_predictor_pkg via import.
 package vm_ref_pkg;
 
     import shared_pkg::*;
 
     typedef enum {PTE_POINTER, PTE_LEAF, PTE_PAGE_FAULT} pte_kind_t;
 
-    // One PTE read at a table level (0 = leaf table). An RV32 PTE is passed
-    // zero-extended, so its bits 63:32 are 0.
+    // Classifies one PTE read at a table level (0 = leaf table) as pointer, leaf or page fault.
     function automatic pte_kind_t pte_eval (logic [63:0] pte, int level);
         bit n, v, r, w, x, u, a, d;
         logic [1:0] pbmt;
@@ -26,39 +17,39 @@ package vm_ref_pkg;
         ppn = pte[MMU_PPN_W+9:10];
         low_ppn = MMU_PPN_W'((64'd1 << (level * MMU_IDX_W)) - 1);
         if (n || pbmt != 0 || reserved != 0)
-            return PTE_PAGE_FAULT;   // step 3: bits 60:54 reserved, 62:61 without Svpbmt, 63 without Svnapot (Priv §12.4.1)
+            return PTE_PAGE_FAULT;
         if (!v || (!r && w))
-            return PTE_PAGE_FAULT;   // step 3
+            return PTE_PAGE_FAULT;
         if (!r && !x)
         begin
             if (level == 0 || d || a || u)
-                return PTE_PAGE_FAULT;   // step 4: no level left; non-leaf D/A/U reserved (spec leaves it open; Spike mmu.cc:769-772 faults)
+                return PTE_PAGE_FAULT;
             return PTE_POINTER;
         end
         if ((ppn & low_ppn) != 0)
-            return PTE_PAGE_FAULT;   // step 7: misaligned superpage
+            return PTE_PAGE_FAULT;
         return PTE_LEAF;
     endfunction:pte_eval
 
-    // flags = {D, A, U, X, W, R}; returns 1 when the access raises a page fault
+    // Returns 1 when an access with these PTE flags {D, A, U, X, W, R} raises a page fault.
     function automatic bit pte_check (logic [5:0] flags, bit is_fetch, bit is_store,
                                       priv_mode_t mode, bit sum, bit mxr);
         bit d, a, u, x, w, r;
         {d, a, u, x, w, r} = flags;
         if (mode == UserMode && !u)
-            return 1;   // step 6: U-mode needs U=1
+            return 1;
         if (mode != UserMode && u && (is_fetch || !sum))
-            return 1;   // S-mode: never fetch from U, load/store only with SUM
+            return 1;
         if (is_fetch  && !x)
-            return 1;   // step 6: fetch needs X
+            return 1;
         if (!is_fetch && is_store && !w)
-            return 1;   // store needs W
+            return 1;
         if (!is_fetch && !is_store && !(r || (mxr && x)))
-            return 1;   // load needs R, or X with MXR
+            return 1;
         if (!a)
-            return 1;   // step 8: Svade, A = 0 faults
+            return 1;
         if (is_store && !d)
-            return 1;   // step 9: Svade, D = 0 faults on a store
+            return 1;
         return 0;
     endfunction:pte_check
 

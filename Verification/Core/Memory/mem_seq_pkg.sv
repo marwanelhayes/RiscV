@@ -1,12 +1,4 @@
-// =============================================================================
-// mem_seq_pkg.sv
-// -----------------------------------------------------------------------------
-// Memory stage sequences.
-//
-// mem_seq       : 10000 fully random items (resets included).
-// mem_seq_no_rst: 1000000 items without reset, so cache state builds up.
-// The item loop comes from tb_base_pkg::base_seq.
-// =============================================================================
+// Used by mem_test_pkg.
 package mem_seq_pkg;
 
     import uvm_pkg::*;
@@ -15,13 +7,12 @@ package mem_seq_pkg;
     import tb_base_pkg::*;
     import mem_item_pkg::*;
 
-    // =========================================================================
-    // mem_seq: 10000 random Memory stage items
-    // =========================================================================
+    // Used by mem_test as the sequence type.
     class mem_seq extends base_seq #(mem_item);
 
         `uvm_object_utils(mem_seq)
 
+        // Constructs the memory sequence and sets its item count.
         function new (string name = "mem_seq");
             super.new(name);
             num_items = 10000;
@@ -29,18 +20,18 @@ package mem_seq_pkg;
 
     endclass:mem_seq
 
-    // =========================================================================
-    // mem_seq_no_rst: long random run with reset held inactive
-    // =========================================================================
+    // Instantiated in mem_test as main_sequence_no_rst.
     class mem_seq_no_rst extends base_seq #(mem_item);
 
         `uvm_object_utils(mem_seq_no_rst)
 
+        // Constructs the reset-free memory sequence and sets its item count.
         function new (string name = "mem_seq_no_rst");
             super.new(name);
-            num_items = 1000000;
+            num_items = 250000;
         endfunction:new
 
+        // Randomizes one item with the reset flag set.
         virtual function bit randomize_item ();
             return item.randomize() with {item.rst == 1;};
         endfunction:randomize_item

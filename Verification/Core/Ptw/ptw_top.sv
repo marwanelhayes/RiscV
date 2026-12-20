@@ -1,8 +1,4 @@
-// =============================================================================
-// ptw_top.sv
-// -----------------------------------------------------------------------------
-// PTW top-level testbench module for UVM verification.
-// =============================================================================
+// Used by the simulator as the top-level testbench.
 module ptw_top;
 
     import uvm_pkg::*;
@@ -48,9 +44,9 @@ module ptw_top;
         .PTWBusy(intf.PTWBusy)
     );
 
-    // Timing assertions (Verification/Core/<unit>/<unit>_sva.sv)
     bind ptw ptw_sva PtwSva (.*);
 
+    // Generates the clock.
     initial
     begin
         clk = 0;
@@ -60,6 +56,7 @@ module ptw_top;
         end
     end
 
+    // Selects the test named by +UVM_TESTNAME and starts it.
     initial
     begin
         string test_name;

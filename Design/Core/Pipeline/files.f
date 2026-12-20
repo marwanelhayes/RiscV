@@ -1,3 +1,4 @@
+pipe_pkg.sv
 fetch_stage.sv
 decode_stage.sv
 execute_stage.sv
@@ -6,8 +7,10 @@ wb_stage.sv
 risc_control_unit.sv
 opcode_decoder.sv
 alu_decoder.sv
+wallace_tree.sv
 risc_alu.sv
 non_restoring_divider.sv
+risc_mem.sv
 risc_reg_file.sv
 hazard_unit.sv
 c_expander.sv

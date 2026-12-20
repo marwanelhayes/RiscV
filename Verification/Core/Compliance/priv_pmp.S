@@ -93,6 +93,81 @@ _start:
     MPRV_U
     FAULT(5, t1, lw t2, 0(t1))
 
+    # Priv §3.7.1: the 8-byte NAPOT mask is built per entry, so every entry must cover both words.
+    .irp i,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
+        csrw pmpcfg0, zero
+        csrw pmpcfg2, zero
+#if __riscv_xlen != 64
+        csrw pmpcfg1, zero
+        csrw pmpcfg3, zero
+#endif
+        # Priv §3.7.1: every implemented pmpaddr bit is writable while the entry is unlocked.
+        li t0, -1
+        csrw (0x3b0+\i), t0
+#if __riscv_xlen == 64
+        READ_EQ((0x3b0+\i), 0x3fffffffffffff)
+#else
+        READ_EQ((0x3b0+\i), -1)
+#endif
+        csrw (0x3b0+\i), zero
+        READ_EQ((0x3b0+\i), 0)
+        # Priv §3.7.1: a NAPOT region based at 0 covers real memory for every entry.
+#if __riscv_xlen == 64
+        li t0, (1 << 37) - 1
+#else
+        li t0, (1 << 31) - 1
+#endif
+        csrw (0x3b0+\i), t0
+#if __riscv_xlen == 64
+        li t0, (0x19 << (8*((\i)%8)))
+        csrw (0x3a0+2*((\i)/8)), t0
+#else
+        li t0, (0x19 << (8*((\i)%4)))
+        csrw (0x3a0+(\i)/4), t0
+#endif
+        LOAD_OK(0, 11)
+#if __riscv_xlen == 64
+        li t0, (1 << 51) - 1
+        csrw (0x3b0+\i), t0
+        LOAD_OK(0, 11)
+        # Priv §3.7.1: a high NAPOT region must not alias the low 128 KiB of RAM.
+        .irp bit,34,49,53
+            li t0, (1 << \bit) | 0x3fff
+            csrw (0x3b0+\i), t0
+            MPRV_U
+            FAULT(5, s0, lw t2, 0(s0))
+        .endr
+#endif
+        csrw pmpcfg0, zero
+        csrw pmpcfg2, zero
+#if __riscv_xlen != 64
+        csrw pmpcfg1, zero
+        csrw pmpcfg3, zero
+#endif
+        srli t0, s0, 2
+        csrw (0x3b0+\i), t0
+#if __riscv_xlen == 64
+        li t0, (0x19 << (8*((\i)%8)))
+        csrw (0x3a0+2*((\i)/8)), t0
+#else
+        li t0, (0x19 << (8*((\i)%4)))
+        csrw (0x3a0+(\i)/4), t0
+#endif
+        LOAD_OK(0, 11)
+        LOAD_OK(4, 22)
+        addi t1, s0, 8
+        MPRV_U
+        FAULT(5, t1, lw t2, 0(t1))
+    .endr
+    csrw pmpcfg0, zero
+    csrw pmpcfg2, zero
+#if __riscv_xlen != 64
+    csrw pmpcfg1, zero
+    csrw pmpcfg3, zero
+#endif
+    srli t0, s0, 2
+    csrw pmpaddr0, t0
+
     # Only the highest implemented entry permits reads: validates cfg bank/byte selection.
     li t0, -1
     csrw pmpaddr15, t0
@@ -145,11 +220,19 @@ blocked:
     csrw pmpaddr0, t4
     addi t5, t4, 1
     csrw pmpaddr1, t5
+    # Writes to locked bounds must also preserve unrelated PMP addresses.
+    li t0, -1
+    csrw pmpaddr12, t0
     CFG0(0x8900)
     csrw pmpcfg0, zero
     csrw pmpaddr0, zero
     csrw pmpaddr1, zero
     READ_EQ(pmpcfg0, 0x8900)
+#if __riscv_xlen == 64
+    READ_EQ(pmpaddr12, 0x3fffffffffffff)
+#else
+    READ_EQ(pmpaddr12, -1)
+#endif
     csrr t0, pmpaddr0
     EQ(t0, t4)
     csrr t0, pmpaddr1

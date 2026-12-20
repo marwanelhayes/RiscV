@@ -1,78 +1,65 @@
-// =============================================================================
-// amo_unit.sv
-// -----------------------------------------------------------------------------
-// Combinational read-modify-write ALU of the A extension (Zaamo).
-//
-// Responsibilities:
-//   - Compute the value an AMO* writes back to memory from the old memory
-//     value and rs2: SWAP, ADD, XOR, AND, OR, MIN, MAX, MINU, MAXU
-//   - .W on RV64: both operands are taken as sign-extended 32-bit values, so
-//     the signed and unsigned compares order the 32-bit values correctly and
-//     the low 32 bits of the result are the stored word
-// =============================================================================
 import shared_pkg::*;
 
+// Instantiated in memory_stage as AmoUnit.
 module amo_unit
 #(
-    parameter int DATA_WIDTH = 32       // XLEN, passed down from memory_stage
+    parameter int DATA_WIDTH = 32
 )
 (
-    // ── Operation ───────────────────────────────────────────────────────────────
-    input  amo_op_t               AmoOp,     // AMO* operation (funct5)
-    input  logic                  IsWord,    // .W (32-bit) access
+    input  amo_op_t               AmoOp,
+    input  logic                  IsWord,
 
-    // ── Operands ────────────────────────────────────────────────────────────────
-    input  logic [DATA_WIDTH-1:0] OldData,   // Memory value (sign-extended for .W)
-    input  logic [DATA_WIDTH-1:0] SrcData,   // rs2
+    input  logic [DATA_WIDTH-1:0] OldData,
+    input  logic [DATA_WIDTH-1:0] SrcData,
 
-    // ── Result ──────────────────────────────────────────────────────────────────
-    output logic [DATA_WIDTH-1:0] NewData    // Value written to memory
+    output logic [DATA_WIDTH-1:0] NewData
 );
 
-    // ─── Internal wires – conditioned operands ─────────────────────────────────
     logic [DATA_WIDTH-1:0] A, B;
+    logic                  SignedCmp;
+    logic [DATA_WIDTH:0]   ExtA, ExtB;
+    logic [DATA_WIDTH:0]   Diff;
+    logic                  Less;
 
+    // Computes the signed or unsigned comparison of the old memory word and the source operand.
     always_comb
     begin
         A = OldData;
         B = SrcData;
-        NewData = B;  // Default to SWAP (or if AmoOp is invalid)
+        NewData = B;
         if(IsWord)
-            B = DATA_WIDTH'(signed'(SrcData[31:0]));  // Sign-extend rs2 for .W
+            B = DATA_WIDTH'(signed'(SrcData[31:0]));
+        SignedCmp = (AmoOp == AMO_MIN) || (AmoOp == AMO_MAX);
+        ExtA = {1'b0, A};
+        ExtB = {1'b0, B};
+        if (SignedCmp)
+        begin
+            ExtA = {A[DATA_WIDTH-1], A};
+            ExtB = {B[DATA_WIDTH-1], B};
+        end
+        Diff = ExtA - ExtB;
+        Less = Diff[DATA_WIDTH];
+        // Selects the AMO result: arithmetic, logical, min/max by comparison, or the source for AMOSWAP.
         case(AmoOp)
             AMO_ADD:  NewData = A + B;
             AMO_XOR:  NewData = A ^ B;
             AMO_AND:  NewData = A & B;
             AMO_OR:   NewData = A | B;
-            AMO_MIN:
+            AMO_MIN, AMO_MINU:
             begin
-                if ($signed(A) < $signed(B))
+                if (Less)
                     NewData = A;
                 else
                     NewData = B;
             end
-            AMO_MAX:
+            AMO_MAX, AMO_MAXU:
             begin
-                if ($signed(A) > $signed(B))
-                    NewData = A;
-                else
+                if (Less)
                     NewData = B;
-            end
-            AMO_MINU:
-            begin
-                if (A < B)
-                    NewData = A;
                 else
-                    NewData = B;
-            end
-            AMO_MAXU:
-            begin
-                if (A > B)
                     NewData = A;
-                else
-                    NewData = B;
             end
-            default:  NewData = B;                  // AMO_SWAP
+            default:  NewData = B;
         endcase
     end
 

@@ -1,10 +1,4 @@
-// =============================================================================
-// writeback_driver_pkg.sv
-// -----------------------------------------------------------------------------
-// Write-back stage driver: applies each writeback_item to the DUT through writeback_interface.
-//
-// All behaviour is inherited from tb_base_pkg::base_driver.
-// =============================================================================
+// Used by writeback_agent_pkg.
 package writeback_driver_pkg;
 
     import uvm_pkg::*;
@@ -12,13 +6,12 @@ package writeback_driver_pkg;
     import tb_base_pkg::*;
     import writeback_item_pkg::*;
 
-    // =========================================================================
-    // writeback_driver: drive Write-back stage stimulus through the virtual interface
-    // =========================================================================
+    // Used by writeback_agent_pkg.
     class writeback_driver extends base_driver #(writeback_item, virtual writeback_interface);
 
         `uvm_component_utils(writeback_driver)
 
+        // Constructs the writeback_driver object and passes its name and parent to the base class.
         function new (string name = "writeback_driver", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

@@ -1,10 +1,4 @@
-// =============================================================================
-// decode_driver_pkg.sv
-// -----------------------------------------------------------------------------
-// Decode stage driver: applies each decode_item to the DUT through decode_interface.
-//
-// All behaviour is inherited from tb_base_pkg::base_driver.
-// =============================================================================
+// Used by decode_agent_pkg.
 package decode_driver_pkg;
 
     import uvm_pkg::*;
@@ -12,13 +6,12 @@ package decode_driver_pkg;
     import tb_base_pkg::*;
     import decode_item_pkg::*;
 
-    // =========================================================================
-    // decode_driver: drive Decode stage stimulus through the virtual interface
-    // =========================================================================
+    // Used by decode_agent_pkg.
     class decode_driver extends base_driver #(decode_item, virtual decode_interface);
 
         `uvm_component_utils(decode_driver)
 
+        // Constructs the decode_driver component with its name and parent.
         function new (string name = "decode_driver", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

@@ -1,6 +1,6 @@
 #   ======================= A RISCV RANDOM TEST CASES GENERATOR ======================    #
 #   Generates a random RISC-V program in the standard encoding (RV32 or RV64: I, M, A,   #
-#   the implemented F subset, Zicsr, M/S/U-mode traps). The full-core testbench runs it    #
+#   the implemented F and D subsets, Zicsr, M/S/U-mode traps). The full-core testbench runs it    #
 #   against the ISA golden model (Verification/Reference/riscv_iss_pkg.sv), so the program    #
 #   needs no expected values of its own.                                                 #
 #                           Authored by Amr Mohamed                                       #
@@ -24,7 +24,10 @@
 #              and small templates (forward branches/jumps,
 #              JALR, counted loops, loads/stores around the data base pointer,
 #              atomics (AMO*, LR/SC pairs, lone SCs) through the AMO address register,
-#              ECALL/EBREAK, illegal encodings and misaligned accesses (supported in main memory),
+#              ECALL/EBREAK, illegal encodings and misaligned accesses (supported in main memory;
+#              RV32 FLD/FSD with address bits 1:0 != 0 raise address-misaligned, Unpriv §2.6),
+#              F and D computational, FMA, convert, move, compare and classify instructions (single and double
+#              mixed, so S operands are sometimes not NaN-boxed, Unpriv §21.2),
 #              fetches and load/store/AMO/LR/SC outside RAM (access faults 1/5/7),
 #              mstatus MPP/MPRV/TW writes, WFI after enabling a wake source (MIE 0 or 1),
 #              U-mode windows: MRET to U, user code (counter reads under a
@@ -188,6 +191,9 @@ FP_ARITH = {'FADD.S': 0b0000000, 'FSUB.S': 0b0000100, 'FMUL.S': 0b0001000, 'FDIV
 FP_SGNJ = {'FSGNJ.S': 0, 'FSGNJN.S': 1, 'FSGNJX.S': 2}
 FP_MINMAX = {'FMIN.S': 0, 'FMAX.S': 1}
 FP_CMP = {'FEQ.S': 2, 'FLT.S': 1, 'FLE.S': 0}
+FP_FMA = {'FMADD': 0b1000011, 'FMSUB': 0b1000111, 'FNMSUB': 0b1001011, 'FNMADD': 0b1001111}
+D_PROB = 0.5                       # share of FP instructions emitted in double precision (fmt D)
+FLD_PROB = 0.5                     # share of FP loads/stores emitted as FLD/FSD
 ROUND_MODES = [0, 1, 2, 3, 4, 7]   # 7 = DYN (frm only ever holds 0..4)
 AMO_OPS = {'AMOADD': 0b00000, 'AMOSWAP': 0b00001, 'AMOXOR': 0b00100, 'AMOOR': 0b01000, 'AMOAND': 0b01100,
            'AMOMIN': 0b10000, 'AMOMAX': 0b10100, 'AMOMINU': 0b11000, 'AMOMAXU': 0b11100}
@@ -226,8 +232,10 @@ def c_b(f3, rs1, imm):
 
 
 def c_mem(store, size, fp, sp, rb, r, imm):
-    """C.LW/LD/FLW and C.SW/SD/FSW (base rb in x8-x15, r in x8-x15) or the SP forms (base x2)."""
+    """C.LW/LD/FLW/FLD and C.SW/SD/FSW/FSD (base rb in x8-x15, r in x8-x15) or the SP forms (base x2)."""
     f3 = ('11' if store else '01') + ('1' if (size == 8 or fp) else '0')
+    if fp and size == 8:
+        f3 = '101' if store else '001'                      # C.FSD / C.FLD (Zcd)
     if sp:
         if store:
             return f3 + sc(imm, [5, 4, 3, 2, 7, 6] if size == 4 else [5, 4, 3, 8, 7, 6]) + bits(r, 5) + '10'
@@ -470,9 +478,12 @@ class Generator:
         loads = dict(LOADS, **(LOADS64 if self.xlen == 64 else {}))
         stores = dict(STORES, **(STORES64 if self.xlen == 64 else {}))
         is_store = random.random() < 0.5
-        fp = self.fp and random.random() < 0.08          # FLW / FSW
+        fp = self.fp and random.random() < 0.08          # FLW / FSW / FLD / FSD
         if fp:
-            name, f3, size = ('FSW' if is_store else 'FLW'), 2, 4
+            if random.random() < FLD_PROB:
+                name, f3, size = ('FSD' if is_store else 'FLD'), 3, 8
+            else:
+                name, f3, size = ('FSW' if is_store else 'FLW'), 2, 4
         else:
             name = random.choice(list(stores if is_store else loads))
             f3, size = (stores if is_store else loads)[name]
@@ -487,9 +498,10 @@ class Generator:
         if is_store:
             self.stored.append((offset, size))
         if allow_traps and size > 1 and random.random() < 0.05:
-            offset += random.randint(1, size - 1)          # misaligned: supported in main memory (Unpriv §2.6)
+            offset += random.randint(1, size - 1)          # misaligned: supported in main memory (Unpriv §2.6);
+                                                           # RV32 FLD/FSD off a 4-byte multiple: address-misaligned
         pre = 'f' if fp else 'x'
-        if name in ('LW', 'SW', 'LD', 'SD', 'FLW', 'FSW') and (not fp or self.xlen == 32) \
+        if name in ('LW', 'SW', 'LD', 'SD', 'FLW', 'FSW', 'FLD', 'FSD') and (not fp or self.xlen == 32 or size == 8) \
                 and not self.no_c and random.random() < C_PROB:
             # 16-bit form: the compressed loads/stores take x8-x15 or x2 as base, so a pointer is set up first
             sp = random.getrandbits(1)
@@ -582,45 +594,65 @@ class Generator:
             self.p.emit(r_type(0, rd, rd, 0, other, OP), 'ADD x{}, x{}, x{}  (uses the CSR value)'.format(other, rd, rd))
 
     def emit_fp(self):
+        d = int(random.random() < D_PROB)                # fmt: 0 = S, 1 = D (Unpriv §21.4)
+        sfx = '.D' if d else '.S'
         roll = random.random()
         fd, fs1, fs2 = random.randint(0, 31), random.randint(0, 31), random.randint(0, 31)
         rm = random.choice(ROUND_MODES)
-        if roll < 0.30:
+        if roll < 0.22:
             name = random.choice(list(FP_ARITH))
-            self.p.emit(r_type(FP_ARITH[name], fs2, fs1, rm, fd, OP_FP),
-                        '{} f{}, f{}, f{}, rm={}'.format(name, fd, fs1, fs2, rm))
-        elif roll < 0.35:
-            self.p.emit(r_type(0b0101100, 0, fs1, rm, fd, OP_FP), 'FSQRT.S f{}, f{}, rm={}'.format(fd, fs1, rm))
-        elif roll < 0.45:
+            self.p.emit(r_type(FP_ARITH[name] | d, fs2, fs1, rm, fd, OP_FP),
+                        '{}{} f{}, f{}, f{}, rm={}'.format(name, sfx, fd, fs1, fs2, rm))
+        elif roll < 0.28:
+            name = random.choice(list(FP_FMA))
+            fs3 = random.randint(0, 31)
+            self.p.emit(r_type((fs3 << 2) | d, fs2, fs1, rm, fd, FP_FMA[name]),
+                        '{}{} f{}, f{}, f{}, f{}, rm={}'.format(name, sfx, fd, fs1, fs2, fs3, rm))
+        elif roll < 0.32:
+            self.p.emit(r_type(0b0101100 | d, 0, fs1, rm, fd, OP_FP), 'FSQRT{} f{}, f{}, rm={}'.format(sfx, fd, fs1, rm))
+        elif roll < 0.40:
             name = random.choice(list(FP_SGNJ))
-            self.p.emit(r_type(0b0010000, fs2, fs1, FP_SGNJ[name], fd, OP_FP),
-                        '{} f{}, f{}, f{}'.format(name, fd, fs1, fs2))
-        elif roll < 0.52:
+            self.p.emit(r_type(0b0010000 | d, fs2, fs1, FP_SGNJ[name], fd, OP_FP),
+                        '{}{} f{}, f{}, f{}'.format(name, sfx, fd, fs1, fs2))
+        elif roll < 0.46:
             name = random.choice(list(FP_MINMAX))
-            self.p.emit(r_type(0b0010100, fs2, fs1, FP_MINMAX[name], fd, OP_FP),
-                        '{} f{}, f{}, f{}'.format(name, fd, fs1, fs2))
-        elif roll < 0.62:
+            self.p.emit(r_type(0b0010100 | d, fs2, fs1, FP_MINMAX[name], fd, OP_FP),
+                        '{}{} f{}, f{}, f{}'.format(name, sfx, fd, fs1, fs2))
+        elif roll < 0.55:
             name = random.choice(list(FP_CMP))
             rd = self.reg()
-            self.p.emit(r_type(0b1010000, fs2, fs1, FP_CMP[name], rd, OP_FP),
-                        '{} x{}, f{}, f{}'.format(name, rd, fs1, fs2))
-        elif roll < 0.70:
+            self.p.emit(r_type(0b1010000 | d, fs2, fs1, FP_CMP[name], rd, OP_FP),
+                        '{}{} x{}, f{}, f{}'.format(name, sfx, rd, fs1, fs2))
+        elif roll < 0.62:
             rd, unsigned = self.reg(), random.randint(0, 1)
-            self.p.emit(r_type(0b1100000, unsigned, fs1, rm, rd, OP_FP),
-                        'FCVT.W{}.S x{}, f{}, rm={}'.format('U' if unsigned else '', rd, fs1, rm))
-        elif roll < 0.78:
+            wide = self.xlen == 64 and random.random() < 0.4              # FCVT.L[U].fmt: RV64 only
+            self.p.emit(r_type(0b1100000 | d, (2 if wide else 0) | unsigned, fs1, rm, rd, OP_FP),
+                        'FCVT.{}{}{} x{}, f{}, rm={}'.format('L' if wide else 'W', 'U' if unsigned else '', sfx, rd, fs1, rm))
+        elif roll < 0.69:
             rs1, unsigned = self.src(), random.randint(0, 1)
-            self.p.emit(r_type(0b1101000, unsigned, rs1, rm, fd, OP_FP),
-                        'FCVT.S.W{} f{}, x{}, rm={}'.format('U' if unsigned else '', fd, rs1, rm))
-        elif roll < 0.86:
+            wide = self.xlen == 64 and random.random() < 0.4              # FCVT.fmt.L[U]: RV64 only
+            self.p.emit(r_type(0b1101000 | d, (2 if wide else 0) | unsigned, rs1, rm, fd, OP_FP),
+                        'FCVT{}.{}{} f{}, x{}, rm={}'.format(sfx, 'L' if wide else 'W', 'U' if unsigned else '', fd, rs1, rm))
+        elif roll < 0.76:
+            # FCVT.S.D (fmt S, rs2 = D) / FCVT.D.S (fmt D, rs2 = S), Unpriv §21.5
+            self.p.emit(r_type(0b0100000 | d, 1 - d, fs1, rm, fd, OP_FP),
+                        'FCVT.D.S f{}, f{}, rm={}'.format(fd, fs1, rm) if d else
+                        'FCVT.S.D f{}, f{}, rm={}'.format(fd, fs1, rm))
+        elif roll < 0.84:
             rd = self.reg()
-            self.p.emit(r_type(0b1110000, 0, fs1, 0, rd, OP_FP), 'FMV.X.W x{}, f{}'.format(rd, fs1))
-        elif roll < 0.92:
+            if d and self.xlen == 32:
+                d, sfx = 0, '.W'                                        # FMV.X.D: RV64 only
+            self.p.emit(r_type(0b1110000 | d, 0, fs1, 0, rd, OP_FP),
+                        'FMV.X.{} x{}, f{}'.format('D' if d else 'W', rd, fs1))
+        elif roll < 0.91:
             rd = self.reg()
-            self.p.emit(r_type(0b1110000, 0, fs1, 1, rd, OP_FP), 'FCLASS.S x{}, f{}'.format(rd, fs1))
+            self.p.emit(r_type(0b1110000 | d, 0, fs1, 1, rd, OP_FP), 'FCLASS{} x{}, f{}'.format(sfx, rd, fs1))
         else:
             rs1 = self.src()
-            self.p.emit(r_type(0b1111000, 0, rs1, 0, fd, OP_FP), 'FMV.W.X f{}, x{}'.format(fd, rs1))
+            if d and self.xlen == 32:
+                d = 0                                                   # FMV.D.X: RV64 only
+            self.p.emit(r_type(0b1111000 | d, 0, rs1, 0, fd, OP_FP),
+                        'FMV.{}.X f{}, x{}'.format('D' if d else 'W', fd, rs1))
 
     def emit_system(self):
         roll = random.random()
@@ -654,13 +686,30 @@ class Generator:
                 (SFENCE_VMA, 'SFENCE.VMA (illegal on RV64, in U, in S with TVM)'),
                 (r_type(0b1111111, 0, 0, 0, 0, OP_FP), 'ILLEGAL (FP funct7)'),
                 (r_type(0b0000000, 1, 2, 5, 3, OP_FP), 'ILLEGAL (FP reserved rm)'),
+                (r_type(0b0000010, 1, 2, 0, 3, OP_FP), 'ILLEGAL (FP fmt 10)'),
+                (r_type(0b0000011, 1, 2, 0, 3, OP_FP), 'ILLEGAL (FP fmt 11)'),
+                (r_type((random.randint(0, 31) << 2) | 3, 1, 2, 0, 3, FP_FMA['FMADD']), 'ILLEGAL (FMADD fmt 11)'),
+                (i_type(0, BASE_REG, 0, rd, LOAD_FP), 'ILLEGAL (LOAD-FP width 000)'),
+                (s_type(0, 0, BASE_REG, 4, STORE_FP), 'ILLEGAL (STORE-FP width 100)'),
+                (r_type(0b0100000, 2, 1, 0, 3, OP_FP), 'ILLEGAL (FCVT.S.D rs2 = 2)'),
+                (r_type(0b0100000, 0, 1, 0, 3, OP_FP), 'ILLEGAL (FCVT.S.S)'),
+                (r_type(0b0100001, 1, 1, 0, 3, OP_FP), 'ILLEGAL (FCVT.D.D)'),
+                (r_type(0b0100001, 0, 1, random.choice([5, 6]), 3, OP_FP), 'ILLEGAL (FCVT.D.S reserved rm, Unpriv §20.2)'),
+                (r_type(0b1101001, random.randint(0, 1), self.src(), random.choice([5, 6]), random.randint(0, 31), OP_FP),
+                 'ILLEGAL (FCVT.D.W[U] reserved rm, Unpriv §20.2)'),
                 (i_type(0x020 if self.xlen == 32 else 0x800, self.src(), 1, rd, OP_IMM),
                  'ILLEGAL (shift-immediate encoding)'),
             ]
             if self.xlen == 32:
                 illegal += [(r_type(0, self.src(), self.src(), 0, rd, OP_32), 'OP-32 (illegal on RV32)'),
                             (i_type(0, BASE_REG, 3, rd, LOAD), 'LD (illegal on RV32)'),
-                            (amo_type(AMO_OPS['AMOADD'], self.src(), BASE_REG, 3, rd), 'AMOADD.D (illegal on RV32)')]
+                            (amo_type(AMO_OPS['AMOADD'], self.src(), BASE_REG, 3, rd), 'AMOADD.D (illegal on RV32)'),
+                            (r_type(0b1110001, 0, random.randint(0, 31), 0, rd, OP_FP), 'FMV.X.D (illegal on RV32)'),
+                            (r_type(0b1111001, 0, self.src(), 0, random.randint(0, 31), OP_FP), 'FMV.D.X (illegal on RV32)'),
+                            (r_type(0b1100001, 2 + random.randint(0, 1), random.randint(0, 31), 0, rd, OP_FP),
+                             'FCVT.L[U].D (illegal on RV32)'),
+                            (r_type(0b1101001, 2 + random.randint(0, 1), self.src(), 0, random.randint(0, 31), OP_FP),
+                             'FCVT.D.L[U] (illegal on RV32)')]
             self.p.emit(*random.choice(illegal))
 
     # ── templates ─────────────────────────────────────────────────────────────
@@ -1205,6 +1254,11 @@ class Generator:
             if random.random() < 0.5:
                 rs = random.choice(FREE_GPRS)
                 p.emit(r_type(0b1111000, 0, rs, 0, fr, OP_FP), 'FMV.W.X f{}, x{}'.format(fr, rs))
+        for fr in range(32):
+            # double values from the integer corner patterns; the rest of the FPRs stay boxed or zero
+            if random.random() < 0.3:
+                rs = random.choice(FREE_GPRS)
+                p.emit(r_type(0b1101001, 0, rs, 0, fr, OP_FP), 'FCVT.D.W f{}, x{}'.format(fr, rs))
         self.li(28, p.labels['stab'])
         p.emit(i_type(0x105, 28, 1, 0, SYSTEM), 'CSRRW x0, stvec, x28')
         frm = random.randint(0, 4)

@@ -1,67 +1,30 @@
-// =============================================================================
-// tb_base_pkg.sv
-// -----------------------------------------------------------------------------
-// Shared UVM base classes for every verification environment.
-//
-// Each unit environment (Fetch, Decode, Execute, Memory, WriteBack, Hazard,
-// CSR, FPU) has the same structure: an agent (driver + monitor + sequencer)
-// feeds a coverage subscriber, a predictor and an in-order scoreboard. The
-// common code for that structure lives here once; a unit class extends the
-// matching base class and adds only what is specific to the unit.
-//
-// Responsibilities:
-//   - base_config     : agent mode (active/passive) and virtual interface
-//   - base_driver     : get item, drive it through vif.drv2intf()
-//   - base_monitor    : sample with vif.intf2mon(), publish a clone
-//   - base_agent      : build driver/sequencer (active only) and monitor
-//   - base_predictor  : subscriber with the expected-item port (exp_port)
-//   - base_scoreboard : in-order comparator (actual FIFO vs expected FIFO)
-//   - base_env        : agent -> subscriber, predictor, scoreboard wiring
-//   - base_seq        : send num_items randomized items
-//   - base_test       : common to every test (topology print)
-//   - block_test      : one active unit environment driven by one sequence
-//
-// Interface contract (used by base_driver and base_monitor):
-//   - VIF must provide initialize(), drv2intf(ITEM) and intf2mon(ITEM)
-//   - ITEM must provide convert2str()
-//
-// Message IDs: every class reports with get_type_name(), so the ID is the
-// name of the reporting class (for example "execute_scoreboard").
-//
-// Program directory: tops that load a program (fetch_top, risc_top) take a
-// PROGRAM_DIR parameter (vsim -gPROGRAM_DIR=<dir>) and publish it with
-// set_program_dir(); readers get file paths from program_file().
-// =============================================================================
+// Used by bus_seq_pkg, hazard_test_pkg and other block packages via import.
 package tb_base_pkg;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
 
-    // ─── Program directory ─────────────────────────────────────────────────────
-    // Holds binary1.txt (instruction image, $readmemb), program_info.txt (word
-    // count) and, for compliance tests, dmem.hex and tohost.txt. The top calls
-    // set_program_dir() in a variable initializer; initializers run before any
-    // initial block, so modules and classes can read it from time 0.
     string program_dir;
 
+    // Stores the program directory that program_file prefixes; returns 1.
     function automatic bit set_program_dir (string dir);
         program_dir = dir;
         return 1;
     endfunction:set_program_dir
 
+    // Returns the path of a program file inside the program directory; fatal if the directory is unset.
     function automatic string program_file (string name);
         if(program_dir == "")
             `uvm_fatal("PROGRAM_DIR", "Program directory not set: elaborate the top with -gPROGRAM_DIR=<dir>")
         return {program_dir, "/", name};
     endfunction:program_file
 
-    // =========================================================================
-    // base_config: agent mode and virtual interface of one unit environment
-    // =========================================================================
+    // Used by bus_config_pkg, hazard_config_pkg and other *_config_pkg packages as the base class.
     class base_config #(type VIF) extends uvm_object;
 
         `uvm_object_param_utils(base_config #(VIF))
 
+        // Constructs the configuration object.
         function new (string name = "base_config");
             super.new(name);
         endfunction:new
@@ -71,13 +34,12 @@ package tb_base_pkg;
 
     endclass:base_config
 
-    // =========================================================================
-    // base_driver: drive each sequence item through the virtual interface
-    // =========================================================================
+    // Used by bus_driver_pkg, hazard_driver_pkg and other *_driver_pkg packages as the base class.
     class base_driver #(type ITEM, type VIF) extends uvm_driver #(ITEM);
 
         `uvm_component_param_utils(base_driver #(ITEM, VIF))
 
+        // Constructs the driver under the given parent.
         function new (string name = "base_driver", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new
@@ -85,6 +47,7 @@ package tb_base_pkg;
         VIF vif;
         ITEM drv_item;
 
+        // Initialises the interface, then drives every sequence item onto it.
         virtual task run_phase (uvm_phase phase);
             super.run_phase(phase);
             vif.initialize();
@@ -99,13 +62,12 @@ package tb_base_pkg;
 
     endclass:base_driver
 
-    // =========================================================================
-    // base_monitor: sample the interface and publish a copy of each item
-    // =========================================================================
+    // Used by bus_monitor_pkg, hazard_monitor_pkg and other *_monitor_pkg packages as the base class.
     class base_monitor #(type ITEM, type VIF) extends uvm_monitor;
 
         `uvm_component_param_utils(base_monitor #(ITEM, VIF))
 
+        // Constructs the monitor under the given parent.
         function new (string name = "base_monitor", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new
@@ -114,13 +76,14 @@ package tb_base_pkg;
         ITEM mon_item, cloned_item;
         VIF vif;
 
+        // Creates the analysis port and the monitor item.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             mon_port = new("mon_port", this);
             mon_item = ITEM::type_id::create("mon_item");
         endfunction:build_phase
 
-        // A clone is published so that subscribers never share the sampling object
+        // Samples the interface forever and publishes a clone of each item so subscribers never share the sampling object.
         virtual task run_phase (uvm_phase phase);
             super.run_phase(phase);
             forever
@@ -135,13 +98,12 @@ package tb_base_pkg;
 
     endclass:base_monitor
 
-    // =========================================================================
-    // base_agent: driver and sequencer when active, monitor always
-    // =========================================================================
+    // Used by bus_agent_pkg, hazard_agent_pkg and other *_agent_pkg packages as the base class.
     class base_agent #(type ITEM, type DRV, type MON, type CFG) extends uvm_agent;
 
         `uvm_component_param_utils(base_agent #(ITEM, DRV, MON, CFG))
 
+        // Constructs the agent under the given parent.
         function new (string name = "base_agent", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new
@@ -151,6 +113,7 @@ package tb_base_pkg;
         uvm_sequencer #(ITEM) seq;
         CFG configuration;
 
+        // Creates the driver and sequencer when active, and always creates the monitor.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             if(!uvm_config_db #(CFG)::get(this, "", "CONFG", configuration))
@@ -163,6 +126,7 @@ package tb_base_pkg;
             mon = MON::type_id::create("mon", this);
         endfunction:build_phase
 
+        // Connects the driver to the sequencer when active and gives the monitor its interface.
         virtual function void connect_phase (uvm_phase phase);
             super.connect_phase(phase);
             if(configuration.enable == UVM_ACTIVE)
@@ -175,17 +139,17 @@ package tb_base_pkg;
 
     endclass:base_agent
 
-    // =========================================================================
-    // base_predictor: reference model; publishes expected items on exp_port
-    // =========================================================================
+    // Used by bus_predictor_pkg, hazard_predictor_pkg and other *_predictor_pkg packages as the base class.
     virtual class base_predictor #(type ITEM) extends uvm_subscriber #(ITEM);
 
+        // Constructs the predictor under the given parent.
         function new (string name = "base_predictor", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new
 
         uvm_analysis_port #(ITEM) exp_port;
 
+        // Creates the expected-result analysis port.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             exp_port = new("exp_port", this);
@@ -193,13 +157,12 @@ package tb_base_pkg;
 
     endclass:base_predictor
 
-    // =========================================================================
-    // base_scoreboard: in-order comparison of actual and expected items
-    // =========================================================================
+    // Used by bus_scoreboard_pkg, hazard_scoreboard_pkg and other *_scoreboard_pkg packages as the base class.
     class base_scoreboard #(type ITEM) extends uvm_scoreboard;
 
         `uvm_component_param_utils(base_scoreboard #(ITEM))
 
+        // Constructs the scoreboard under the given parent.
         function new (string name = "base_scoreboard", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new
@@ -210,12 +173,14 @@ package tb_base_pkg;
         int success;
         int fail;
 
+        // Creates the actual and expected analysis FIFOs.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             actual_fifo   = new("actual_fifo",   this);
             expected_fifo = new("expected_fifo", this);
         endfunction:build_phase
 
+        // Compares actual and expected items in arrival order until the run ends.
         virtual task run_phase (uvm_phase phase);
             ITEM act, exp;
             forever
@@ -226,13 +191,14 @@ package tb_base_pkg;
             end
         endtask:run_phase
 
+        // Flushes both FIFOs at reset.
         virtual task reset_phase (uvm_phase phase);
             super.reset_phase(phase);
             actual_fifo.flush();
             expected_fifo.flush();
         endtask:reset_phase
 
-        // ITEM::do_compare decides which fields are checked
+        // Compares one actual item with its expected item; ITEM::do_compare decides which fields are checked.
         virtual function void check_one (ITEM act, ITEM exp);
             if(!act.compare(exp))
             begin
@@ -247,6 +213,7 @@ package tb_base_pkg;
             end
         endfunction:check_one
 
+        // Prints the success and fail counts.
         virtual function void report_phase (uvm_phase phase);
             super.report_phase(phase);
             `uvm_info(get_type_name(), $sformatf("Success count = %0d", success), UVM_MEDIUM)
@@ -255,13 +222,12 @@ package tb_base_pkg;
 
     endclass:base_scoreboard
 
-    // =========================================================================
-    // base_env: one agent feeding a subscriber, a predictor and a scoreboard
-    // =========================================================================
+    // Used by bus_env_pkg, hazard_env_pkg and other *_env_pkg packages as the base class.
     class base_env #(type CFG, type AGENT, type SB, type SUB, type PRED) extends uvm_env;
 
         `uvm_component_param_utils(base_env #(CFG, AGENT, SB, SUB, PRED))
 
+        // Constructs the environment under the given parent.
         function new (string name = "base_env", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new
@@ -272,6 +238,7 @@ package tb_base_pkg;
         PRED  predictor;
         CFG   configuration;
 
+        // Receives the configuration, shares it with the agent and creates the sub-components.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             if(!uvm_config_db #(CFG)::get(this, "", "CONFG", configuration))
@@ -283,8 +250,7 @@ package tb_base_pkg;
             predictor  = PRED ::type_id::create("predictor", this);
         endfunction:build_phase
 
-        // Monitor feeds the coverage subscriber, the predictor and the actual
-        // side of the scoreboard; the predictor feeds the expected side
+        // Connects the monitor output to the coverage subscriber, the predictor and the actual FIFO.
         virtual function void connect_phase (uvm_phase phase);
             super.connect_phase(phase);
             agent.mon.mon_port.connect(sub.analysis_export);
@@ -295,13 +261,12 @@ package tb_base_pkg;
 
     endclass:base_env
 
-    // =========================================================================
-    // base_seq: send num_items items, each randomized by randomize_item()
-    // =========================================================================
+    // Used by bus_seq_pkg, tlb_seq_pkg and other *_seq_pkg packages as the base class.
     class base_seq #(type ITEM) extends uvm_sequence #(ITEM);
 
         `uvm_object_param_utils(base_seq #(ITEM))
 
+        // Constructs the sequence with the given name.
         function new (string name = "base_seq");
             super.new(name);
         endfunction:new
@@ -309,11 +274,12 @@ package tb_base_pkg;
         int unsigned num_items;
         ITEM item;
 
-        // Override to add inline constraints or post-randomization edits
+        // Randomizes the item; override to add inline constraints or post-randomization edits.
         virtual function bit randomize_item ();
             return item.randomize();
         endfunction:randomize_item
 
+        // Creates one item and sends num_items randomized items to the sequencer.
         virtual task body ();
             item = ITEM::type_id::create("item");
             repeat(num_items)
@@ -328,17 +294,17 @@ package tb_base_pkg;
 
     endclass:base_seq
 
-    // =========================================================================
-    // base_test: common to every test
-    // =========================================================================
+    // Used by risc_test_pkg and block_test as the base test class.
     class base_test extends uvm_test;
 
         `uvm_component_utils(base_test)
 
+        // Constructs the test under the given name and parent.
         function new (string name = "base_test", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new
 
+        // Prints the component topology after elaboration.
         virtual function void end_of_elaboration_phase (uvm_phase phase);
             super.end_of_elaboration_phase(phase);
             uvm_top.print_topology();
@@ -346,13 +312,12 @@ package tb_base_pkg;
 
     endclass:base_test
 
-    // =========================================================================
-    // block_test: one active unit environment driven by one main sequence
-    // =========================================================================
+    // Used by bus_test_pkg, hazard_test_pkg and other *_test_pkg packages as the base class.
     class block_test #(type CFG, type ENV, type SEQ, type VIF) extends base_test;
 
         `uvm_component_param_utils(block_test #(CFG, ENV, SEQ, VIF))
 
+        // Constructs the block test under the given name and parent.
         function new (string name = "block_test", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new
@@ -361,6 +326,7 @@ package tb_base_pkg;
         SEQ main_sequence;
         CFG configuration;
 
+        // Creates the configuration, obtains the interface, and creates the environment and main sequence.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             configuration = CFG::type_id::create("configuration", this);
@@ -372,13 +338,15 @@ package tb_base_pkg;
             main_sequence = SEQ::type_id::create("main_sequence", this);
         endfunction:build_phase
 
-        // Hooks around the main sequence (initial checks, extra sequences, final sweeps)
+        // Hook run before the main sequence; override for initial checks or extra sequences.
         virtual task pre_main ();
         endtask:pre_main
 
+        // Hook run after the main sequence; override for final sweeps.
         virtual task post_main ();
         endtask:post_main
 
+        // Raises the objection, runs the hooks around the main sequence, then drops the objection.
         virtual task run_phase (uvm_phase phase);
             phase.raise_objection(this);
             pre_main();

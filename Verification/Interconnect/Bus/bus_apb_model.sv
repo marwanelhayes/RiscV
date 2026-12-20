@@ -1,13 +1,4 @@
-// =============================================================================
-// bus_apb_model.sv
-// -----------------------------------------------------------------------------
-// Verification-only APB4 slave: a sparse word register file (unwritten words
-// read 0, byte strobes honoured) standing in for one SoC device behind the
-// bridge. PSLVERR is always 0. PREADY is high in 3 of 4 access cycles at random,
-// so the bridge sees wait states (APB access phase extended until PREADY).
-//
-// The device takes the low OFF_W bits of the shared PADDR bus.
-// =============================================================================
+// Instantiated in bus_top as FinisherModel, ClintModel, PlicModel and UartModel.
 module bus_apb_model
 #(
     parameter int OFF_W = 12
@@ -27,13 +18,24 @@ module bus_apb_model
 );
 
     bit [31:0]       mem [bit [OFF_W-3:0]];
-    logic [31:0]     rd_word;               // word at PAddr, captured in the setup phase
+    logic [31:0]     rd_word;
     logic            ready_q;
+    logic            err_sel;
+    localparam bit   WIDE = (shared_pkg::FINAL_DATA_WIDTH == 64);
 
     assign PRData  = rd_word;
     assign PReady  = ready_q;
-    assign PSlvErr = 1'b0;
+    assign PSlvErr = PSel && PEnable && ready_q && err_sel;
 
+    // Selects the offsets for which the model raises PSLVERR.
+    always_comb
+    begin
+        err_sel = (PAddr[4:2] == 3'b111);
+        if (WIDE)
+            err_sel = err_sel || (PAddr[5:2] == 4'b0100) || (PAddr[5:3] == 3'b101);
+    end
+
+    // Models the ready toggle, the registered read data and the strobed write memory.
     always @(posedge clk or negedge rst)
     begin
         if (!rst)

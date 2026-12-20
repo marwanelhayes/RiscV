@@ -1,82 +1,34 @@
-// =============================================================================
-// fpu_decoder.sv
-// -----------------------------------------------------------------------------
-// FPU instruction decoder for RISC-V processor.
-//
-// Responsibilities:
-//   - Decode RISC-V floating-point instructions (F, single precision; RV64 adds FCVT.L/LU)
-//   - Generate FPU operation type
-//   - Handle move operations between GPR and FPR
-//   - Generate FPR / GPR write enables (compares and FCLASS write the GPR)
-//   - Flag unknown encodings and reserved rounding modes (FPUValidD = 0)
-//
-// Supported operations:
-//   - Arithmetic: FADD.S, FSUB.S, FMUL.S, FDIV.S, FSQRT.S
-//   - Sign manipulation: FSGNJ.S, FSGNJN.S, FSGNJX.S
-//   - Min/Max: FMIN.S, FMAX.S
-//   - Compare: FEQ.S, FLT.S, FLE.S, FCLASS.S
-//   - Fused multiply-add: FMADD.S, FMSUB.S, FNMSUB.S, FNMADD.S (fmt = S only)
-//   - Conversion: FCVT.W.S, FCVT.WU.S, FCVT.S.W, FCVT.S.WU, FCVT.L.S, FCVT.LU.S, FCVT.S.L, FCVT.S.LU (RV64 only for L/LU)
-//   - Move: FMV.X.W, FMV.W.X
-// =============================================================================
-/*
-Instruction encoding reference:
-0000000   rs2     rs1     rm      rd  1010011 FADD.S
-0000100   rs2     rs1     rm      rd  1010011 FSUB.S
-0001000   rs2     rs1     rm      rd  1010011 FMUL.S
-0001100   rs2     rs1     rm      rd  1010011 FDIV.S
-0101100   00000   rs1     rm      rd  1010011 FSQRT.S
-0010000   rs2     rs1     000     rd  1010011 FSGNJ.S
-0010000   rs2     rs1     001     rd  1010011 FSGNJN.S
-0010000   rs2     rs1     010     rd  1010011 FSGNJX.S
-0010100   rs2     rs1     000     rd  1010011 FMIN.S
-0010100   rs2     rs1     001     rd  1010011 FMAX.S
-1100000   00000   rs1     rm      rd  1010011 FCVT.W.S
-1100000   00001   rs1     rm      rd  1010011 FCVT.WU.S
-1110000   00000   rs1     000     rd  1010011 FMV.X.W
-1010000   rs2     rs1     010     rd  1010011 FEQ.S
-1010000   rs2     rs1     001     rd  1010011 FLT.S
-1010000   rs2     rs1     000     rd  1010011 FLE.S
-1110000   00000   rs1     001     rd  1010011 FCLASS.S
-1101000   00000   rs1     rm      rd  1010011 FCVT.S.W
-1101000   00001   rs1     rm      rd  1010011 FCVT.S.WU
-1100000   00010   rs1     rm      rd  1010011 FCVT.L.S   (RV64)
-1100000   00011   rs1     rm      rd  1010011 FCVT.LU.S  (RV64)
-1101000   00010   rs1     rm      rd  1010011 FCVT.S.L   (RV64)
-1101000   00011   rs1     rm      rd  1010011 FCVT.S.LU  (RV64)
-rs3   00  rs2     rs1     rm      rd  1000011 FMADD.S   (opcodes 1000011/1000111/1001011/1001111 = FMADD/FMSUB/FNMSUB/FNMADD)
-1111000   00000   rs1     000     rd  1010011 FMV.W.X
-*/
 
 import shared_pkg::*;
 
+// Instantiated in risc_control_unit as fpudec.
 module fpu_decoder
 #(
-    parameter int DATA_WIDTH = 32               // XLEN: 32 or 64
+    parameter int DATA_WIDTH = 32
 )
 (
-    // ─── Instruction fields ───────────────────────────────────────────────────
-    input [2:0] funct3,             // Function field 3
-    input [6:0] funct7,             // Function field 7
-    input [4:0] Rs2,                // Source register 2 (for conversion)
-    input opcode_t Opcode,          // Major opcode (OP-FP or one of the fused multiply-add opcodes)
-    input [2:0] Frm,                // Dynamic rounding mode (fcsr.frm)
+    input [2:0] funct3,
+    input [6:0] funct7,
+    input [4:0] Rs2,
+    input opcode_t Opcode,
+    input [2:0] Frm,
 
-    // ─── Outputs ───────────────────────────────────────────────────────────────
-    output fpu_operation_t FPUControlD,        // FPU operation type
-    output move_operation_t MoveOperationD,    // GPR/FPR move type
-    output logic FPURegWriteD,                 // FPR write enable
-    output logic Write,                       // GPR write enable (for moves)
-    output logic FPUValidD                     // Valid FPU operation flag
+    output fpu_operation_t FPUControlD,
+    output flp_t FmtD,
+    output move_operation_t MoveOperationD,
+    output logic FPURegWriteD,
+    output logic Write,
+    output logic FPUValidD
 );
 
-    // ─── Internal wires ───────────────────────────────────────────────────────
-    logic UsesRoundMode;                       // Operation has an rm field
-    logic RoundModeReserved;                   // rm is a reserved encoding
-    logic [1:0] Fmt;                           // Floating-point format field, funct7[1:0] (Unpriv §20.6)
+    logic UsesRoundMode;
+    logic RoundModeReserved;
+    logic [1:0] Fmt;
+    logic [4:0] Funct5;
+    logic FmtDouble;
     localparam bit IS_RV64 = (DATA_WIDTH == 64);
 
-    // ─── FPU operation decoding ──────────────────────────────────────────────
+    // Decodes the floating-point opcode, funct7 and register fields into the FPU operation, register write and move controls.
     always_comb
     begin
         FPUControlD = NOOPERATION;
@@ -84,11 +36,16 @@ module fpu_decoder
         FPURegWriteD = 1'b0;
         Write = 1'b0;
         Fmt = funct7[1:0];
+        Funct5 = funct7[6:2];
+        FmtDouble = (Fmt == 2'b01);
+        FmtD = SINGLE;
+        if(FmtDouble)
+            FmtD = DOUBLE;
 
-        // Fused multiply-add: only fmt = S (2'b00) is implemented; D, H and Q are illegal (Unpriv §20.6).
-        if((Opcode inside {FMADD, FMSUB, FNMSUB, FNMADD}) && (Fmt == 2'b00))
+        if((Opcode inside {FMADD, FMSUB, FNMSUB, FNMADD}) && !Fmt[1])
         begin
             FPURegWriteD = 1'b1;
+            // Selects the fused multiply-add form from the opcode.
             case(Opcode)
                 FMADD:   FPUControlD = FMADD_S;
                 FMSUB:   FPUControlD = FMSUB_S;
@@ -97,35 +54,44 @@ module fpu_decoder
             endcase
         end
 
-        if(Opcode == FLOATING_PT)
+        if((Opcode == FLOATING_PT) && !Fmt[1])
         begin
-            case(funct7)
-                // ── Floating-point addition ───────────────────────────────────
-                7'b0000000: begin
+            // Decodes the operation; the fmt field selects S or D.
+            case(Funct5)
+                5'b01000: begin
+                                if((Fmt == 2'b00) && (Rs2 == 5'b00001))
+                                begin
+                                    FPUControlD = FCVT_S_D;
+                                    FPURegWriteD = 1'b1;
+                                end
+                                if(FmtDouble && (Rs2 == 5'b00000))
+                                begin
+                                    FPUControlD = FCVT_D_S;
+                                    FPURegWriteD = 1'b1;
+                                end
+                            end
+
+                5'b00000: begin
                                 FPUControlD = FADD_S;
                                 FPURegWriteD = 1'b1;
                             end
 
-                // ── Floating-point subtraction ────────────────────────────────
-                7'b0000100: begin
+                5'b00001: begin
                                 FPUControlD = FSUB_S;
                                 FPURegWriteD = 1'b1;
                             end
 
-                // ── Floating-point multiplication ─────────────────────────────
-                7'b0001000: begin
+                5'b00010: begin
                                 FPUControlD = FMUL_S;
                                 FPURegWriteD = 1'b1;
                             end
 
-                // ── Floating-point division ───────────────────────────────────
-                7'b0001100: begin
+                5'b00011: begin
                                 FPUControlD = FDIV_S;
                                 FPURegWriteD = 1'b1;
                             end
 
-                // ── Floating-point square root ────────────────────────────────
-                7'b0101100: begin
+                5'b01011: begin
                                 if(Rs2 == 5'b00000)
                                 begin
                                     FPUControlD = FSQRT_S;
@@ -133,8 +99,8 @@ module fpu_decoder
                                 end
                             end
 
-                // ── Sign manipulation ────────────────────────────────────────
-                7'b0010000: begin
+                5'b00100: begin
+                                // Selects the sign-injection operation from funct3.
                                 case(funct3)
                                     3'b000: begin
                                                 FPUControlD = FSGNJ_S;
@@ -149,13 +115,12 @@ module fpu_decoder
                                                 FPURegWriteD = 1'b1;
                                             end
                                     default: begin
-                                                // illegal: keep the safe defaults
                                              end
                                 endcase
                             end
 
-                // ── Min/Max operations ────────────────────────────────────────
-                7'b0010100: begin
+                5'b00101: begin
+                                // Selects FMIN or FMAX from funct3.
                                 case(funct3)
                                     3'b000: begin
                                                 FPUControlD = FMIN_S;
@@ -166,13 +131,12 @@ module fpu_decoder
                                                 FPURegWriteD = 1'b1;
                                             end
                                     default: begin
-                                                // illegal: keep the safe defaults
                                              end
                                 endcase
                             end
 
-                // ── Integer conversion (FP to integer) ────────────────────────
-                7'b1100000: begin
+                5'b11000: begin
+                                // Selects the float to integer conversion by the rs2 field.
                                 case(Rs2)
                                     5'b00000: begin
                                                 FPUControlD = FCVT_W_S;
@@ -201,60 +165,60 @@ module fpu_decoder
                                                 end
                                             end
                                     default: begin
-                                                // illegal: keep the safe defaults
                                              end
                                 endcase
                             end
 
-                // ── Move from FPR (to GPR) / classification ───────────────────
-                7'b1110000: begin
+                5'b11100: begin
                                 if(Rs2 == 5'b00000)
                                 begin
+                                    // Selects FMV.X.W or FCLASS from funct3.
                                     case(funct3)
                                         3'b000: begin
-                                                    MoveOperationD = FPUToReg;
-                                                    Write = 1'b1; 
-                                                    FPUControlD = FMV_X_S;
+                                                    if(!FmtDouble || IS_RV64)
+                                                    begin
+                                                        MoveOperationD = FPUToReg;
+                                                        Write = 1'b1;
+                                                        FPUControlD = FMV_X_S;
+                                                    end
                                                 end
                                         3'b001: begin
                                                     FPUControlD = FCLASS_S;
                                                     MoveOperationD = FPUToReg;
-                                                    Write = 1'b1;    // FCLASS writes the integer rd
+                                                    Write = 1'b1;
                                                 end
                                         default: begin
-                                                    // illegal: keep the safe defaults
                                                  end
                                     endcase
                                 end
                             end
 
-                // ── Comparison operations ──────────────────────────────────────
-                7'b1010000: begin
+                5'b10100: begin
+                                // Selects the comparison FEQ, FLT or FLE from funct3.
                                 case(funct3)
                                     3'b010: begin
                                                 FPUControlD = FEQ_S;
                                                 MoveOperationD = FPUToReg;
-                                                Write = 1'b1;    // Compares write the integer rd
+                                                Write = 1'b1;
                                             end
                                     3'b001: begin
                                                 FPUControlD = FLT_S;
                                                 MoveOperationD = FPUToReg;
-                                                Write = 1'b1;    // Compares write the integer rd
+                                                Write = 1'b1;
                                             end
                                     3'b000: begin
                                                 FPUControlD = FLE_S;
                                                 MoveOperationD = FPUToReg;
-                                                Write = 1'b1;    // Compares write the integer rd
+                                                Write = 1'b1;
                                             end
                                     default: begin
-                                                // illegal: keep the safe defaults
                                              end
                                 endcase
                             end
 
-                // ── Integer conversion (integer to FP) ────────────────────────
-                7'b1101000: begin
+                5'b11010: begin
                                 MoveOperationD = RegToFPU;
+                                // Selects the integer to float conversion by the rs2 field.
                                 case(Rs2)
                                     5'b00000: begin
                                                 FPUControlD = FCVT_S_W;
@@ -279,14 +243,12 @@ module fpu_decoder
                                                 end
                                             end
                                     default: begin
-                                                // illegal: keep the safe defaults
                                              end
                                 endcase
                             end
 
-                // ── Move to FPR (from GPR) ───────────────────────────────────
-                7'b1111000: begin 
-                                if((Rs2 == 5'b00000) && (funct3 == 3'b000))
+                5'b11110: begin 
+                                if((Rs2 == 5'b00000) && (funct3 == 3'b000) && (!FmtDouble || IS_RV64))
                                 begin
                                     FPUControlD = FMV_S_X;
                                     MoveOperationD = RegToFPU;
@@ -294,27 +256,24 @@ module fpu_decoder
                                 end
                             end
                 default: begin
-                            // illegal: keep the safe defaults
                          end
             endcase
         end
     end
 
-    // ─── Rounding-mode check ────────────────────────────────────────────────
-    // Operations with an rm field reject the reserved static encodings 101 and 110, and the
-    // dynamic encoding 111 when fcsr.frm holds a reserved value (Unpriv §20.2).
+    // Flags operations that use the rounding mode and a reserved rounding-mode encoding.
     always_comb
     begin
         UsesRoundMode = (FPUControlD inside {FADD_S, FSUB_S, FMUL_S, FDIV_S, FSQRT_S,
                                              FMADD_S, FMSUB_S, FNMSUB_S, FNMADD_S,
                                              FCVT_W_S, FCVT_WU_S, FCVT_L_S, FCVT_LU_S,
-                                             FCVT_S_W, FCVT_S_WU, FCVT_S_L, FCVT_S_LU});
+                                             FCVT_S_W, FCVT_S_WU, FCVT_S_L, FCVT_S_LU,
+                                             FCVT_S_D, FCVT_D_S});
         RoundModeReserved = (funct3 inside {3'b101, 3'b110}) ||
                             ((funct3 == 3'b111) && (Frm inside {3'b101, 3'b110, 3'b111}));
     end
 
-    // ─── Valid FPU operation flag ───────────────────────────────────────────
-    // An FP-opcode instruction that is not valid here is an illegal instruction.
+    // Marks the decoded operation valid unless the rounding mode is reserved.
     always_comb
     begin
         FPUValidD = (FPURegWriteD || Write) && !(UsesRoundMode && RoundModeReserved);

@@ -1,10 +1,4 @@
-// =============================================================================
-// hazard_agent_pkg.sv
-// -----------------------------------------------------------------------------
-// Hazard unit agent: driver and sequencer when active, monitor always.
-//
-// All behaviour is inherited from tb_base_pkg::base_agent.
-// =============================================================================
+// Used by hazard_env_pkg.
 package hazard_agent_pkg;
 
     import uvm_pkg::*;
@@ -15,13 +9,12 @@ package hazard_agent_pkg;
     import hazard_config_pkg::*;
     import hazard_item_pkg::*;
 
-    // =========================================================================
-    // hazard_agent: Hazard unit driver, sequencer and monitor
-    // =========================================================================
+    // Used by hazard_env_pkg.
     class hazard_agent extends base_agent #(hazard_item, hazard_driver, hazard_monitor, hazard_config);
 
         `uvm_component_utils(hazard_agent)
 
+        // Constructs the hazard_agent object and passes its name and parent to the base class.
         function new (string name = "hazard_agent", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

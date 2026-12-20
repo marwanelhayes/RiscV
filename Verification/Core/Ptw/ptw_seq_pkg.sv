@@ -1,11 +1,4 @@
-// =============================================================================
-// ptw_seq_pkg.sv
-// -----------------------------------------------------------------------------
-// PTW sequences.
-//
-// ptw_seq: 5000 random walk scenarios.
-// The item loop comes from tb_base_pkg::base_seq.
-// =============================================================================
+// Used by ptw_test_pkg.
 package ptw_seq_pkg;
 
     import uvm_pkg::*;
@@ -14,13 +7,12 @@ package ptw_seq_pkg;
     import tb_base_pkg::*;
     import ptw_item_pkg::*;
 
-    // =========================================================================
-    // ptw_seq: 5000 random PTW items
-    // =========================================================================
+    // Used by ptw_test_pkg.
     class ptw_seq extends base_seq #(ptw_item);
 
         `uvm_object_utils(ptw_seq)
 
+        // Constructs the ptw_seq object and passes its name to the base class.
         function new (string name = "ptw_seq");
             super.new(name);
             num_items = 5000;

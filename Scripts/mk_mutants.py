@@ -147,7 +147,7 @@ M = [
  ('uc_done_stall', UCP, None, 'if (!StallW)', "if (1'b1)", ('SVA_MEMORY',) + SOCF, 'mem_top soc'),
  ('uc_err_drop', MEMS, None, '(UcDone && UcErr) ||', '', SOCF, 'soc'),
  ('clint_ge',  CLINT, None, 'MTimerIrq = (TimeCnt >= TimeCmp);', 'MTimerIrq = (TimeCnt > TimeCmp);', ('clint_scoreboard', 'SVA_CLINT'), 'clint_top'),
- ('clint_div', CLINT, None, "Tick    = (DivCnt == DIV_W'(TIMEBASE_DIV - 1));", "Tick    = 1'b1;", ('clint_scoreboard', 'SVA_CLINT'), 'clint_top'),
+ ('clint_div', CLINT, None, "Tick      = RtcSync[1] && !RtcSync[2];", "Tick      = RtcSync[1] ^ RtcSync[2];", ('clint_scoreboard', 'SVA_CLINT'), 'clint_top'),
  ('plic_thr',  PLIC, None, '&& Prio[id] > Threshold[c])', '&& Prio[id] >= Threshold[c])', ('plic_scoreboard', 'SVA_PLIC'), 'plic_top'),
  ('plic_claim', PLIC, None, '& ~InFlight)) & ~ClaimMask;', '& ~InFlight));', ('plic_scoreboard', 'SVA_PLIC'), 'plic_top'),
  ('plic_cmpl_en', PLIC, None, "CompleteData == 32'(id) && Enable[c][id])", "CompleteData == 32'(id))", ('plic_scoreboard', 'SVA_PLIC'), 'plic_top'),

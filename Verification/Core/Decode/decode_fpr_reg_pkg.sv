@@ -1,53 +1,48 @@
-// =============================================================================
-// decode_fpr_reg_pkg.sv
-// -----------------------------------------------------------------------------
-// UVM RAL model of the floating-point (FPR) register file: fp_reg_file
-// (DUT.FPRF). 32 x 32-bit registers f0..f31, flat storage mem[i], so the
-// backdoor path for register i is a single 32-bit slice: FPRF.mem[i].
-// f0 is NOT hardwired to zero in the DUT, so it is modeled as a plain RW reg.
-// =============================================================================
+// Used by decode_reg_block_pkg.
 package decode_fpr_reg_pkg;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
     import shared_pkg::*;
 
-    // ── Single FP register: one 32-bit RW field "value" ──────────────────────
+    // Used by fpr_reg_file in decode_fpr_reg_pkg.
     class fpr_reg extends uvm_reg;
         `uvm_object_utils(fpr_reg)
 
         rand uvm_reg_field value;
 
+        // Constructs the fpr_reg object with its name.
         function new(string name = "fpr_reg");
-            super.new(name, 32, UVM_NO_COVERAGE);
+            super.new(name, FINAL_FLP_WIDTH, UVM_NO_COVERAGE);
         endfunction
 
+        // Creates and configures the value field as a read-write FLEN-bit field.
         virtual function void build();
             value = uvm_reg_field::type_id::create("value");
-            value.configure(this, 32, 0, "RW", 1, 32'h0, 1, 1, 1);
+            value.configure(this, FINAL_FLP_WIDTH, 0, "RW", 1, '0, 1, 1, 1);
         endfunction
     endclass
 
-    // ── FPR register file: 32 fpr_reg + flat backdoor slice ──────────────────
+    // Used by decode_reg_block_pkg.
     class fpr_reg_file extends uvm_reg_file;
         `uvm_object_utils(fpr_reg_file)
 
         fpr_reg regs[32];
 
+        // Constructs the fpr_reg_file object with its name.
         function new(string name = "fpr_reg_file");
             super.new(name);
         endfunction
 
+        // Creates the FPR registers and maps them into the block at their offsets.
         virtual function void build(uvm_reg_block parent, uvm_reg_map map);
-            configure(parent, null, "FPRF");   // configure() registers hdl_path "FPRF"
+            configure(parent, null, "FPRF");
             foreach (regs[i]) begin
                 regs[i] = fpr_reg::type_id::create($sformatf("fpr%0d", i));
                 regs[i].configure(parent, this, "");
                 regs[i].build();
-                regs[i].add_hdl_path_slice($sformatf("mem[%0d]", i), 0, 32);
-                // Nominal offset past the 32 GPR regs so GPR/FPR don't collide
-                // in the shared default_map (access is backdoor-only anyway).
-                map.add_reg(regs[i], 32*(FINAL_DATA_WIDTH/8) + i*4, "RW");   // GPRs are XLEN/8 bytes each
+                regs[i].add_hdl_path_slice($sformatf("mem[%0d]", i), 0, FINAL_FLP_WIDTH);
+                map.add_reg(regs[i], 32*(FINAL_DATA_WIDTH/8) + i*(FINAL_FLP_WIDTH/8), "RW");
             end
         endfunction
     endclass

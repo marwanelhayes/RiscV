@@ -1,30 +1,21 @@
-// =============================================================================
-// csr_reg_block_pkg.sv
-// -----------------------------------------------------------------------------
-// UVM RAL model of the CSR state the CSR file stores.
-//
-// csr_file keeps each CSR as explicit registers (no CSR array), so every RAL
-// register is built from the fields that have storage, each with its own
-// backdoor path. Bits without storage (constant or derived: mstatus SD/UXL/SXL,
-// misa, the mip line bits, sie/sip (mie/mip masked by mideleg), senvcfg/satp, the
-// counters' live increment) are not part of the RAL; the predictor checks their
-// read value through CsrOut instead. sstatus shares the mstatus storage.
-// =============================================================================
+// Used by csr_env_pkg, csr_predictor_pkg and csr_reg_checker_pkg.
 package csr_reg_block_pkg;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
     import shared_pkg::*;
-    `include "csr_defs.sv"     // Design/Core/Csr is on the include path (compile.do +incdir)
+    `include "csr_defs.sv"
 
+    // Used by csr_reg_block as the register type.
     class csr_reg extends uvm_reg;
         `uvm_object_utils(csr_reg)
 
+        // Constructs the CSR register with the given name.
         function new(string name = "csr_reg");
             super.new(name, FINAL_DATA_WIDTH, UVM_NO_COVERAGE);
         endfunction
 
-        // Add one stored field and its backdoor path
+        // Adds a stored field and its backdoor path to the register.
         function void add_stored_field(string fname, int lsb, int size, string hdl, uvm_reg_data_t reset_value = 0);
             uvm_reg_field f = uvm_reg_field::type_id::create(fname);
             f.configure(this, size, lsb, "RW", 1, reset_value, 1, 0, 1);
@@ -32,25 +23,28 @@ package csr_reg_block_pkg;
         endfunction
     endclass
 
+    // Instantiated in csr_env as reg_block.
     class csr_reg_block extends uvm_reg_block;
         `uvm_object_utils(csr_reg_block)
 
         csr_reg regs[csr_index_t];
 
+        // Constructs the register block with the given name.
         function new(string name = "csr_reg_block");
             super.new(name, UVM_NO_COVERAGE);
         endfunction
 
+        // Creates and configures the register at index, then returns it.
         function csr_reg add_csr(csr_index_t index, string name);
             regs[index] = csr_reg::type_id::create(name);
             regs[index].configure(this, null, "");
             return regs[index];
         endfunction
 
+        // Adds the CSR fields, maps the registers into the default map, and sets the HDL root path.
         virtual function void build();
             csr_reg r;
             configure(null);
-            // CSR numbers are logical addresses, not byte addresses.
             default_map = create_map("default_map", 0, FINAL_DATA_WIDTH/8, UVM_LITTLE_ENDIAN, 0);
             r = add_csr(fflags,   "fflags");
             r.add_stored_field("value", 0, 5, "Fflags");
@@ -85,7 +79,7 @@ package csr_reg_block_pkg;
                                                r.add_stored_field("stie", `ST_I, 1, "MieSTIE");
                                                r.add_stored_field("seie", `SE_I, 1, "MieSEIE");
             r = add_csr(mip,      "mip");
-            r.add_stored_field("ssip", `SS_I, 1, "MipSsip");   // software bits
+            r.add_stored_field("ssip", `SS_I, 1, "MipSsip");
                                                r.add_stored_field("stip", `ST_I, 1, "MipStip");
                                                r.add_stored_field("seip", `SE_I, 1, "MipSeipSw");
             r = add_csr(medeleg,  "medeleg");
@@ -107,7 +101,6 @@ package csr_reg_block_pkg;
             r = add_csr(stval,    "stval");
             r.add_stored_field("value", 0, FINAL_DATA_WIDTH, "Stval");
             r = add_csr(satp,     "satp");
-            // RV32 {MODE[31], ASID[30:22], PPN[21:0]}; RV64 {MODE[63:60], ASID[59:44], PPN[43:0]} (Priv 12.1.11)
             if(FINAL_DATA_WIDTH == 64)
             begin
                 r.add_stored_field("mode", 60, 4, "SatpMode");
@@ -115,20 +108,20 @@ package csr_reg_block_pkg;
             end
             else
             begin
-                r.add_stored_field("mode", 31, 1, "SatpMode");   // Sv32 = 1, Bare = 0: the low bit of the 4-bit MODE
+                r.add_stored_field("mode", 31, 1, "SatpMode");
                 r.add_stored_field("asid", 22, MMU_ASID_W, "SatpAsid");
             end
             r.add_stored_field("ppn", 0, MMU_PPN_W, "SatpPpn");
             r = add_csr(menvcfg,  "menvcfg");
             r.add_stored_field("fiom", `FIOM, 1, "MenvcfgFIOM");
             if(FINAL_DATA_WIDTH == 64)
-                r.add_stored_field("stce", 63, 1, "MenvcfgStce");        // Sstc, Priv 19.3
+                r.add_stored_field("stce", 63, 1, "MenvcfgStce");
             else
             begin
                 r = add_csr(menvcfgh, "menvcfgh");
                 r.add_stored_field("stce", 31, 1, "MenvcfgStce");
             end
-            r = add_csr(stimecmp, "stimecmp");                          // Sstc, Priv 19.1.1
+            r = add_csr(stimecmp, "stimecmp");
             r.add_stored_field("value", 0, FINAL_DATA_WIDTH, $sformatf("Stimecmp[%0d:0]", FINAL_DATA_WIDTH-1));
             if(FINAL_DATA_WIDTH == 32)
             begin

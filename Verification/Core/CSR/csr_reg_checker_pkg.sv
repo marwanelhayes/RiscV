@@ -1,9 +1,4 @@
-// =============================================================================
-// csr_reg_checker_pkg.sv
-// -----------------------------------------------------------------------------
-// CSR register checker: compares the CSR RAL mirror with the DUT by
-// backdoor, continuously and in a final sweep (do_final_sweep).
-// =============================================================================
+// Used by csr_env_pkg.
 package csr_reg_checker_pkg;
 
     import uvm_pkg::*;
@@ -11,6 +6,7 @@ package csr_reg_checker_pkg;
     import shared_pkg::*;
     import csr_reg_block_pkg::*;
 
+    // Instantiated in csr_env as reg_checker.
     class csr_reg_checker extends uvm_component;
         `uvm_component_utils(csr_reg_checker)
 
@@ -19,10 +15,12 @@ package csr_reg_checker_pkg;
         int success;
         int fail;
 
+        // Constructs the register checker with the given name and parent.
         function new(string name = "csr_reg_checker", uvm_component parent = null);
             super.new(name, parent);
         endfunction
 
+        // Fetches the register block and interface from the config DB.
         virtual function void build_phase(uvm_phase phase);
             super.build_phase(phase);
             if(!uvm_config_db #(csr_reg_block)::get(this, "", "REG_BLOCK", reg_block))
@@ -31,6 +29,7 @@ package csr_reg_checker_pkg;
                 `uvm_fatal(get_type_name(), "checker could not receive interface")
         endfunction
 
+        // Peeks one CSR from the DUT, compares it with its mirror, and reports a mismatch.
         task compare_reg(csr_reg r, string check_name, output bit ok);
             uvm_reg_data_t expected;
             uvm_reg_data_t actual;
@@ -38,7 +37,6 @@ package csr_reg_checker_pkg;
 
             expected = r.get_mirrored_value();
             r.peek(status, actual);
-            // peek() auto-predicts; restore the independent expected mirror.
             void'(r.predict(expected, .kind(UVM_PREDICT_DIRECT)));
             ok = (status == UVM_IS_OK) && (actual[FINAL_DATA_WIDTH-1:0] === expected[FINAL_DATA_WIDTH-1:0]);
             if(!ok)
@@ -48,6 +46,7 @@ package csr_reg_checker_pkg;
                     status.name()))
         endtask
 
+        // Compares every CSR in the register block and counts the results.
         task check_all(string check_name, output int failures);
             csr_index_t index;
             bit ok;
@@ -64,10 +63,9 @@ package csr_reg_checker_pkg;
             end
         endtask
 
+        // Checks all CSRs on each clock while the interface rst flag is set.
         virtual task run_phase(uvm_phase phase);
             int failures;
-            // ponytail: 12 peeks/cycle is intentionally simple; select only
-            // touched CSRs if this becomes a measured simulation bottleneck.
             forever begin
                 @(negedge vif.clk);
                 if(vif.rst)
@@ -75,6 +73,7 @@ package csr_reg_checker_pkg;
             end
         endtask
 
+        // Waits two clocks, then checks all CSRs once as the final sweep.
         task do_final_sweep();
             int failures;
             repeat(2) @(negedge vif.clk);
@@ -83,6 +82,7 @@ package csr_reg_checker_pkg;
                 `uvm_info(get_type_name(), "final backdoor sweep: all CSRs match", UVM_LOW)
         endtask
 
+        // Reports the success and fail counts of the backdoor checks.
         virtual function void report_phase(uvm_phase phase);
             super.report_phase(phase);
             `uvm_info(get_type_name(), $sformatf(

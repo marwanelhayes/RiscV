@@ -1,54 +1,33 @@
-// =============================================================================
-// uart_ral_pkg.sv
-// -----------------------------------------------------------------------------
-// Register model of the UART (frontdoor through apb_reg_adapter, backdoor into
-// the DUT registers by hierarchical path).
-//
-// Byte registers, one byte of the bus each: the map has a 1-byte bus and byte
-// addressing, the driver steers the byte into lane PAddr%4 (uart_interface).
-//   default_map (DLAB = 0): 0 THR (WO) / RBR (RO), 1 IER, 2 FCR (WO) / IIR (RO),
-//                           3 LCR, 4 MCR, 5 LSR (RO), 6 MSR (RO), 7 SCR
-//   dlab_map    (DLAB = 1): 0 DLL, 1 DLM
-// DLAB banking: a register that needs a DLAB state sets it first with a frontdoor
-// LCR write (pre_write / pre_read of uart_byte_reg), from the LCR mirror. This
-// is also what Linux does around a divisor access.
-//
-// Volatile registers and the built-in sequences. The environment
-// excludes the registers that are volatile by spec from bit-bash and from the
-// reset compare: UART RBR (a read pops the FIFO), IIR, LSR, MSR (they follow the
-// FIFO / interrupt state). uart_env sets NO_REG_BIT_BASH_TEST and
-// NO_REG_HW_RESET_TEST on exactly these four; every other register runs all
-// three built-in sequences. THR has no state, so its backdoor is TxByte (the last
-// byte written); its byte stream is checked by the scoreboard.
-// =============================================================================
+// Used by uart_env_pkg.
 package uart_ral_pkg;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
     import uart_predictor_pkg::*;
 
-    // =========================================================================
-    // uart_byte_reg: one byte register with an optional DLAB requirement
-    // =========================================================================
+    // Used by uart_reg_block in this package and uart_env_pkg as the byte register type.
     class uart_byte_reg extends uvm_reg;
 
         `uvm_object_utils(uart_byte_reg)
 
         uvm_reg_field val;
-        uvm_reg       lcr;              // LCR model: DLAB is its bit 7
+        uvm_reg       lcr;
         uvm_reg_map   lcr_map;
-        int           dlab_req = -1;    // DLAB the register needs (0, 1), -1 = none
-        uart_predictor pred;            // told about every backdoor write
+        int           dlab_req = -1;
+        uart_predictor pred;
 
+        // Creates the byte register with its name and width.
         function new (string name = "uart_byte_reg", int unsigned n_bits = 8);
             super.new(name, n_bits, UVM_NO_COVERAGE);
         endfunction:new
 
+        // Creates and configures the field of the register.
         function void build_field (string access, bit volatile, uvm_reg_data_t reset);
             val = uvm_reg_field::type_id::create("val");
             val.configure(this, get_n_bits(), 0, access, volatile, reset, 1, 0, 1);
         endfunction:build_field
 
+        // Writes the DLAB bit of the LCR when the access needs it.
         task set_dlab (uvm_reg_item rw);
             uvm_status_e status;
             uvm_reg_data_t v;
@@ -62,21 +41,21 @@ package uart_ral_pkg;
             end
         endtask:set_dlab
 
-        // A backdoor access lands between clock edges (#1), never in the edge's
-        // race with the DUT flops and the predictor's update of that edge
+        // Waits one time unit so that a backdoor access lands between clock edges.
         virtual task pre_write (uvm_reg_item rw);
             if(rw.path == UVM_BACKDOOR)
                 #1;
             set_dlab(rw);
         endtask:pre_write
 
+        // Sets the DLAB state before a read of a DLAB-sensitive register.
         virtual task pre_read (uvm_reg_item rw);
             if(rw.path == UVM_BACKDOOR)
                 #1;
             set_dlab(rw);
         endtask:pre_read
 
-        // The predictor models APB accesses only: a deposit has to be mirrored into it
+        // Mirrors a backdoor deposit into the predictor, which models APB accesses only.
         virtual task post_write (uvm_reg_item rw);
             if(rw.path == UVM_BACKDOOR)
                 pred.poke(get_name(), 8'(rw.value[0]));
@@ -84,9 +63,7 @@ package uart_ral_pkg;
 
     endclass:uart_byte_reg
 
-    // =========================================================================
-    // uart_reg_block: the UART registers and their two maps
-    // =========================================================================
+    // Used by uart_env_pkg as the register model.
     class uart_reg_block extends uvm_reg_block;
 
         `uvm_object_utils(uart_reg_block)
@@ -94,11 +71,12 @@ package uart_ral_pkg;
         uart_byte_reg thr, rbr, ier, fcr, iir, lcr, mcr, lsr, msr, scr, dll, dlm;
         uvm_reg_map   dlab_map;
 
+        // Creates the register block with its name and no coverage.
         function new (string name = "uart_reg_block");
             super.new(name, UVM_NO_COVERAGE);
         endfunction:new
 
-        // name, width, access, volatile, reset value, DUT register (backdoor), DLAB needed
+        // Creates and configures a byte register from its name, width, access, volatility, reset value and DLAB need.
         function uart_byte_reg make (string name, int unsigned bits, string access, bit volatile,
                                      uvm_reg_data_t reset, string hdl, int dlab);
             uart_byte_reg r;
@@ -113,6 +91,7 @@ package uart_ral_pkg;
             return r;
         endfunction:make
 
+        // Builds the default and DLAB maps with the UART registers.
         virtual function void build ();
             default_map = create_map("default_map", 'h0, 1, UVM_LITTLE_ENDIAN, 1);
             dlab_map = create_map("dlab_map", 'h0, 1, UVM_LITTLE_ENDIAN, 1);

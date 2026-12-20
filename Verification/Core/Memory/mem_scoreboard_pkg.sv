@@ -1,11 +1,4 @@
-// =============================================================================
-// mem_scoreboard_pkg.sv
-// -----------------------------------------------------------------------------
-// Memory stage scoreboard: in-order comparison of monitored and predicted items.
-// The reference model is mem_predictor; mem_item::do_compare picks the fields.
-//
-// All behaviour is inherited from tb_base_pkg::base_scoreboard.
-// =============================================================================
+// Used by mem_env_pkg.
 package mem_scoreboard_pkg;
 
     import uvm_pkg::*;
@@ -13,13 +6,12 @@ package mem_scoreboard_pkg;
     import tb_base_pkg::*;
     import mem_item_pkg::*;
 
-    // =========================================================================
-    // mem_scoreboard: in-order comparator for the Memory stage
-    // =========================================================================
+    // Used by mem_env as the scoreboard type.
     class mem_scoreboard extends base_scoreboard #(mem_item);
 
         `uvm_component_utils(mem_scoreboard)
 
+        // Constructs the memory scoreboard with the given name and parent.
         function new (string name = "mem_scoreboard", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

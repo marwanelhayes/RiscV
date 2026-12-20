@@ -1,10 +1,4 @@
-// =============================================================================
-// mem_monitor_pkg.sv
-// -----------------------------------------------------------------------------
-// Memory stage monitor: samples mem_interface and publishes each mem_item.
-//
-// All behaviour is inherited from tb_base_pkg::base_monitor.
-// =============================================================================
+// Used by mem_agent_pkg.
 package mem_monitor_pkg;
 
     import uvm_pkg::*;
@@ -12,13 +6,12 @@ package mem_monitor_pkg;
     import tb_base_pkg::*;
     import mem_item_pkg::*;
 
-    // =========================================================================
-    // mem_monitor: sample the Memory stage and publish a copy of each item
-    // =========================================================================
+    // Used by mem_agent as the monitor type.
     class mem_monitor extends base_monitor #(mem_item, virtual mem_interface);
 
         `uvm_component_utils(mem_monitor)
 
+        // Constructs the memory monitor with the given name and parent.
         function new (string name = "mem_monitor", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

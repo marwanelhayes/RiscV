@@ -1,14 +1,4 @@
-// =============================================================================
-// fetch_test_pkg.sv
-// -----------------------------------------------------------------------------
-// Fetch stage test: active fetch_env driven by fetch_seq.
-//
-// Configuration, environment, main sequence and objection handling come from
-// tb_base_pkg::block_test.
-//
-// Before the main sequence the instruction memory is checked against the
-// program image.
-// =============================================================================
+// Used by fetch_top.
 package fetch_test_pkg;
 
     import uvm_pkg::*;
@@ -18,17 +8,17 @@ package fetch_test_pkg;
     import fetch_seq_pkg::*;
     import fetch_config_pkg::*;
 
-    // =========================================================================
-    // fetch_test: stand-alone Fetch stage test
-    // =========================================================================
+    // Used by fetch_top.
     class fetch_test extends block_test #(fetch_config, fetch_env, fetch_seq, virtual fetch_interface);
 
         `uvm_component_utils(fetch_test)
 
+        // Constructs the fetch_test component with its name and parent.
         function new (string name = "fetch_test", uvm_component parent = null);
             super.new(name,parent);
         endfunction:new
 
+        // Checks the program image in memory before the main phase.
         virtual task pre_main ();
             env.mem_checker.check_image();
         endtask:pre_main

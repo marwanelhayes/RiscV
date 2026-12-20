@@ -1,75 +1,48 @@
-// =============================================================================
-// uart_16550.sv
-// -----------------------------------------------------------------------------
-// 16550-compatible console UART (subset) behind an APB4 slave port. Register
-// set as used by Linux serial_reg.h / 8250_of.c and OpenSBI (ns16550a), see
-// the 16550 datasheet.
-//
-// reg-shift = 0: byte register n (offset n, 0..7) sits in byte lane n%4 of
-// PRData / PWData, word n/4 = PAddr[2]. A write stores every register whose
-// lane is strobed in PStrb. A read returns the whole word; the read side
-// effect (RBR pop, IIR read) belongs to the register PAddr[2:0] only.
-// Offsets >= 8 read 0, writes are ignored. TX is instantaneous: a THR write
-// emits TxByte / TxValid (one cycle). RX bytes come from the bench on
-// RxByte / RxValid.
-//
-// Responsibilities:
-//   - RBR/THR, IER, IIR/FCR, LCR, MCR, LSR, MSR, SCR, DLL/DLM (DLAB)
-//   - RX FIFO of RX_DEPTH bytes, DR = FIFO not empty
-//   - THRE interrupt: ThrePending set by a THR write and by IER.ETBEI 0->1,
-//     cleared by an IIR read that reports THRE (no interrupt storm)
-//   - Irq = (IER.ERBFI & DR) | (IER.ETBEI & ThrePending) -> PLIC source 10
-//
-// ponytail: an RX byte that arrives with the FIFO full is dropped (no overrun
-// flag, LSR.OE does not exist); add OE and a drop counter if software needs it.
-// =============================================================================
 import shared_pkg::*;
 
+// Instantiated in riscv_soc as Uart and in uart_top as DUT.
 module uart_16550
 #(
-    parameter int OFF_W    = 8,   // 256 B window
+    parameter int OFF_W    = 8,
     parameter int RX_DEPTH = 16
 )
 (
-    // ─── Clock and reset ──────────────────────────────────────────────────────
     input  logic                clk,
-    input  logic                rst,            // active low, asynchronous
+    input  logic                rst,
 
-    // ─── APB4 slave port ──────────────────────────────────────────────────────
     input  logic                PSel,
     input  logic                PEnable,
     input  logic                PWrite,
-    input  logic [OFF_W-1:0]    PAddr,          // offset inside the device
+    input  logic [OFF_W-1:0]    PAddr,
     input  logic [31:0]         PWData,
     input  logic [3:0]          PStrb,
     output logic [31:0]         PRData,
-    output logic                PReady,         // always 1 (no wait states)
-    output logic                PSlvErr,        // always 0
+    output logic                PReady,
+    output logic                PSlvErr,
 
-    // ─── Console ──────────────────────────────────────────────────────────────
-    output logic [7:0]          TxByte,         // byte of the last THR write
-    output logic                TxValid,        // one cycle per THR write
-    input  logic [7:0]          RxByte,         // from the bench (keyboard script)
+    output logic [7:0]          TxByte,
+    output logic                TxValid,
+    input  logic [7:0]          RxByte,
     input  logic                RxValid,
-    output logic                Irq             // PLIC source
+    output logic                Irq
 );
 
     localparam int                PTR_W     = $clog2(RX_DEPTH);
     localparam int                CNT_W     = $clog2(RX_DEPTH) + 1;
     localparam logic [CNT_W-1:0]  FULL      = CNT_W'(RX_DEPTH);
 
-    localparam logic [7:0]        MSR_VALUE = 8'hB0;           // CTS, DSR, DCD set
+    localparam logic [7:0]        MSR_VALUE = 8'hB0;
 
+    // Ties the APB ready high and the slave error low.
     always_comb
     begin
         PReady  = 1'b1;
         PSlvErr = 1'b0;
     end
 
-    // ─── State ────────────────────────────────────────────────────────────────
-    logic [3:0]         Ier;                    // 3 EDSSI, 2 ELSI, 1 ETBEI, 0 ERBFI
-    logic               FifoEn;                 // FCR bit 0
-    logic [7:0]         Lcr;                    // bit 7 = DLAB
+    logic [3:0]         Ier;
+    logic               FifoEn;
+    logic [7:0]         Lcr;
     logic [7:0]         Mcr;
     logic [7:0]         Scr;
     logic [7:0]         Dll;
@@ -80,12 +53,12 @@ module uart_16550
     logic [PTR_W-1:0]   WrPtr;
     logic [7:0]         RxMem [RX_DEPTH];
 
-    // ─── Named fields ─────────────────────────────────────────────────────────
     logic Dlab;
     logic IerErbfi;
     logic IerEtbei;
     logic Dr;
 
+    // Decodes the divisor latch access bit, the interrupt enables and the data-ready flag from the registers.
     always_comb
     begin
         Dlab     = Lcr[7];
@@ -94,13 +67,13 @@ module uart_16550
         Dr       = (RxCount != '0);
     end
 
-    // ─── Access decode ────────────────────────────────────────────────────────
-    logic       Access;                         // APB access cycle
-    logic       InWin;                          // offset 0..7
-    logic       WordSel;                        // 0: registers 0..3, 1: registers 4..7
-    logic [2:0] RegSel;                         // register of a read (side effects)
-    logic [OFF_W-4:0] AddrHigh;                 // PAddr bits above the 8-byte register window
+    logic       Access;
+    logic       InWin;
+    logic       WordSel;
+    logic [2:0] RegSel;
+    logic [OFF_W-4:0] AddrHigh;
 
+    // Decodes the APB address into window, word select and register select.
     always_comb
     begin
         AddrHigh = PAddr[OFF_W-1:3];
@@ -110,10 +83,10 @@ module uart_16550
         RegSel   = PAddr[2:0];
     end
 
-    // Register n is written from lane n%4 of word n/4 when PStrb[n%4] is set
     logic [7:0]       WrEn;
-    logic [3:0][7:0]  WrByte;                   // lane bytes of PWData
+    logic [3:0][7:0]  WrByte;
 
+    // Expands the APB byte strobes into per-register write enables and write bytes.
     always_comb
     begin
         WrEn   = '0;
@@ -129,6 +102,7 @@ module uart_16550
     logic [3:0] NewIer;
     logic       NewFifoEn;
 
+    // Takes the next transmit-empty interrupt enable, interrupt enable and FIFO enable from the written bytes.
     always_comb
     begin
         NewIerEtbei = WrByte[1][1];
@@ -136,7 +110,6 @@ module uart_16550
         NewFifoEn   = WrByte[2][0];
     end
 
-    // ─── Read side ────────────────────────────────────────────────────────────
     logic [7:0] RbrData;
     logic [7:0] Iir;
     logic [7:0] Lsr;
@@ -146,6 +119,7 @@ module uart_16550
 
     logic [3:0] IirId;
 
+    // Derives the receive and transmit interrupts, the interrupt identification, the line status and the modem status.
     always_comb
     begin
         RxIntr   = IerErbfi && Dr;
@@ -156,7 +130,6 @@ module uart_16550
             RbrData = RxMem[RdPtr];
         else
             RbrData = 8'h00;
-        // IIR: ID 0x04 RX data > 0x02 THR empty > 0x01 none; [7:6] = 11 with FIFOs on
         if (RxIntr)
             IirId = 4'h4;
         else if (ThreIntr)
@@ -164,13 +137,13 @@ module uart_16550
         else
             IirId = 4'h1;
         Iir = {FifoEn, FifoEn, 2'b00, IirId};
-        // LSR = {0, TEMT, THRE, 0000, DR}; TX is instantaneous so TEMT = THRE = 1
         Lsr = {1'b0, 1'b1, 1'b1, 4'b0000, Dr};
         Msr = MSR_VALUE;
     end
 
     logic [7:0][7:0] RegRd;
 
+    // Assembles the register read values and the APB read data of the selected word.
     always_comb
     begin
         if (Dlab)
@@ -199,7 +172,6 @@ module uart_16550
         end
     end
 
-    // ─── Events ───────────────────────────────────────────────────────────────
     logic RdAccess;
     logic RxPop;
     logic RxPush;
@@ -207,16 +179,18 @@ module uart_16550
     logic IerWrite;
     logic ClrThre;
 
+    // Decodes the read and write accesses into receive pop, receive push, transmit write and interrupt enable write strobes.
     always_comb
     begin
         RdAccess = Access && !PWrite && InWin;
         RxPop    = RdAccess && (RegSel == 3'd0) && !Dlab && Dr;
-        RxPush   = RxValid && (RxCount != FULL);      // full: byte dropped
+        RxPush   = RxValid && (RxCount != FULL);
         ThrWrite = WrEn[0] && !Dlab;
         IerWrite = WrEn[1] && !Dlab;
         ClrThre  = RdAccess && (RegSel == 3'd2) && !RxIntr && ThreIntr;
     end
 
+    // Returns the receive FIFO pointer incremented with wrap at RX_DEPTH.
     function automatic logic [PTR_W-1:0] next_ptr (input logic [PTR_W-1:0] Ptr);
         if (Ptr == PTR_W'(RX_DEPTH - 1))
             return '0;
@@ -224,7 +198,7 @@ module uart_16550
             return Ptr + 1'b1;
     endfunction
 
-    // ─── Control state (reset) ────────────────────────────────────────────────
+    // Registers the control state: divisor, line control, interrupt enables, FIFO pointers, counts and the transmit flags.
     always_ff @(posedge clk or negedge rst)
     begin
         if (!rst)
@@ -273,7 +247,6 @@ module uart_16550
             begin
                 Scr <= WrByte[3];
             end
-            // THRE interrupt: set by a THR write or ETBEI 0 -> 1, cleared by an IIR read reporting it
             if (ThrWrite || (IerWrite && NewIerEtbei && !IerEtbei))
             begin
                 ThrePending <= 1'b1;
@@ -301,7 +274,7 @@ module uart_16550
         end
     end
 
-    // ─── Payload (no reset: read only behind RxCount / TxValid) ───────────────
+    // Writes a received byte into the receive FIFO memory without reset, read only behind RxCount.
     always_ff @(posedge clk)
     begin
         if (RxPush)
@@ -310,6 +283,7 @@ module uart_16550
         end
     end
 
+    // Latches the transmit byte on a write to the transmit holding register without reset, read only behind TxValid.
     always_ff @(posedge clk)
     begin
         if (ThrWrite)
@@ -318,9 +292,9 @@ module uart_16550
         end
     end
 
-    // Registers 5, 6 are read only; FCR bits 7:1 are accepted and not stored
     logic unused_bits;
 
+    // Consumes the write bytes that the register file ignores.
     always_comb
     begin
         unused_bits = ^{WrEn[6:5], WrByte[2][7:1]};

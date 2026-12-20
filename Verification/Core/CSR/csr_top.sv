@@ -1,8 +1,4 @@
-// =============================================================================
-// csr_top.sv
-// -----------------------------------------------------------------------------
-// CSR top-level testbench module for UVM verification.
-// =============================================================================
+// Used by the CSR simulation flow as the top-level module.
 module csr_top;
 
     import uvm_pkg::*;
@@ -15,7 +11,7 @@ module csr_top;
 
     csr_interface intf (clk);
 
-    csr_file #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(FINAL_ADDR_WIDTH),
+    csr_file #(.DATA_WIDTH(FINAL_DATA_WIDTH),
         .PMP_COUNT(PMP_ENTRIES), .PMPADDR_W(PMP_ADDR_W), .ASID_W(MMU_ASID_W), .PPN_W(MMU_PPN_W)) DUT
     (
         .clk(intf.clk),
@@ -52,6 +48,7 @@ module csr_top;
         .DataMode(intf.DataMode),
         .PmpCfg(),
         .PmpAddr(),
+        .PmpNapotMask(),
         .SatpMode(intf.SatpMode),
         .SatpAsid(intf.SatpAsid),
         .SatpPpn(intf.SatpPpn),
@@ -64,9 +61,9 @@ module csr_top;
         .FsOff(intf.FsOff)
     );
 
-    // Timing assertions (Verification/Core/<unit>/<unit>_sva.sv)
     bind csr_file csr_sva CsrSva (.*);
 
+    // Generates the simulation clock.
     initial
     begin
         clk = 0;
@@ -76,6 +73,7 @@ module csr_top;
         end
     end
 
+    // Selects the test name, publishes the interface, and starts the UVM run.
     initial
     begin
         string test_name;

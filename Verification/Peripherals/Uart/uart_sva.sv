@@ -1,21 +1,7 @@
-// =============================================================================
-// uart_sva.sv
-// -----------------------------------------------------------------------------
-// UART assertions, bound by module type (uart_top):
-//   bind uart_16550 uart_sva #(.OFF_W(OFF_W), .RX_DEPTH(RX_DEPTH)) UartSva (.*);
-// Bus rules are read from the pins; the
-// FIFO count and the interrupt state are the DUT's registers.
-//   a_dr            LSR.DR == (FIFO count != 0), constant LSR bits
-//   a_tx_once       TxValid exactly one cycle after each THR write, never otherwise
-//   a_iir_id        IIR value (ID, FIFO-enable bits) from IER, FIFO count, ThrePending
-//   a_iir_prio      RX data beats THR empty when both are pending
-//   a_thre_clear    an IIR read that reports THRE clears ThrePending
-//   a_irq           Irq = (ERBFI & DR) | (ETBEI & ThrePending), every cycle
-//   a_fifo_count    count moves by push (not when full) minus pop (RBR read, DLAB 0)
-// =============================================================================
 import uvm_pkg::*;
 import shared_pkg::*;
 
+// Used by uart_top via bind uart_16550.
 module uart_sva #(
     parameter int OFF_W    = 8,
     parameter int RX_DEPTH = UART_RX_DEPTH,
@@ -46,40 +32,56 @@ module uart_sva #(
 
     default clocking @(posedge clk);
     endclocking
-    default disable iff ($sampled(rst) !== 1'b1);   // reset as the flops saw it at this edge
+    default disable iff ($sampled(rst) !== 1'b1);
 
-    // LSR (register 5, lane 1 of word 1) = {0, TEMT, THRE, 0000, DR}
+    // Checks that a read of the LSR returns the fixed TEMT and THRE bits and the DR bit.
     a_dr: assert property (ReadLsr |-> PRData[15:8] == {1'b0, 1'b1, 1'b1, 4'b0000, (RxCount != '0)})
         else uvm_report_error("SVA_UART", "LSR is not {0,TEMT,THRE,0000,DR} with DR = FIFO not empty");
+    // Covers an LSR read with the DR bit set or cleared.
     a_dr_cover: cover property (ReadLsr |-> PRData[15:8] == {1'b0, 1'b1, 1'b1, 4'b0000, (RxCount != '0)});
 
+    // Checks that TxValid pulses once for each THR write.
     a_tx_once: assert property (1'b1 |=> TxValid == $past(ThrWrite))
         else uvm_report_error("SVA_UART", "TxValid is not one pulse per THR write");
+    // Covers a THR write followed by a single TX valid pulse.
     a_tx_once_cover: cover property (ThrWrite |=> TxValid ##1 !TxValid);
 
-    // IIR (register 2, lane 2 of word 0): ID in [3:0], FIFO-enable in [7:6]
+    // Checks that a read of the IIR returns the identification and FIFO-enable bits.
     a_iir_id: assert property (ReadIir |-> PRData[23:16] == {FifoEn, FifoEn, 2'b00, IirId})
         else uvm_report_error("SVA_UART", "IIR value wrong for the IER / FIFO / ThrePending state");
+    // Covers an IIR read with the identification and FIFO-enable bits.
     a_iir_id_cover: cover property (ReadIir |-> PRData[23:16] == {FifoEn, FifoEn, 2'b00, IirId});
 
+    // Checks that the IIR reports RX data ahead of THRE when both are pending.
     a_iir_prio: assert property (ReadIir && RxIntr && ThreIntr |-> PRData[19:16] == 4'h4)
         else uvm_report_error("SVA_UART", "IIR reports THRE while RX data is pending");
+    // Covers an IIR read with both RX data and THRE pending.
     a_iir_prio_cover: cover property (ReadIir && RxIntr && ThreIntr |-> PRData[19:16] == 4'h4);
 
+    // Checks that reading the IIR with THRE as the source clears the THRE pending bit.
     a_thre_clear: assert property (ReadIir && !RxIntr && ThreIntr |=> !ThrePending)
         else uvm_report_error("SVA_UART", "IIR read reporting THRE did not clear ThrePending");
+    // Covers an IIR read that clears the THRE pending bit.
     a_thre_clear_cover: cover property (ReadIir && !RxIntr && ThreIntr |=> !ThrePending);
 
+    // Checks that Irq equals the RX data interrupt or the THRE interrupt.
     a_irq: assert property (Irq == (RxIntr || ThreIntr))
         else uvm_report_error("SVA_UART", "Irq differs from (ERBFI & DR) | (ETBEI & ThrePending)");
+    // Covers a cycle with Irq asserted or deasserted.
     a_irq_cover: cover property (Irq == (RxIntr || ThreIntr));
 
+    // Checks that the RX FIFO count changes by the push and pop of the cycle.
     a_fifo_count: assert property (1'b1 |=> RxCount == $past(RxCount) + CNT_W'($past(RxPush)) - CNT_W'($past(RbrPop)))
         else uvm_report_error("SVA_UART", "RX FIFO count is not old + push - pop");
+    // Covers an RX FIFO count update.
     a_fifo_count_cover: cover property (1'b1 |=> RxCount == $past(RxCount) + CNT_W'($past(RxPush)) - CNT_W'($past(RbrPop)));
 
+    // Covers a received byte arriving with the RX FIFO full.
     c_rx_dropped: cover property (RxValid && RxCount == CNT_W'(RX_DEPTH) && !RbrPop);
+    // Covers an RX push and an RBR pop in the same cycle.
     c_push_and_pop: cover property (RxPush && RbrPop);
+    // Covers an IIR read with RX data and THRE both pending.
     c_thre_rx_both: cover property (ReadIir && RxIntr && ThreIntr);
+    // Covers a cycle with Irq high.
     c_irq_high: cover property (Irq);
 endmodule

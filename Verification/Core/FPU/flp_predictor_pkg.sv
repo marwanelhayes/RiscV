@@ -1,22 +1,4 @@
-// =============================================================================
-// flp_predictor_pkg.sv
-// -----------------------------------------------------------------------------
-// Reference model (predictor) for the FPU.
-//
-// Implements the emit-before-update sequential reference pattern so its output
-// transaction is published in lockstep with the registered DUT outputs the
-// monitor sampled this cycle. The transaction received from the monitor is
-// already aligned to the FPU's done pulse (intf2mon waits for done), so for
-// each incoming item the predictor:
-//   1. Emits the previously-computed shadow values that match the current
-//      registered DUT outputs.
-//   2. Recomputes the reference and updates the shadow for the next cycle.
-//
-// Result, IntResult and Fflags all come from flp_ref_pkg::flp_ref_compute
-// (exact wide-integer model written from Unpriv F), the same model the ISS
-// uses. Result is the FPR result and IntResult the GPR result (truncated to
-// XLEN); the item compares only the one the operation writes.
-// =============================================================================
+// Used by flp_env_pkg.
 package flp_predictor_pkg;
 
     import uvm_pkg::*;
@@ -26,59 +8,99 @@ package flp_predictor_pkg;
     import flp_item_pkg::*;
     import flp_ref_pkg::*;
 
-    // =========================================================================
-    // flp_predictor: expected Result / IntResult / Fflags of every completed operation
-    // =========================================================================
+    // Used by flp_env_pkg.
     class flp_predictor extends base_predictor #(flp_item);
 
         `uvm_component_utils(flp_predictor)
 
+        // Constructs the flp_predictor component with its name and parent.
         function new (string name = "flp_predictor", uvm_component parent = null);
             super.new(name,parent);
         endfunction:new
 
         flp_item exp, exp_clone;
 
-        // ── Shadow registers (emit-before-update) ────────────────────────────
-        logic [FINAL_FLP_WIDTH-1:0]      q_Result;
+        logic [FLEN-1:0]      q_Result;
         logic [FINAL_DATA_WIDTH-1:0]     q_IntResult;
         fflags_t                         q_Fflags;
 
+        // Creates the expected item and resets the shadow state.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             exp = flp_item::type_id::create("exp");
             reset_shadow();
         endfunction:build_phase
 
+        // Resets the shadow state on reset.
         virtual task reset_phase (uvm_phase phase);
             super.reset_phase(phase);
             reset_shadow();
         endtask:reset_phase
 
+        // Clears the shadow result, integer result and flags registers.
         function void reset_shadow();
             q_Result    = '0;
             q_IntResult = '0;
             q_Fflags    = '0;
         endfunction:reset_shadow
 
-        // ── Reference (shared with the full-core ISS) ────────────────────────
+        // Computes the expected result, integer result and flags for the operation using the shared reference model.
         function automatic void compute(
             input  flp_item t,
-            output logic [FINAL_FLP_WIDTH-1:0]      n_Result,
+            output logic [FLEN-1:0]                 n_Result,
             output logic [FINAL_DATA_WIDTH-1:0]     n_IntResult,
             output fflags_t                         n_Fflags
         );
-            logic [63:0] ires;
+            logic [63:0] a, b, c, res, ires;
+            fflags_t     ff;
             round_mode_t rm;
-            rm = t.round_mode;   // DYN is resolved to RNE by the model (frm is not an input of the unit)
-            flp_ref_compute(t.operation, rm, t.InA, t.InB, t.InC, 64'(t.IntA),
-                            n_Fflags, n_Result, ires);
+            flp_t        sf;
+            rm = t.round_mode;
+            if(rm == DYN)
+                rm = RNE;
+            sf  = src_fmt(t.operation, t.Fmt);
+            a   = t.InA;
+            b   = t.InB;
+            c   = t.InC;
+            if(sf == SINGLE)
+            begin
+                if(t.operation == FMV_X_S)
+                    a = 64'(t.InA[31:0]);
+                else
+                    a = 64'(nan_unbox(t.InA));
+            end
+            if(t.Fmt == SINGLE)
+            begin
+                b = 64'(nan_unbox(t.InB));
+                c = 64'(nan_unbox(t.InC));
+            end
+            res  = '0;
+            ires = '0;
+            // Dispatches the operation to its reference implementation.
+            case(t.operation)
+                FCVT_S_D:
+                begin
+                    res = fcvt_s_d(a, rm, ff);
+                end
+                FCVT_D_S:
+                begin
+                    res = fcvt_d_s(a, rm, ff);
+                end
+                default:
+                begin
+                    flp_ref_compute_fmt(t.Fmt, t.operation, rm, a, b, c, 64'(t.IntA), ff, res, ires);
+                end
+            endcase
+            if(t.Fmt == SINGLE && !is_int_op(t.operation))
+                res = nan_box(res[31:0]);
+            n_Result    = res;
             n_IntResult = ires[FINAL_DATA_WIDTH-1:0];
+            n_Fflags    = ff;
         endfunction:compute
 
-        // ── Emit-before-update reference model ───────────────────────────────
+        // Emits the expected item for t and then updates the reference model.
         virtual function void write (flp_item t);
-            logic [FINAL_FLP_WIDTH-1:0]      n_Result;
+            logic [FLEN-1:0]      n_Result;
             logic [FINAL_DATA_WIDTH-1:0]     n_IntResult;
             fflags_t                         n_Fflags;
 

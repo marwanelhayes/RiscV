@@ -1,23 +1,16 @@
-// =============================================================================
-// tlb_config_pkg.sv
-// -----------------------------------------------------------------------------
-// TLB environment configuration: agent mode and virtual interface.
-//
-// All behaviour is inherited from tb_base_pkg::base_config.
-// =============================================================================
+// Used by tlb_agent_pkg and tlb_env_pkg and tlb_test_pkg.
 package tlb_config_pkg;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
     import tb_base_pkg::*;
 
-    // =========================================================================
-    // tlb_config: agent mode and tlb_interface handle
-    // =========================================================================
+    // Used by tlb_agent_pkg and tlb_env_pkg and tlb_test_pkg.
     class tlb_config extends base_config #(virtual tlb_interface);
 
         `uvm_object_utils(tlb_config)
 
+        // Constructs the tlb_config object and passes its name to the base class.
         function new (string name = "tlb_config");
             super.new(name);
         endfunction:new

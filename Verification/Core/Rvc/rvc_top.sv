@@ -1,16 +1,10 @@
-// =============================================================================
-// rvc_top.sv
-// -----------------------------------------------------------------------------
-// Exhaustive self-checking top for c_expander: all 49152 parcels with
-// Parcel[1:0] != 2'b11 at the compile-time XLEN, DUT versus rvc_ref_pkg.
-// Every RVC listing row (Unpriv §27.8, Figures 3-5) must be hit at least once.
-// =============================================================================
 `ifndef XLEN
     `define XLEN 32
 `endif
 
 `include "uvm_macros.svh"
 
+// Used by the simulator as the top-level testbench.
 module rvc_top;
 
     import uvm_pkg::*;
@@ -34,6 +28,7 @@ module rvc_top;
     rvc_row_e Row;
     rvc_row_e Rr;
 
+    // Expands every 16-bit compressed parcel and counts the rows hit and the mismatches.
     initial
     begin
         Mismatches = 0;

@@ -1,28 +1,17 @@
-// =============================================================================
-// axi_sparse_ram.sv
-// -----------------------------------------------------------------------------
-// Verification-only AXI4 slave with a sparse byte-addressed memory (associative
-// array), so a 32-bit address space needs no allocation. Same ports and timing
-// as Design/Models/risc_data_memory.sv: INCR and FIXED bursts, byte strobes,
-// OKAY on every response, one transaction per direction at a time. Locations
-// never written read 0. A read returns the whole aligned bus word at the
-// beat address, whatever the beat size, like risc_data_memory.
-//
-// Reused by the SoC bench as the DRAM behind the decoder.
-// =============================================================================
 import shared_pkg::*;
 
+// Instantiated in bus_top as Dram and in soc_top as Dram.
 module axi_sparse_ram
 #(
     parameter int DATA_WIDTH = 32,
     parameter int ADDR_WIDTH = 32,
-    parameter int AXI_SIZE   = 4
+    parameter int AXI_SIZE   = 4,
+    parameter bit KEYED_ERR  = 1'b0
 )
 (
     input  logic                  clk,
     input  logic                  rst,
 
-    // AXI4 slave write address channel
     input  logic [ADDR_WIDTH-1:0] MAWAddr,
     input  logic [7:0]            MAWLen,
     input  logic [AXI_SIZE-1:0]   MAWSize,
@@ -30,19 +19,16 @@ module axi_sparse_ram
     input  logic                  MAWValid,
     output logic                  MAWReady,
 
-    // AXI4 slave write data channel
     input  logic [DATA_WIDTH-1:0] MWData,
     input  logic [(DATA_WIDTH/8)-1:0] MWStrb,
     input  logic                  MWLast,
     input  logic                  MWValid,
     output logic                  MWReady,
 
-    // AXI4 slave write response channel
     input  logic                  MBReady,
     output axi_resp_t             MBResp,
     output logic                  MBValid,
 
-    // AXI4 slave read address channel
     input  logic [ADDR_WIDTH-1:0] MARAddr,
     input  logic [7:0]            MARLen,
     input  logic [AXI_SIZE-1:0]   MARSize,
@@ -50,7 +36,6 @@ module axi_sparse_ram
     input  logic                  MARValid,
     output logic                  MARReady,
 
-    // AXI4 slave read data channel
     input  logic                  MRReady,
     output logic [DATA_WIDTH-1:0] MRRData,
     output axi_resp_t             MRRResp,
@@ -67,15 +52,39 @@ module axi_sparse_ram
     logic [7:0]            rlen, rcnt;
     logic                  read_active, write_active;
 
+    bit [DATA_WIDTH-1:0]   dense [];
+    logic [ADDR_WIDTH-1:0] dense_base;
+
+    // Allocates the dense backing store for a window of words at the given base.
+    function void alloc_dense (input logic [ADDR_WIDTH-1:0] base, input int words);
+        dense_base = base;
+        dense      = new[words];
+    endfunction:alloc_dense
+
+    // Returns the word index of the aligned bus word inside the dense window, or -1 outside it.
+    function automatic int dense_index (input logic [ADDR_WIDTH-1:0] base);
+        logic [ADDR_WIDTH-1:0] off;
+        off = base - dense_base;
+        if (dense.size() != 0 && base >= dense_base && (off / ADDR_WIDTH'(BYTES)) < ADDR_WIDTH'(dense.size()))
+            return int'(off / ADDR_WIDTH'(BYTES));
+        return -1;
+    endfunction:dense_index
+
+    // Returns the stored word at an address from the dense or sparse store.
     function automatic logic [DATA_WIDTH-1:0] read_word (input logic [ADDR_WIDTH-1:0] addr);
         logic [ADDR_WIDTH-1:0] base;
+        int                    w;
         base = addr & ~ADDR_WIDTH'(BYTES - 1);
+        w = dense_index(base);
+        if (w >= 0)
+            return dense[w];
         for (int i = 0; i < BYTES; i++)
         begin
             read_word[8*i +: 8] = mem.exists(base + ADDR_WIDTH'(i)) ? mem[base + ADDR_WIDTH'(i)] : 8'h00;
         end
     endfunction:read_word
 
+    // Returns the address of the next beat of a burst.
     function automatic logic [ADDR_WIDTH-1:0] next_addr (input logic [ADDR_WIDTH-1:0] addr,
                                                           input logic [AXI_SIZE-1:0] size, input axi_burst_t burst);
         next_addr = (burst == FIXED) ? addr : addr + (ADDR_WIDTH'(1) << size);
@@ -84,9 +93,29 @@ module axi_sparse_ram
     assign MARReady = !read_active;
     assign MAWReady = !write_active && !MBValid;
     assign MWReady  = write_active;
-    assign MBResp   = AXI_OKAY;
-    assign MRRResp  = AXI_OKAY;
 
+    axi_resp_t  werr = AXI_OKAY;
+
+    // Returns the error response keyed by bits 11:4 of the address when keyed errors are enabled.
+    function automatic axi_resp_t key_resp (input logic [ADDR_WIDTH-1:0] addr);
+        key_resp = AXI_OKAY;
+        if (KEYED_ERR)
+        begin
+            if (addr[11:4] == 8'hEE)
+                key_resp = AXI_SLVERR;
+            else if (addr[11:4] == 8'hDD)
+                key_resp = AXI_DECERR;
+        end
+    endfunction:key_resp
+
+    // Drives the write response and the keyed read response.
+    always_comb
+    begin
+        MBResp  = werr;
+        MRRResp = key_resp(raddr);
+    end
+
+    // Runs the read and write burst state machines with reset.
     always @(posedge clk or negedge rst)
     begin
         if (!rst)
@@ -105,6 +134,7 @@ module axi_sparse_ram
             wsize <= '0;
             rburst <= FIXED;
             wburst <= FIXED;
+            werr   <= AXI_OKAY;
         end
         else
         begin
@@ -140,6 +170,7 @@ module axi_sparse_ram
             if (MAWValid && MAWReady)
             begin
                 write_active <= 1'b1;
+                werr   <= AXI_OKAY;
                 waddr  <= MAWAddr;
                 wsize  <= MAWSize;
                 wburst <= MAWBurst;
@@ -148,9 +179,16 @@ module axi_sparse_ram
             begin
                 for (int i = 0; i < BYTES; i++)
                 begin
-                    if (MWStrb[i])
-                        mem[(waddr & ~ADDR_WIDTH'(BYTES - 1)) + ADDR_WIDTH'(i)] = MWData[8*i +: 8];
+                    if (MWStrb[i] && key_resp(waddr) == AXI_OKAY)
+                    begin
+                        if (dense_index(waddr & ~ADDR_WIDTH'(BYTES - 1)) >= 0)
+                            dense[dense_index(waddr & ~ADDR_WIDTH'(BYTES - 1))][8*i +: 8] = MWData[8*i +: 8];
+                        else
+                            mem[(waddr & ~ADDR_WIDTH'(BYTES - 1)) + ADDR_WIDTH'(i)] = MWData[8*i +: 8];
+                    end
                 end
+                if (key_resp(waddr) == AXI_DECERR || (key_resp(waddr) == AXI_SLVERR && werr == AXI_OKAY))
+                    werr <= key_resp(waddr);
                 waddr <= next_addr(waddr, wsize, wburst);
                 if (MWLast)
                 begin
@@ -163,7 +201,6 @@ module axi_sparse_ram
         end
     end
 
-    // The burst length is carried by WLAST; AWLEN is checked by AXI_Assertions
     logic unused_len;
     assign unused_len = ^MAWLen;
 

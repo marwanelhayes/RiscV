@@ -1,24 +1,23 @@
-// =============================================================================
-// fetch_reg_block_pkg.sv
-// -----------------------------------------------------------------------------
-// UVM RAL model of the instruction memory used by fetch_top (backdoor only).
-// =============================================================================
+// Used by fetch_mem_checker_pkg and fetch_env_pkg.
 package fetch_reg_block_pkg;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
     import shared_pkg::*;
 
+    // Used by fetch_mem_checker_pkg and fetch_env_pkg.
     class fetch_reg_block extends uvm_reg_block;
         `uvm_object_utils(fetch_reg_block)
 
-        localparam int DEPTH = 2**(FINAL_ADDR_WIDTH-$clog2(FINAL_DATA_WIDTH/8));   // DATA_WIDTH words
+        localparam int DEPTH = 2**(FINAL_ADDR_WIDTH-$clog2(FINAL_DATA_WIDTH/8));
         uvm_mem instruction_memory;
 
+        // Constructs the fetch_reg_block object with its name.
         function new(string name = "fetch_reg_block");
             super.new(name, UVM_NO_COVERAGE);
         endfunction
 
+        // Builds the register block with its default map and the instruction memory.
         virtual function void build();
             configure(null);
             default_map = create_map("default_map", 0, FINAL_DATA_WIDTH/8,

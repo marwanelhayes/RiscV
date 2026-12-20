@@ -1,10 +1,4 @@
-// =============================================================================
-// decode_monitor_pkg.sv
-// -----------------------------------------------------------------------------
-// Decode stage monitor: samples decode_interface and publishes each decode_item.
-//
-// All behaviour is inherited from tb_base_pkg::base_monitor.
-// =============================================================================
+// Used by decode_agent_pkg.
 package decode_monitor_pkg;
 
     import uvm_pkg::*;
@@ -12,13 +6,12 @@ package decode_monitor_pkg;
     import tb_base_pkg::*;
     import decode_item_pkg::*;
 
-    // =========================================================================
-    // decode_monitor: sample the Decode stage and publish a copy of each item
-    // =========================================================================
+    // Used by decode_agent_pkg.
     class decode_monitor extends base_monitor #(decode_item, virtual decode_interface);
 
         `uvm_component_utils(decode_monitor)
 
+        // Constructs the decode_monitor component with its name and parent.
         function new (string name = "decode_monitor", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

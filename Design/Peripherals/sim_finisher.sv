@@ -1,48 +1,33 @@
-// =============================================================================
-// sim_finisher.sv
-// -----------------------------------------------------------------------------
-// Test finisher (QEMU sifive_test / sifive,test0) behind an APB4 slave port.
-// A full 32-bit write at offset 0 ends the simulation:
-//   low 16 bits 0x5555 -> SimFinish pulse, SimPass
-//   low 16 bits 0x3333 -> SimFinish pulse, !SimPass, SimCode = PWData[31:16]
-//   any other value, offset or partial write is ignored. Reads return 0.
-// SimPass / SimCode hold their value after the pulse (0 / 0 on a pass).
-// The bench stops on SimFinish; the pins stay unused on an FPGA.
-//
-// Responsibilities:
-//   - decode the finisher write, pulse SimFinish for one cycle
-// =============================================================================
 import shared_pkg::*;
 
+// Instantiated in riscv_soc as Finisher.
 module sim_finisher
 #(
-    parameter int OFF_W = 12                    // 4 KiB window
+    parameter int OFF_W = 12
 )
 (
-    // ─── Clock and reset ──────────────────────────────────────────────────────
     input  logic                clk,
-    input  logic                rst,            // active low, asynchronous
+    input  logic                rst,
 
-    // ─── APB4 slave port ──────────────────────────────────────────────────────
     input  logic                PSel,
     input  logic                PEnable,
     input  logic                PWrite,
-    input  logic [OFF_W-1:0]    PAddr,          // offset inside the device
+    input  logic [OFF_W-1:0]    PAddr,
     input  logic [31:0]         PWData,
     input  logic [3:0]          PStrb,
     output logic [31:0]         PRData,
-    output logic                PReady,         // always 1 (no wait states)
-    output logic                PSlvErr,        // always 0
+    output logic                PReady,
+    output logic                PSlvErr,
 
-    // ─── Bench ────────────────────────────────────────────────────────────────
-    output logic                SimFinish,      // one-cycle pulse
+    output logic                SimFinish,
     output logic                SimPass,
-    output logic [15:0]         SimCode         // exit code of a failing run
+    output logic [15:0]         SimCode
 );
 
     localparam logic [15:0] FINISH_PASS = 16'h5555;
     localparam logic [15:0] FINISH_FAIL = 16'h3333;
 
+    // Ties the read data to zero and the APB response to ready without error.
     always_comb
     begin
         PRData  = '0;
@@ -56,6 +41,7 @@ module sim_finisher
     logic        IsPass;
     logic        IsFail;
 
+    // Decodes a full-word write of the pass or fail command and its exit code.
     always_comb
     begin
         Command     = PWData[15:0];
@@ -65,6 +51,7 @@ module sim_finisher
         IsFail      = FinishWrite && (Command == FINISH_FAIL);
     end
 
+    // Registers the SimFinish flag one cycle after a pass or fail command.
     always_ff @(posedge clk or negedge rst)
     begin
         if (!rst)
@@ -77,7 +64,7 @@ module sim_finisher
         end
     end
 
-    // Payload: read only behind SimFinish (no reset)
+    // Latches the pass flag and the exit code without reset, read only behind SimFinish.
     always_ff @(posedge clk)
     begin
         if (IsPass || IsFail)

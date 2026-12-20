@@ -1,9 +1,9 @@
 # SoC test 7: mmio_faults (M mode; PMA applies in every mode). Each case checks mcause, mtval and that
 # the trap happened exactly once:
 #   fetch from UART -> 1, AMO to CLINT -> 7, LR to CLINT -> 5, store to ROM -> 7,
-#   load from an I/O hole -> 5 (bus SLVERR), store to an I/O hole -> 7, load above DRAM -> 5,
+#   load from an I/O hole -> 5 (bus DECERR), store to an I/O hole -> 7, load above DRAM -> 5,
 #   misaligned load from UART -> 5 (I/O is not split, Unpriv §2.6).
-# I/O hole = 0x00101000 (inside [IoBase, IoLimit), no device, SLVERR); above DRAM = 0x84000000.
+# I/O hole = 0x00101000 (inside [IoBase, IoLimit), no device, DECERR); above DRAM = 0x84000000.
 # Spike: LR/ROM-store/hole/above-DRAM/fetch behave per spec. AMO to CLINT: stock Spike performs the
 # MMIO access (no fault); checked on the bench only (SPIKE_STANDALONE skips it). The misaligned
 # UART load is checked on the bench only too (SPIKE_STANDALONE skips it).

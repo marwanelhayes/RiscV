@@ -1,10 +1,4 @@
-// =============================================================================
-// mem_agent_pkg.sv
-// -----------------------------------------------------------------------------
-// Memory stage agent: driver and sequencer when active, monitor always.
-//
-// All behaviour is inherited from tb_base_pkg::base_agent.
-// =============================================================================
+// Used by mem_env_pkg.
 package mem_agent_pkg;
 
     import uvm_pkg::*;
@@ -15,13 +9,12 @@ package mem_agent_pkg;
     import mem_config_pkg::*;
     import mem_item_pkg::*;
 
-    // =========================================================================
-    // mem_agent: Memory stage driver, sequencer and monitor
-    // =========================================================================
+    // Used by mem_env as the agent type.
     class mem_agent extends base_agent #(mem_item, mem_driver, mem_monitor, mem_config);
 
         `uvm_component_utils(mem_agent)
 
+        // Constructs the memory agent with the given name and parent.
         function new (string name = "mem_agent", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

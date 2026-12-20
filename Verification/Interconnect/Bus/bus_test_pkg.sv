@@ -1,11 +1,4 @@
-// =============================================================================
-// bus_test_pkg.sv
-// -----------------------------------------------------------------------------
-// SoC bus test: active bus_env driven by bus_seq.
-//
-// Configuration, environment, main sequence and objection handling come from
-// tb_base_pkg::block_test.
-// =============================================================================
+// Used by bus_top.
 package bus_test_pkg;
 
     import uvm_pkg::*;
@@ -15,13 +8,12 @@ package bus_test_pkg;
     import bus_seq_pkg::*;
     import bus_config_pkg::*;
 
-    // =========================================================================
-    // bus_test: stand-alone SoC bus test
-    // =========================================================================
+    // Used by bus_top as the default UVM test.
     class bus_test extends block_test #(bus_config, bus_env, bus_seq, virtual bus_interface);
 
         `uvm_component_utils(bus_test)
 
+        // Constructs the bus_test.
         function new (string name = "bus_test", uvm_component parent = null);
             super.new(name,parent);
         endfunction:new

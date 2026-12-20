@@ -8,6 +8,7 @@
 #   - second-parcel faults: instruction page fault (S mode, Sv32/Sv39) and
 #     instruction access fault (PMP): mtval = pc + 2, mepc = pc (Priv §3.1.16);
 #     a first-parcel fault reports mtval = pc
+#   - C.FLD/C.FSD/C.FLDSP/C.FSDSP with FS off and enabled at both widths
 #   - C.FLW/C.FSW/C.FLWSP/C.FSWSP (RV32) and C.LD/C.SD/C.LDSP/C.SDSP (RV64)
 #   - every reserved 16-bit encoding: illegal instruction with mepc = parcel
 #     address and mtval = 0
@@ -95,12 +96,14 @@ _start:
     li t0, 2
     EQ(s6, t0)
 
-    # ---- reserved 16-bit encodings: illegal instruction, mepc = parcel, mtval = 0
+    # Reserved parcels and disabled floating-point instructions trap with mtval = 0.
+    li t0, 0x6000
+    csrc mstatus, t0
     ILLEGAL(0x0000)             # all-zero parcel / C.ADDI4SPN nzuimm = 0
     ILLEGAL(0x0004)             # C.ADDI4SPN nzuimm = 0, rd' != 0
-    ILLEGAL(0x2000)             # C.FLD (no D extension)
+    ILLEGAL(0x2000)             # C.FLD (FS Off)
     ILLEGAL(0x8000)             # quadrant 0, funct3 = 100 (reserved)
-    ILLEGAL(0xA000)             # C.FSD (no D extension)
+    ILLEGAL(0xA000)             # C.FSD (FS Off)
 #if __riscv_xlen == 64
     ILLEGAL(0x2001)             # C.ADDIW rd = 0 (RV64)
 #endif
@@ -115,13 +118,13 @@ _start:
 #endif
     ILLEGAL(0x9CC1)             # funct6 = 100111, funct2 = 10 (reserved)
     ILLEGAL(0x9CE1)             # funct6 = 100111, funct2 = 11 (reserved)
-    ILLEGAL(0x2002)             # C.FLDSP (no D extension)
+    ILLEGAL(0x2002)             # C.FLDSP (FS Off)
     ILLEGAL(0x4002)             # C.LWSP rd = 0
 #if __riscv_xlen == 64
     ILLEGAL(0x6002)             # C.LDSP rd = 0 (RV64)
 #endif
     ILLEGAL(0x8002)             # C.JR rs1 = 0
-    ILLEGAL(0xA002)             # C.FSDSP (no D extension)
+    ILLEGAL(0xA002)             # C.FSDSP (FS Off)
 
     # ---- 32-bit illegal instruction: the handler skips 4 bytes
     .balign 4
@@ -135,6 +138,35 @@ _start:
     # ---- C.SDSP (RV64): store, load back, compare
     li t0, 0x2000              # mstatus.FS = Initial
     csrs mstatus, t0
+    li s1, -1
+    # Check each compressed transfer against an independent uncompressed access.
+    la t0, zbuf
+    addi a1, t0, 8
+    addi a4, t0, 16
+    fld f11, 0(t0)
+    fld f19, 8(t0)
+    fld f14, 16(t0)
+    fld f23, 24(t0)
+    mv t6, sp
+    mv sp, t0
+    .option rvc
+    c.fld f11, 120(a1)
+    c.fsd f14, 200(a4)
+    c.fldsp f19, 312(sp)
+    c.fsdsp f23, 408(sp)
+    .option norvc
+    mv sp, t6
+    fsd f11, 0(t0)
+    fsd f19, 8(t0)
+#define CHECK64(dst, src) \
+    lw t1, dst(t0); lw t2, src(t0); EQ(t1, t2); \
+    lw t1, dst+4(t0); lw t2, src+4(t0); EQ(t1, t2)
+    CHECK64(0, 128)
+    CHECK64(8, 312)
+    CHECK64(216, 16)
+    CHECK64(408, 24)
+#undef CHECK64
+
 #if __riscv_xlen == 32
     la a0, fbuf
     li t0, 0x3F800000
@@ -429,6 +461,14 @@ fbuf:
     .word 0, 0
 dbuf:
     .dword 0, 0
+zbuf:
+    .zero 16
+    .dword 0x89abcdef13579bdf, 0xfedcba9802468ace
+    .zero 128-32
+    .dword 0x13579bdf89abcdef
+    .zero 312-136
+    .dword 0x02468acefedcba98
+    .zero 416-320
 
 #if __riscv_xlen == 64
     .balign 4096

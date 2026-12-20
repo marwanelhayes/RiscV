@@ -1,8 +1,4 @@
-// =============================================================================
-// flp_top.sv
-// -----------------------------------------------------------------------------
-// FPU top-level testbench module for UVM verification.
-// =============================================================================
+// Used by sim_fpu.do as the simulation top.
 module flp_top;
 
     import uvm_pkg::*;
@@ -25,6 +21,7 @@ module flp_top;
         .InB(intf.InB),
         .InC(intf.InC),
         .IntA(intf.IntA),
+        .Fmt(intf.Fmt),
         .round_mode(intf.round_mode),
         .operation(intf.operation),
         .busy(intf.busy),
@@ -34,13 +31,13 @@ module flp_top;
         .Fflags(intf.Fflags)
         );
 
-    // The unit's accept point (an operation enters only when the unit takes it, not on every valid)
-    // Request accepted per the port protocol (valid while not busy), derived from the ports, not from the DUT
     assign intf.Accept = intf.valid && !intf.busy;
 
-    // Timing assertions (Verification/Core/<unit>/<unit>_sva.sv)
     bind risc_fpu fpu_sva #(.WIDTH(WIDTH)) FpuSva (.*);
+    bind flp_divsqrt flp_div_sva #(.FRAC_BITS(52)) FlpDivSva (
+        .clk(clk), .rst(rst_n), .state_reg(state_reg), .DividerMantRes(Quotient[54:2]));
 
+    // Generates the clock by toggling clk every half CLK_PERIOD.
     initial 
     begin
         clk = 0;
@@ -50,6 +47,7 @@ module flp_top;
         end
     end
 
+    // Publishes the interface to the UVM config database and starts the test named by +UVM_TESTNAME.
     initial
     begin
         string test_name;

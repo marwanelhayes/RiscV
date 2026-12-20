@@ -1,10 +1,4 @@
-// =============================================================================
-// uart_monitor_pkg.sv
-// -----------------------------------------------------------------------------
-// UART monitor: samples uart_interface every clock and publishes each uart_item.
-//
-// All behaviour is inherited from tb_base_pkg::base_monitor.
-// =============================================================================
+// Used by uart_agent_pkg.
 package uart_monitor_pkg;
 
     import uvm_pkg::*;
@@ -12,13 +6,12 @@ package uart_monitor_pkg;
     import tb_base_pkg::*;
     import uart_item_pkg::*;
 
-    // =========================================================================
-    // uart_monitor: sample the UART pins and publish a copy of each cycle
-    // =========================================================================
+    // Used by uart_agent_pkg as the monitor parameter of uart_agent.
     class uart_monitor extends base_monitor #(uart_item, virtual uart_interface);
 
         `uvm_component_utils(uart_monitor)
 
+        // Creates the monitor with its UVM name and parent.
         function new (string name = "uart_monitor", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

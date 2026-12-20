@@ -1,34 +1,13 @@
-// =============================================================================
-// fetch_interface.sv
-// -----------------------------------------------------------------------------
-// Fetch stage verification interface for RISC-V processor.
-//
-// UVM Cookbook compliant structure:
-//   - Two clocking blocks (mck = master, pck = passive monitor)
-//   - Master outputs use #CLK skew, all inputs use #1step
-//   - No modports (per project requirement)
-//   - Bus Functional Model (BFM) tasks live in the interface and are invoked
-//     from the driver
-//   - drv2intf holds PCF on cache miss to mirror writeback-stage stall; the PC
-//     is PCPlus4F in straight-line code and the item's target right after a
-//     redirect (FlushD) or when the item asks for a jump
-//   - The driver issues stall/flush *requests* (StallBit/FlushBit); fetch_top
-//     turns them into the DUT pins: StallD = StallBit | miss, and
-//     FlushD = FlushBit & !StallD (a redirect never meets a stall, as in the
-//     pipeline contract). The monitor samples both requests and pins.
-//   - The walker answer (Refill*, FaultI, FaultAccI) is driven by the walker
-//     stand-in in fetch_top; an ITLB miss also stalls IF/ID there.
-// =============================================================================
 import shared_pkg::*;
 import fetch_item_pkg::*;
 
+// Instantiated in fetch_wr as fetch_intf.
 interface fetch_interface
 (
     input bit clk
 );
     localparam CLK = (CLK_PERIOD/5.0);
 
-    // ─── DUT input signals ────────────────────────────────────────────────────
     logic rst;
     priv_mode_t PrivMode;
     logic [7:0] PmpCfg [PMP_ENTRIES];
@@ -46,12 +25,11 @@ interface fetch_interface
     logic [MMU_VPN_W-1:0]        RefillVPN;
     logic [MMU_PPN_W-1:0]        RefillPPN;
     logic [2:0]                  RefillLevel;
-    logic [6:0]                  RefillFlags;     // {G, D, A, U, X, W, R}
+    logic [6:0]                  RefillFlags;
     logic [MMU_ASID_W-1:0]       RefillAsid;
     logic                        FaultI, FaultAccI;
     logic                        FenceIM;
 
-    // ─── DUT output signals ──────────────────────────────────────────────────
     logic [FINAL_DATA_WIDTH-1:0] PCPlus4D;
     logic [INSTR_WIDTH-1:0]      InstructionD;
     logic                        ValidD;
@@ -62,24 +40,20 @@ interface fetch_interface
     logic                        IsCompressedD, FetchExcHiD;
     logic [FINAL_DATA_WIDTH-1:0] FetchVAddrF;
     logic                        ITLBMissF, FaultClearI;
-    logic [FINAL_DATA_WIDTH-1:0] PCF_delay; // also an output for monitoring
+    logic [FINAL_DATA_WIDTH-1:0] PCF_delay;
 
-    // Views of the cache and the parcel read (tied from the DUT, never driven)
     logic                        CacheHitRawF;
     logic [15:0]                 ParcelF;
 
-    // Coverage view of the ITLB (fetch_top ties it from the DUT; zero in the core)
     logic                        ITLBHit, ITLBVAFault;
     logic [2:0]                  HitLevel, HitClass;
 
-    logic StallBit, FlushBit;          // stall / flush requests (driven by the driver)
-    logic TLBFlushBit;                 // TLB flush request; fetch_top drops it on a cache miss
+    logic StallBit, FlushBit;
+    logic TLBFlushBit;
     logic TLBFlushAnyVABit, TLBFlushAnyAsidBit;
     logic [MMU_VPN_W-1:0]  TLBFlushVPNBit;
     logic [MMU_ASID_W-1:0] TLBFlushAsidBit;
 
-    // ─── Master clocking block (driver view) ─────────────────────────────────
-    // Outputs (DUT inputs) use #CLK; inputs (DUT outputs) use #1step.
     clocking mck @(posedge clk);
         default input #1step output #CLK;
         output rst;
@@ -101,8 +75,6 @@ interface fetch_interface
         input  FetchVAddrF;
     endclocking:mck
 
-    // ─── Passive clocking block (monitor view) ───────────────────────────────
-    // All signals are inputs, sampled with #1step.
     clocking pck @(posedge clk);
         default input #1ns;
         input rst;
@@ -130,7 +102,7 @@ interface fetch_interface
         input FlushBit;
     endclocking:pck
 
-    // ─── Initialization task (BFM) ───────────────────────────────────────────
+    // Drives idle values onto the interface signals at reset.
     task initialize;
         rst    <= 1'b0;
         PrivMode <= MachineMode;
@@ -153,32 +125,26 @@ interface fetch_interface
         rst    <= 1'b1;
     endtask:initialize
 
-    // ─── Driver to interface task (BFM) ──────────────────────────────────────
-    // Applies the stimulus and honours the cache-miss handshake:
-    //   - On a hit, the requested PCF, StallD, and FlushD are issued.
-    //   - On a miss, PCF is held (mirrors the writeback-stage stall that
-    //     prevents the PC from advancing during a refill) and StallD is
-    //     forced high so the IF/ID pipeline register does not advance.
+    // Drives the driver item onto the interface through the master clocking block.
     task drv2intf (fetch_item drv);
         @(mck);
         mck.rst <= drv.rst;
-        //mck.PCF <= PCF_delay; // for monitoring the requested PCF regardless of cache hit/miss
         mck.StallBit <= drv.StallD;
         mck.FlushBit <= drv.FlushD;
-        if(pck.StallD) // Stall on cache miss or if the sequence item explicitly requests a stall
+        if(pck.StallD)
         begin
-            mck.PCF <= PCF;     // hold current PCF
-            mck.TLBFlushBit <= 1'b0;   // a flush commits only while the pipeline advances
+            mck.PCF <= PCF;
+            mck.TLBFlushBit <= 1'b0;
         end
         else
         begin
             if (drv.Seq && pck.rst && !pck.FlushD)
             begin
-                mck.PCF <= pck.PCPlus4F;    // straight-line code: the PC register takes the next sequential PC
+                mck.PCF <= pck.PCPlus4F;
             end
             else
             begin
-                mck.PCF <= drv.PCF;         // redirect target (or a jump without a flush)
+                mck.PCF <= drv.PCF;
             end
             mck.PrivMode <= drv.PrivMode;
             mck.PmpCfg <= drv.PmpCfg;
@@ -195,7 +161,7 @@ interface fetch_interface
         end
     endtask:drv2intf
 
-    // ─── Interface to monitor task (BFM) ─────────────────────────────────────
+    // Copies the interface signals into the monitor item through the passive clocking block.
     task intf2mon (fetch_item mon);
         @(pck);
         mon.rst          = pck.rst;

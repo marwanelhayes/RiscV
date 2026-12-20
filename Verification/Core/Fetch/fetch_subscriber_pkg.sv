@@ -1,8 +1,4 @@
-// =============================================================================
-// fetch_subscriber_pkg.sv
-// -----------------------------------------------------------------------------
-// Fetch stage subscriber package for UVM verification.
-// =============================================================================
+// Used by fetch_env_pkg.
 package fetch_subscriber_pkg;
 
     import uvm_pkg::*;
@@ -11,9 +7,10 @@ package fetch_subscriber_pkg;
     import shared_pkg::*;
     import fetch_code_pkg::*;
 
-    typedef enum int {A_NONE, A_HIT, A_MISS} access_t;      // straddle access: none, completion at PC + 2 (buffer hit), first access after a redirect (split fill)
-    typedef enum int {X_WORD, X_LINE, X_PAGE} crossing_t;   // what the second half of a straddle starts: a grain, a cache line, a page
+    typedef enum int {A_NONE, A_HIT, A_MISS} access_t;
+    typedef enum int {X_WORD, X_LINE, X_PAGE} crossing_t;
 
+    // Used by fetch_env_pkg.
     class fetch_subscriber extends uvm_subscriber #(fetch_item);
 
         `uvm_component_utils(fetch_subscriber)
@@ -21,19 +18,15 @@ package fetch_subscriber_pkg;
 
         fetch_item sub_item;
 
-        localparam int ITLB_MAX_LEVEL = (FINAL_DATA_WIDTH == 64) ? 4 : 1;     // Sv57 leaf / Sv32 megapage
+        localparam int ITLB_MAX_LEVEL = (FINAL_DATA_WIDTH == 64) ? 4 : 1;
 
-        access_t   access;      // straddle access of this sample
-        crossing_t crossing;    // boundary crossed by a straddle at PCF
-        bit        compressed;  // the instruction at PCF is 16 bits long (next sequential PC = PC + 2)
+        access_t   access;
+        crossing_t crossing;
+        bit        compressed;
 
-        int ml_bins [];         // {SatpMode, level} pairs a translated hit can have
-        int va_bins [];        // {SatpMode, VAFault} pairs reachable at this XLEN
+        int ml_bins [];
+        int va_bins [];
 
-        // ── Functional coverage model ────────────────────────────────────────
-        // Covers reset, the stall/flush controls and the cache-hit response.
-        // PCF is word aligned (ProgramCounter constraint) so only the aligned
-        // bin is meaningful.
         covergroup cvr_grp();
 
             rst_cg: coverpoint sub_item.rst
@@ -52,17 +45,12 @@ package fetch_subscriber_pkg;
                 bins hit  = {1};
             }
 
-            // PC alignment: parcel aligned (Unpriv §27.1), bit 0 is never set by the stimulus.
             PCF_align_cg: coverpoint sub_item.PCF[1:0] iff(sub_item.rst)
             {
                 bins word_aligned = {2'b00};
                 bins halfword     = {2'b10};
             }
 
-            // ── Parcels and the parcel buffer ──────────────────────────────
-            // Straddle (32-bit instruction at PCF[1] = 1) x {hit: completion at PC + 2, miss: first
-            // access after a redirect} x {word, line, page} crossing (fetch_code_pkg places straddles
-            // at every page boundary and at line boundaries around the first page boundary)
             Access_cg: coverpoint access iff(sub_item.rst && access != A_NONE)
             {
                 bins hit  = {A_HIT};
@@ -75,25 +63,21 @@ package fetch_subscriber_pkg;
                 bins page = {X_PAGE};
             }
             Straddle_cx: cross Access_cg, Crossing_cg;
-            // Buffer-hit access (PC + 2) with an ITLB miss: the next page of a page-crossing straddle is not in the ITLB
             HitItlbMiss_cg: coverpoint sub_item.ITLBMissF iff(sub_item.rst && access == A_HIT)
             {
                 bins walk   = {1};
                 bins mapped = {0};
             }
-            // Fault on the PC + 2 access (Priv §3.1.16: tval = PC + 2), by cause
             HiFault_cg: coverpoint sub_item.FetchExcCauseD iff(sub_item.rst && sub_item.ValidD && sub_item.FetchExcD && sub_item.FetchExcHiD)
             {
                 bins access = {InstrAccessFault};
                 bins page   = {InstrPageFault};
             }
-            // Redirect while the straddle completion is pending (the buffered parcel is dropped)
             HitRedirect_cg: coverpoint sub_item.FlushD iff(sub_item.rst && access == A_HIT)
             {
                 bins redirect = {1};
                 bins none     = {0};
             }
-            // Length x quadrant (parcel bits [1:0]) of the instruction at PCF; 11 is a 32-bit instruction
             Quadrant_cg: coverpoint {compressed, sub_item.ParcelF[1:0]} iff(sub_item.rst && sub_item.CacheHitRawF && access != A_HIT)
             {
                 bins c_q0  = {3'b100};
@@ -101,15 +85,12 @@ package fetch_subscriber_pkg;
                 bins c_q2  = {3'b110};
                 bins full  = {3'b011};
             }
-            // Reserved / illegal 16-bit encodings expand to 0 (Unpriv §27.8); legal ones to a non-zero instruction
             Illegal_cg: coverpoint {sub_item.IsCompressedD, sub_item.InstructionD == 32'h0} iff(sub_item.rst && sub_item.ValidD && !sub_item.FetchExcD)
             {
                 bins c_illegal = {2'b11};
                 bins c_legal   = {2'b10};
             }
 
-            // ── Translation: Sv32 on RV32, Sv39 / Sv48 / Sv57 on RV64 ───────
-            // Mode of an advancing fetch x privilege (machine mode is never translated)
             Mode_cg: coverpoint sub_item.SatpMode iff(sub_item.rst && !sub_item.StallD)
             {
                 bins bare = {Bare};
@@ -135,7 +116,6 @@ package fetch_subscriber_pkg;
                 bins lo = {0};
                 bins hi = {1};
             }
-            // SFENCE.VMA kind = {rs1 value == 0, rs2 value == 0}: all, ASID, VA, VA + ASID
             FlushKind_cg: coverpoint {sub_item.TLBFlushAnyVA, sub_item.TLBFlushAnyAsid} iff(sub_item.rst && sub_item.TLBFlush)
             {
                 bins all     = {2'b11};
@@ -143,7 +123,6 @@ package fetch_subscriber_pkg;
                 bins va      = {2'b01};
                 bins va_asid = {2'b00};
             }
-            // Walker answer: none, refill, page / access walk fault
             Walk_cg: coverpoint {sub_item.RefillI, sub_item.FaultI, sub_item.FaultAccI} iff(sub_item.rst)
             {
                 bins none   = {3'b000};
@@ -160,18 +139,15 @@ package fetch_subscriber_pkg;
                 bins non_g = {0};
                 bins g     = {1};
             }
-            // Translated hit: {mode, entry page level}, the levels the mode has
             HitModeLevel_cg: coverpoint {sub_item.SatpMode, sub_item.HitLevel}
                 iff(sub_item.rst && sub_item.ITLBHit && sub_item.SatpMode != Bare && sub_item.PrivMode != MachineMode)
             {
                 bins pair[] = ml_bins;
             }
-            // VAFault per mode: {mode, VAFault} pairs reachable at this XLEN (constant 0 on RV32)
             VaFault_cg: coverpoint {sub_item.SatpMode, sub_item.ITLBVAFault} iff(sub_item.rst)
             {
                 bins pair[] = va_bins;
             }
-            // ASID / G class of the hit (or of the VPN-only match that missed)
             HitClass_cg: coverpoint sub_item.HitClass iff(sub_item.rst && sub_item.SatpMode != Bare && sub_item.PrivMode != MachineMode)
             {
                 bins g_other_asid  = {3'd1};
@@ -179,17 +155,12 @@ package fetch_subscriber_pkg;
                 bins asid_match    = {3'd3};
                 bins asid_mismatch = {3'd4};
             }
-            // Cause of a fetch fault held in IF/ID
             FetchExc_cg: coverpoint sub_item.FetchExcCauseD iff(sub_item.rst && sub_item.ValidD && sub_item.FetchExcD)
             {
                 bins access = {InstrAccessFault};
                 bins page   = {InstrPageFault};
             }
 
-            // ── Crosses ──────────────────────────────────────────────────────
-            // A redirect is only raised when EX advances, and a stall or a
-            // miss stops EX, so FlushD never meets StallD or a miss (fetch_top
-            // enforces FlushD = FlushBit & !StallD to match the contract).
             Stall_x_Flush_cx:    cross StallD_cg, FlushD_cg
             {
                 ignore_bins flush_while_stalled = binsof(StallD_cg.hi) && binsof(FlushD_cg.hi);
@@ -211,6 +182,7 @@ package fetch_subscriber_pkg;
             end
         endfunction:add_levels
 
+        // Constructs the fetch_subscriber component with its name and parent.
         function new (string name = "fetch_subscriber", uvm_component parent = null);
             super.new(name,parent);
             if (FINAL_DATA_WIDTH == 64)
@@ -228,6 +200,7 @@ package fetch_subscriber_pkg;
             cvr_grp = new();
         endfunction
 
+        // Classifies the fetch access type and samples the coverage groups.
         virtual function void write (T t);
             sub_item = t;
             access = A_NONE;

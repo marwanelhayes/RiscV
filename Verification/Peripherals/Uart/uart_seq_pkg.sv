@@ -1,16 +1,4 @@
-// =============================================================================
-// uart_seq_pkg.sv
-// -----------------------------------------------------------------------------
-// UART sequences.
-//
-// uart_seq: 20000 random items (item constraints), then the directed RX FIFO
-//   phases: fill past UART_RX_DEPTH (dropped bytes), drain with reads past empty,
-//   bursts that outpace the reads, with IER set so the interrupt follows, and a pop
-//   with an RX byte arriving at a full and at a nearly full FIFO.
-// uart_drain_seq: DLAB off, read the FIFO empty, idle cycles (no RX); run at
-//   the end so the byte-stream check can demand an empty FIFO.
-// uart_base_seq holds the one helper both use: send one item of a given kind.
-// =============================================================================
+// Used by uart_test_pkg.
 package uart_seq_pkg;
 
     import uvm_pkg::*;
@@ -19,20 +7,19 @@ package uart_seq_pkg;
     import tb_base_pkg::*;
     import uart_item_pkg::*;
 
-    // =========================================================================
-    // uart_base_seq: send one directed item
-    // =========================================================================
+    // Used by uart_seq and uart_drain_seq in this package as their base.
     class uart_base_seq extends base_seq #(uart_item);
 
         `uvm_object_utils(uart_base_seq)
 
+        // Creates the base sequence with its name.
         function new (string name = "uart_base_seq");
             super.new(name);
         endfunction:new
 
-        bit no_rx;                      // directed items carry no RX byte (K_RX excepted)
+        bit no_rx;
 
-        // dlab: LCR bit 7 (-1 = random); ier: IER[3:0] (-1 = random); rx: RxValid (-1 = per kind)
+        // Sends one item of the given kind with the DLAB, IER and RX overrides (-1 = random).
         task send (uart_kind_t k, int dlab = -1, int ier = -1, int rx = -1);
             uart_item it;
             it = uart_item::type_id::create("it");
@@ -48,56 +35,56 @@ package uart_seq_pkg;
 
     endclass:uart_base_seq
 
-    // =========================================================================
-    // uart_seq: random traffic, then the RX FIFO fill / drain phases
-    // =========================================================================
+    // Used by uart_test_pkg as the sequence parameter of uart_test.
     class uart_seq extends uart_base_seq;
 
         `uvm_object_utils(uart_seq)
 
+        // Creates the sequence with its name and 20000 items.
         function new (string name = "uart_seq");
             super.new(name);
             num_items = 20000;
         endfunction:new
 
+        // Runs random traffic, then the RX FIFO fill and drain phases.
         virtual task body ();
             super.body();
             no_rx = 1'b1;
             send(K_LCR_WR, 0);
             send(K_IER_WR, -1, 4'h3);
-            repeat(UART_RX_DEPTH + 4) send(K_RX);                   // full FIFO, 4 bytes dropped
+            repeat(UART_RX_DEPTH + 4) send(K_RX);
             send(K_LSR_RD);
             send(K_IIR_RD);
-            repeat(UART_RX_DEPTH + 2) send(K_RBR_RD);               // empty, then reads at empty
+            repeat(UART_RX_DEPTH + 2) send(K_RBR_RD);
             send(K_IIR_RD);
             send(K_IIR_RD);
-            repeat(3 * UART_RX_DEPTH)                               // two bytes in per read: fills up
+            repeat(3 * UART_RX_DEPTH)
             begin
                 send(K_RX);
                 send(K_RX);
                 send(K_RBR_RD);
             end
             repeat(UART_RX_DEPTH + 2) send(K_RBR_RD);
-            repeat(UART_RX_DEPTH) send(K_RX);                       // full again
-            send(K_RBR_RD, -1, -1, 1);                              // pop with a byte arriving at full: dropped
-            send(K_RBR_RD, -1, -1, 1);                              // pop with a byte arriving at count 15: kept
+            repeat(UART_RX_DEPTH) send(K_RX);
+            send(K_RBR_RD, -1, -1, 1);
+            send(K_RBR_RD, -1, -1, 1);
             repeat(UART_RX_DEPTH + 2) send(K_RBR_RD);
         endtask:body
 
     endclass:uart_seq
 
-    // =========================================================================
-    // uart_drain_seq: leave the UART with an empty RX FIFO
-    // =========================================================================
+    // Used by uart_test_pkg as the drain sequence of uart_test.
     class uart_drain_seq extends uart_base_seq;
 
         `uvm_object_utils(uart_drain_seq)
 
+        // Creates the drain sequence with its name and no items.
         function new (string name = "uart_drain_seq");
             super.new(name);
             num_items = 0;
         endfunction:new
 
+        // Leaves the UART with an empty RX FIFO by reading it with DLAB off.
         virtual task body ();
             no_rx = 1'b1;
             send(K_LCR_WR, 0);

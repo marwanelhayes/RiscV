@@ -116,6 +116,21 @@ WB write-back, HZ hazards, CORE full core, ISA compliance.
 | ISA-5 | Machine mode CSRs and traps | `rv<XLEN>mi-p-*` | same | pass count |
 | ISA-6 | Zifencei and instruction refetch at PC+4 | `rv<XLEN>ui-p-fence_i` and `rv<XLEN>ui-p-fence_i_smc` (`Scripts/regress.sh -t "" -f`) | `tohost == 1` + ISS lock-step | Two modified cached lines, pre-fence fetch accepts either instruction, reserved fields ignored |
 
+### SoC bus: asynchronous AXI to APB bridge (`Interconnect/Bus/`, `Soc/`)
+
+Two unrelated clocks, ACLK (`clk`) and PCLK (`PClk`); bus_top takes `+ACLK_NS`,
+`+PCLK_NS`, `+PCLK_PHASE_NS` (`regress.sh -K`), soc_top `-gPCLK_DIV` (`regress.sh -P`).
+
+| ID | Feature | Stimulus | Checker | Coverage |
+|---|---|---|---|---|
+| BR-1 | Single beats to the finisher, CLINT, PLIC, UART at any ACLK:PCLK ratio | `bus_seq` | `bus_predictor` + `bus_scoreboard` (data, response, APB transfers) | `bus_subscriber` |
+| BR-2 | RV64 beat split into two APB transfers, low word first | `bus_seq` | scoreboard (APB transfers) | `bus_subscriber` |
+| BR-3 | Hole in the I/O window and AxLEN != 0: SLVERR, no APB transfer | `bus_seq` | scoreboard; `bus_sva` `a_burst_no_apb` | `bus_subscriber` |
+| BR-4 | 4-phase Req / Ack handshake, one transfer in flight | `bus_seq` | `bus_sva` `a_req_after_ack_low`, `a_one_inflight`, `a_sel_needs_req`, `a_no_sel_in_ack`, `a_onehot_sel` | cover property of each |
+| BR-5 | Every AXI beat gets exactly one response | `bus_seq` | `bus_sva` `a_one_beat`, `a_r_pending`, `a_b_pending`, `a_r_beat_count`; driver timeout | cover property of each |
+| BR-6 | APB protocol on every device port, on PCLK | `bus_seq` | `APB_Assertions` (in `bus_sva`) | cover property of each |
+| BR-7 | SoC at PCLK_DIV 1, 2, 3, ... (PLIC interrupts through 2-flop synchronizers, UART and finisher on PCLK) | `Soc/tests/*.S` | `commit_checker` ISS + Spike, UART text, finisher | n/a |
+
 ## Known limits
 
 - Programs that do not fit the 4 KiB address space are skipped by `build_tests.py`

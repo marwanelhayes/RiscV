@@ -1,11 +1,4 @@
-// =============================================================================
-// execute_test_pkg.sv
-// -----------------------------------------------------------------------------
-// Execute stage test: active execute_env driven by execute_seq.
-//
-// Configuration, environment, main sequence and objection handling come from
-// tb_base_pkg::block_test.
-// =============================================================================
+// Used by execute_top.
 package execute_test_pkg;
 
     import uvm_pkg::*;
@@ -15,13 +8,12 @@ package execute_test_pkg;
     import execute_seq_pkg::*;
     import execute_config_pkg::*;
 
-    // =========================================================================
-    // execute_test: stand-alone Execute stage test
-    // =========================================================================
+    // Used by execute_top.
     class execute_test extends block_test #(execute_config, execute_env, execute_seq, virtual execute_interface);
 
         `uvm_component_utils(execute_test)
 
+        // Constructs the execute_test component with its name and parent.
         function new (string name = "execute_test", uvm_component parent = null);
             super.new(name,parent);
         endfunction:new

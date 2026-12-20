@@ -1,11 +1,4 @@
-// =============================================================================
-// plic_driver_pkg.sv
-// -----------------------------------------------------------------------------
-// PLIC driver: APB master. Each plic_item becomes one APB transfer (setup then
-// access phase), a source-line change or a reset cycle in plic_interface.
-//
-// All behaviour is inherited from tb_base_pkg::base_driver.
-// =============================================================================
+// Used by plic_agent_pkg.
 package plic_driver_pkg;
 
     import uvm_pkg::*;
@@ -13,13 +6,12 @@ package plic_driver_pkg;
     import tb_base_pkg::*;
     import plic_item_pkg::*;
 
-    // =========================================================================
-    // plic_driver: drive PLIC stimulus through the virtual interface
-    // =========================================================================
+    // Used by plic_agent_pkg as the driver parameter of plic_agent.
     class plic_driver extends base_driver #(plic_item, virtual plic_interface);
 
         `uvm_component_utils(plic_driver)
 
+        // Creates the driver with its UVM name and parent.
         function new (string name = "plic_driver", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

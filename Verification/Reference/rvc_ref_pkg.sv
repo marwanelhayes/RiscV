@@ -1,85 +1,77 @@
-// =============================================================================
-// rvc_ref_pkg.sv
-// -----------------------------------------------------------------------------
-// Reference expansion of a 16-bit RVC parcel to its 32-bit base instruction,
-// written from the RVC Instruction Set Listings (Unpriv §27.8, Figures 3-5,
-// Table 39 HINTs) and the Zca/Zcf text (§28). Each expansion is built with
-// per-format encoder functions. rvc_expand returns 32'h0 for every reserved,
-// custom or illegal encoding. XLEN 32 or 64, F present, D absent.
-// =============================================================================
+// Used by riscv_iss_pkg, rvc_top and fetch_predictor_pkg via import.
 package rvc_ref_pkg;
 
-    // One id per RVC listing row (Figures 3-5) and per reserved/HINT variant
     typedef enum int
     {
-        R_ILLEGAL0,       // Fig 3: all-zero parcel, defined illegal
-        R_ADDI4SPN,       // Fig 3: C.ADDI4SPN
-        R_ADDI4SPN_RES,   // Fig 3: C.ADDI4SPN (RES, uimm=0)
-        R_FLD,            // Fig 3: C.FLD (no D: illegal)
-        R_LW,             // Fig 3: C.LW
-        R_FLW,            // Fig 3: C.FLW (RV32)
-        R_LD,             // Fig 3: C.LD (RV64)
-        R_Q0_RES,         // Fig 3: funct3=100 Reserved
-        R_FSD,            // Fig 3: C.FSD (no D: illegal)
-        R_SW,             // Fig 3: C.SW
-        R_FSW,            // Fig 3: C.FSW (RV32)
-        R_SD,             // Fig 3: C.SD (RV64)
-        R_NOP,            // Fig 4: C.NOP (imm=0)
-        R_NOP_HINT,       // Fig 4/Tbl 39: C.NOP (HINT, imm!=0)
-        R_ADDI,           // Fig 4: C.ADDI
-        R_ADDI_HINT,      // Fig 4/Tbl 39: C.ADDI (HINT, imm=0)
-        R_JAL,            // Fig 4: C.JAL (RV32)
-        R_ADDIW,          // Fig 4: C.ADDIW (RV64)
-        R_ADDIW_RES,      // Fig 4: C.ADDIW (RV64; RES, rd=0)
-        R_LI,             // Fig 4: C.LI
-        R_LI_HINT,        // Fig 4/Tbl 39: C.LI (HINT, rd=0)
-        R_ADDI16SP,       // Fig 4: C.ADDI16SP
-        R_ADDI16SP_RES,   // Fig 4: C.ADDI16SP (RES, imm=0)
-        R_LUI,            // Fig 4: C.LUI
-        R_LUI_RES,        // Fig 4: C.LUI (RES, imm=0)
-        R_LUI_HINT,       // Fig 4/Tbl 39: C.LUI (HINT, rd=0, imm!=0)
-        R_SRLI,           // Fig 4: C.SRLI
-        R_SRLI_HINT,      // Fig 4/Tbl 39: C.SRLI (HINT, uimm=0) = C.SRLI64
-        R_SRAI,           // Fig 4: C.SRAI
-        R_SRAI_HINT,      // Fig 4/Tbl 39: C.SRAI (HINT, uimm=0) = C.SRAI64
-        R_ANDI,           // Fig 4: C.ANDI
-        R_SUB,            // Fig 4: C.SUB
-        R_XOR,            // Fig 4: C.XOR
-        R_OR,             // Fig 4: C.OR
-        R_AND,            // Fig 4: C.AND
-        R_SUBW,           // Fig 4: C.SUBW (RV64)
-        R_ADDW,           // Fig 4: C.ADDW (RV64)
-        R_SUBW_ADDW_RES,  // Fig 4: C.SUBW/C.ADDW (RV32 RES)
-        R_Q1_RES,         // Fig 4: the two "Reserved" rows (bit12=1, 11, funct2=10/11)
-        R_J,              // Fig 4: C.J
-        R_BEQZ,           // Fig 4: C.BEQZ
-        R_BNEZ,           // Fig 4: C.BNEZ
-        R_SHAMT5_CUSTOM,  // §27.6/Tbl 39: RV32 C.SLLI/SRLI/SRAI shamt[5]=1 (custom)
-        R_SLLI,           // Fig 5: C.SLLI
-        R_SLLI_HINT,      // Fig 5/Tbl 39: C.SLLI (HINT, rd=0 or imm=0)
-        R_FLDSP,          // Fig 5: C.FLDSP (no D: illegal)
-        R_LWSP,           // Fig 5: C.LWSP
-        R_LWSP_RES,       // Fig 5: C.LWSP (RES, rd=0)
-        R_FLWSP,          // Fig 5: C.FLWSP (RV32)
-        R_LDSP,           // Fig 5: C.LDSP (RV64)
-        R_LDSP_RES,       // Fig 5: C.LDSP (RV64; RES, rd=0)
-        R_JR,             // Fig 5: C.JR
-        R_JR_RES,         // Fig 5: C.JR (RES, rs1=0)
-        R_MV,             // Fig 5: C.MV
-        R_MV_HINT,        // Fig 5/Tbl 39: C.MV (HINT, rd=0)
-        R_EBREAK,         // Fig 5: C.EBREAK
-        R_JALR,           // Fig 5: C.JALR
-        R_ADD,            // Fig 5: C.ADD
-        R_ADD_HINT,       // Fig 5/Tbl 39: C.ADD (HINT, rd=0) incl. C.NTL.*
-        R_FSDSP,          // Fig 5: C.FSDSP (no D: illegal)
-        R_SWSP,           // Fig 5: C.SWSP
-        R_FSWSP,          // Fig 5: C.FSWSP (RV32)
-        R_SDSP,           // Fig 5: C.SDSP (RV64)
+        R_ILLEGAL0,
+        R_ADDI4SPN,
+        R_ADDI4SPN_RES,
+        R_FLD,
+        R_LW,
+        R_FLW,
+        R_LD,
+        R_Q0_RES,
+        R_FSD,
+        R_SW,
+        R_FSW,
+        R_SD,
+        R_NOP,
+        R_NOP_HINT,
+        R_ADDI,
+        R_ADDI_HINT,
+        R_JAL,
+        R_ADDIW,
+        R_ADDIW_RES,
+        R_LI,
+        R_LI_HINT,
+        R_ADDI16SP,
+        R_ADDI16SP_RES,
+        R_LUI,
+        R_LUI_RES,
+        R_LUI_HINT,
+        R_SRLI,
+        R_SRLI_HINT,
+        R_SRAI,
+        R_SRAI_HINT,
+        R_ANDI,
+        R_SUB,
+        R_XOR,
+        R_OR,
+        R_AND,
+        R_SUBW,
+        R_ADDW,
+        R_SUBW_ADDW_RES,
+        R_Q1_RES,
+        R_J,
+        R_BEQZ,
+        R_BNEZ,
+        R_SHAMT5_CUSTOM,
+        R_SLLI,
+        R_SLLI_HINT,
+        R_FLDSP,
+        R_LWSP,
+        R_LWSP_RES,
+        R_FLWSP,
+        R_LDSP,
+        R_LDSP_RES,
+        R_JR,
+        R_JR_RES,
+        R_MV,
+        R_MV_HINT,
+        R_EBREAK,
+        R_JALR,
+        R_ADD,
+        R_ADD_HINT,
+        R_FSDSP,
+        R_SWSP,
+        R_FSWSP,
+        R_SDSP,
         R_COUNT
     } rvc_row_e;
 
-    // Rows that exist only for one XLEN (Figures 3-5 "(RV32)" / "(RV64)" tags)
+    // Tells whether a listing row exists at the given XLEN.
     function automatic bit rvc_row_applies(rvc_row_e row, int xlen);
+        // Selects the XLEN that a listing row requires.
         case (row)
             R_FLW, R_JAL, R_FSW, R_FLWSP, R_FSWSP, R_SUBW_ADDW_RES, R_SHAMT5_CUSTOM:
                 return xlen == 32;
@@ -90,36 +82,40 @@ package rvc_ref_pkg;
         endcase
     endfunction
 
-    // ---- 32-bit base-format encoders (Unpriv §2.2/§2.3, Figure 1) -----------
+    // Encodes an R-type 32-bit instruction word.
     function automatic logic [31:0] enc_r(logic [6:0] f7, logic [4:0] rs2, logic [4:0] rs1,
                                           logic [2:0] f3, logic [4:0] rd, logic [6:0] op);
         return {f7, rs2, rs1, f3, rd, op};
     endfunction
 
+    // Encodes an I-type 32-bit instruction word.
     function automatic logic [31:0] enc_i(logic [11:0] imm, logic [4:0] rs1,
                                           logic [2:0] f3, logic [4:0] rd, logic [6:0] op);
         return {imm, rs1, f3, rd, op};
     endfunction
 
+    // Encodes an S-type 32-bit instruction word.
     function automatic logic [31:0] enc_s(logic [11:0] imm, logic [4:0] rs2, logic [4:0] rs1,
                                           logic [2:0] f3, logic [6:0] op);
         return {imm[11:5], rs2, rs1, f3, imm[4:0], op};
     endfunction
 
+    // Encodes a B-type 32-bit instruction word.
     function automatic logic [31:0] enc_b(logic [12:0] imm, logic [4:0] rs2, logic [4:0] rs1,
                                           logic [2:0] f3, logic [6:0] op);
         return {imm[12], imm[10:5], rs2, rs1, f3, imm[4:1], imm[11], op};
     endfunction
 
+    // Encodes a U-type 32-bit instruction word.
     function automatic logic [31:0] enc_u(logic [19:0] imm, logic [4:0] rd, logic [6:0] op);
         return {imm, rd, op};
     endfunction
 
+    // Encodes a J-type 32-bit instruction word.
     function automatic logic [31:0] enc_j(logic [20:0] imm, logic [4:0] rd, logic [6:0] op);
         return {imm[20], imm[10:1], imm[11], imm[19:12], rd, op};
     endfunction
 
-    // Base opcodes
     localparam logic [6:0] OP_LOAD    = 7'b0000011;
     localparam logic [6:0] OP_LOAD_FP = 7'b0000111;
     localparam logic [6:0] OP_IMM     = 7'b0010011;
@@ -134,7 +130,7 @@ package rvc_ref_pkg;
     localparam logic [6:0] OP_JAL     = 7'b1101111;
     localparam logic [31:0] EBREAK    = 32'h0010_0073;
 
-    // Expansion plus the listing row that matched (row is always assigned)
+    // Expands a compressed parcel to its 32-bit form and reports the listing row that matched.
     function automatic logic [31:0] rvc_expand_row(logic [15:0] p, int xlen, output rvc_row_e row);
         logic [2:0]  funct3;
         logic [4:0]  rdrs1;
@@ -164,13 +160,14 @@ package rvc_ref_pkg;
         sext   = {{6{p[12]}}, p[12], p[6:2]};
         row    = R_ILLEGAL0;
 
+        // Selects the quadrant from the two low bits of the parcel.
         case (p[1:0])
-        2'b00:                                                           // Quadrant 0, Fig 3
+        2'b00:
         begin
+            // Selects the quadrant 0 operation by funct3.
             case (funct3)
             3'b000:
             begin
-                // C.ADDI4SPN nzuimm[5:4|9:6|2|3]
                 off = {2'b0, p[10:7], p[12:11], p[5], p[6], 2'b00};
                 if (p == 16'h0000)
                 begin
@@ -187,12 +184,14 @@ package rvc_ref_pkg;
             end
             3'b001:
             begin
-                row = R_FLD;                                             // Zcd needs D
-                return 32'h0;
+                row = R_FLD;
+                off = '0;
+                off[7:6] = p[6:5];
+                off[5:3] = p[12:10];
+                return enc_i(off, rs1p, 3'b011, rdp, OP_LOAD_FP);
             end
             3'b010:
             begin
-                // C.LW uimm[5:3] | uimm[2|6]
                 off = {5'b0, p[5], p[12:10], p[6], 2'b00};
                 row = R_LW;
                 return enc_i(off, rs1p, 3'b010, rdp, OP_LOAD);
@@ -201,12 +200,11 @@ package rvc_ref_pkg;
             begin
                 if (rv64)
                 begin
-                    // C.LD uimm[5:3] | uimm[7:6]
                     off = {4'b0, p[6:5], p[12:10], 3'b000};
                     row = R_LD;
                     return enc_i(off, rs1p, 3'b011, rdp, OP_LOAD);
                 end
-                off = {5'b0, p[5], p[12:10], p[6], 2'b00};               // C.FLW (Zcf)
+                off = {5'b0, p[5], p[12:10], p[6], 2'b00};
                 row = R_FLW;
                 return enc_i(off, rs1p, 3'b010, rdp, OP_LOAD_FP);
             end
@@ -217,12 +215,15 @@ package rvc_ref_pkg;
             end
             3'b101:
             begin
-                row = R_FSD;                                             // Zcd needs D
-                return 32'h0;
+                row = R_FSD;
+                off = '0;
+                off[7:6] = p[6:5];
+                off[5:3] = p[12:10];
+                return enc_s(off, rs2p, rs1p, 3'b011, OP_STOREFP);
             end
             3'b110:
             begin
-                off = {5'b0, p[5], p[12:10], p[6], 2'b00};               // C.SW
+                off = {5'b0, p[5], p[12:10], p[6], 2'b00};
                 row = R_SW;
                 return enc_s(off, rs2p, rs1p, 3'b010, OP_STORE);
             end
@@ -230,23 +231,23 @@ package rvc_ref_pkg;
             begin
                 if (rv64)
                 begin
-                    off = {4'b0, p[6:5], p[12:10], 3'b000};              // C.SD
+                    off = {4'b0, p[6:5], p[12:10], 3'b000};
                     row = R_SD;
                     return enc_s(off, rs2p, rs1p, 3'b011, OP_STORE);
                 end
-                off = {5'b0, p[5], p[12:10], p[6], 2'b00};               // C.FSW (Zcf)
+                off = {5'b0, p[5], p[12:10], p[6], 2'b00};
                 row = R_FSW;
                 return enc_s(off, rs2p, rs1p, 3'b010, OP_STOREFP);
             end
             endcase
         end
 
-        2'b01:                                                           // Quadrant 1, Fig 4
+        2'b01:
         begin
+            // Selects the quadrant 1 operation by funct3.
             case (funct3)
             3'b000:
             begin
-                // C.NOP / C.ADDI (HINT forms keep the same expansion)
                 if (rdrs1 == 5'd0)
                     row = (imm6 == 6'd0) ? R_NOP : R_NOP_HINT;
                 else if (imm6 == 6'd0)
@@ -259,12 +260,11 @@ package rvc_ref_pkg;
             begin
                 if (!rv64)
                 begin
-                    // C.JAL imm[11|4|9:8|10|6|7|3:1|5]
                     jimm = {{9{p[12]}}, p[12], p[8], p[10:9], p[6], p[7], p[2], p[11], p[5:3], 1'b0};
                     row = R_JAL;
                     return enc_j(jimm, 5'd1, OP_JAL);
                 end
-                if (rdrs1 == 5'd0)                                       // C.ADDIW (RES, rd=0)
+                if (rdrs1 == 5'd0)
                 begin
                     row = R_ADDIW_RES;
                     return 32'h0;
@@ -274,14 +274,13 @@ package rvc_ref_pkg;
             end
             3'b010:
             begin
-                row = (rdrs1 == 5'd0) ? R_LI_HINT : R_LI;                // C.LI (HINT, rd=0)
+                row = (rdrs1 == 5'd0) ? R_LI_HINT : R_LI;
                 return enc_i(sext, 5'd0, 3'b000, rdrs1, OP_IMM);
             end
             3'b011:
             begin
                 if (rdrs1 == 5'd2)
                 begin
-                    // C.ADDI16SP nzimm[9|4|6|8:7|5]
                     simm = {{3{p[12]}}, p[4:3], p[5], p[2], p[6], 4'b0000};
                     if (imm6 == 6'd0)
                     begin
@@ -291,7 +290,6 @@ package rvc_ref_pkg;
                     row = R_ADDI16SP;
                     return enc_i(simm, 5'd2, 3'b000, 5'd2, OP_IMM);
                 end
-                // C.LUI nzimm[17|16:12]
                 luimm = {{14{p[12]}}, p[12], p[6:2]};
                 if (imm6 == 6'd0)
                 begin
@@ -303,11 +301,11 @@ package rvc_ref_pkg;
             end
             3'b100:
             begin
+                // Selects the quadrant 1 arithmetic group by bits 11:10.
                 case (p[11:10])
                 2'b00,
                 2'b01:
                 begin
-                    // C.SRLI / C.SRAI shamt (shamt[5] must be 0 on RV32, §27.6)
                     if (!rv64 && uimm6[5])
                     begin
                         row = R_SHAMT5_CUSTOM;
@@ -330,6 +328,7 @@ package rvc_ref_pkg;
                 begin
                     if (!p[12])
                     begin
+                        // Selects the register-register operation by bits 6:5.
                         case (p[6:5])
                         2'b00:
                         begin
@@ -353,12 +352,12 @@ package rvc_ref_pkg;
                         end
                         endcase
                     end
-                    if (p[6])                                            // the two Reserved rows
+                    if (p[6])
                     begin
                         row = R_Q1_RES;
                         return 32'h0;
                     end
-                    if (!rv64)                                           // RV32 RES
+                    if (!rv64)
                     begin
                         row = R_SUBW_ADDW_RES;
                         return 32'h0;
@@ -375,14 +374,12 @@ package rvc_ref_pkg;
             end
             3'b101:
             begin
-                // C.J imm[11|4|9:8|10|6|7|3:1|5]
                 jimm = {{9{p[12]}}, p[12], p[8], p[10:9], p[6], p[7], p[2], p[11], p[5:3], 1'b0};
                 row = R_J;
                 return enc_j(jimm, 5'd0, OP_JAL);
             end
             default:
             begin
-                // C.BEQZ / C.BNEZ imm[8|4:3] | imm[7:6|2:1|5]
                 bimm = {{4{p[12]}}, p[12], p[6:5], p[2], p[11:10], p[4:3], 1'b0};
                 if (!funct3[0])
                 begin
@@ -395,12 +392,12 @@ package rvc_ref_pkg;
             endcase
         end
 
-        default:                                                         // Quadrant 2, Fig 5
+        default:
         begin
+            // Selects the quadrant 2 operation by funct3.
             case (funct3)
             3'b000:
             begin
-                // C.SLLI shamt (shamt[5] must be 0 on RV32, §27.6)
                 if (!rv64 && uimm6[5])
                 begin
                     row = R_SHAMT5_CUSTOM;
@@ -411,12 +408,15 @@ package rvc_ref_pkg;
             end
             3'b001:
             begin
-                row = R_FLDSP;                                           // Zcd needs D
-                return 32'h0;
+                row = R_FLDSP;
+                off = '0;
+                off[8:6] = p[4:2];
+                off[5] = p[12];
+                off[4:3] = p[6:5];
+                return enc_i(off, 5'd2, 3'b011, rdrs1, OP_LOAD_FP);
             end
             3'b010:
             begin
-                // C.LWSP uimm[5] | uimm[4:2|7:6]
                 off = {4'b0, p[3:2], p[12], p[6:4], 2'b00};
                 if (rdrs1 == 5'd0)
                 begin
@@ -430,7 +430,6 @@ package rvc_ref_pkg;
             begin
                 if (rv64)
                 begin
-                    // C.LDSP uimm[5] | uimm[4:3|8:6]
                     off = {3'b0, p[4:2], p[12], p[6:5], 3'b000};
                     if (rdrs1 == 5'd0)
                     begin
@@ -440,7 +439,7 @@ package rvc_ref_pkg;
                     row = R_LDSP;
                     return enc_i(off, 5'd2, 3'b011, rdrs1, OP_LOAD);
                 end
-                off = {4'b0, p[3:2], p[12], p[6:4], 2'b00};              // C.FLWSP (Zcf)
+                off = {4'b0, p[3:2], p[12], p[6:4], 2'b00};
                 row = R_FLWSP;
                 return enc_i(off, 5'd2, 3'b010, rdrs1, OP_LOAD_FP);
             end
@@ -476,12 +475,15 @@ package rvc_ref_pkg;
             end
             3'b101:
             begin
-                row = R_FSDSP;                                           // Zcd needs D
-                return 32'h0;
+                row = R_FSDSP;
+                off = '0;
+                off[8:6] = p[9:7];
+                off[5:3] = p[12:10];
+                return enc_s(off, rs2, 5'd2, 3'b011, OP_STOREFP);
             end
             3'b110:
             begin
-                off = {4'b0, p[8:7], p[12:9], 2'b00};                    // C.SWSP uimm[5:2|7:6]
+                off = {4'b0, p[8:7], p[12:9], 2'b00};
                 row = R_SWSP;
                 return enc_s(off, rs2, 5'd2, 3'b010, OP_STORE);
             end
@@ -489,11 +491,11 @@ package rvc_ref_pkg;
             begin
                 if (rv64)
                 begin
-                    off = {3'b0, p[9:7], p[12:10], 3'b000};              // C.SDSP uimm[5:3|8:6]
+                    off = {3'b0, p[9:7], p[12:10], 3'b000};
                     row = R_SDSP;
                     return enc_s(off, rs2, 5'd2, 3'b011, OP_STORE);
                 end
-                off = {4'b0, p[8:7], p[12:9], 2'b00};                    // C.FSWSP (Zcf)
+                off = {4'b0, p[8:7], p[12:9], 2'b00};
                 row = R_FSWSP;
                 return enc_s(off, rs2, 5'd2, 3'b010, OP_STOREFP);
             end
@@ -502,6 +504,7 @@ package rvc_ref_pkg;
         endcase
     endfunction
 
+    // Expands a compressed parcel to its 32-bit form.
     function automatic logic [31:0] rvc_expand(logic [15:0] p, int xlen);
         rvc_row_e row;
         return rvc_expand_row(p, xlen, row);

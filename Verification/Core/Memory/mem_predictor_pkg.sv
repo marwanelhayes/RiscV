@@ -1,30 +1,4 @@
-// =============================================================================
-// mem_predictor_pkg.sv
-// -----------------------------------------------------------------------------
-// Reference model (predictor) for the Memory stage.
-//
-// DUT decoupling:
-//   - The *W outputs are registered in the MEM/WB pipeline register
-//     (always_ff) - shadow them and use emit-before-update so the expected
-//     transaction lines up with the registered DUT outputs the monitor
-//     sampled this cycle.
-//   - Asynchronous active-low rst forces *W to reset defaults immediately, so
-//     when t.rst == 0 the shadow + reference memory are flushed and reset
-//     defaults are emitted in the SAME cycle (the only "update before emit").
-//
-// Single-cycle golden:
-//   The load/store path is modelled by a single-cycle reference memory[]. The
-//   real cache + AXI + data_memory slave only have to MATCH this golden at the
-//   end of the path (the AXI stream itself is checked by AXI_Assertions, not
-//   here). On a cache miss (CacheHitM == 0) the pipeline stalls: the *M inputs
-//   are held by the driver and the shadow freezes here, so the store does not
-//   commit and *W hold their previous values until the refill completes.
-//
-// MCOW (Manual Copy On Write):
-//   A single persistent expected item (exp) is reused every cycle, stamped
-//   with the matching inputs (copy_inputs), and a clone (exp_clone) is
-//   published so the scoreboard FIFO never aliases the mutating exp object.
-// =============================================================================
+// Used by none; not listed in files.f.
 package mem_predictor_pkg;
 
     import uvm_pkg::*;
@@ -32,10 +6,12 @@ package mem_predictor_pkg;
     import shared_pkg::*;
     import mem_item_pkg::*;
 
+    // Used by none; not listed in files.f.
     class mem_predictor extends uvm_subscriber #(mem_item);
 
         `uvm_component_utils(mem_predictor)
 
+        // Constructs the predictor with the given name and parent.
         function new (string name = "mem_predictor", uvm_component parent = null);
             super.new(name,parent);
         endfunction:new
@@ -45,22 +21,20 @@ package mem_predictor_pkg;
 
         localparam int DEPTH = (2**(FINAL_ADDR_WIDTH-2));
 
-        localparam int DATA_BYTES  = FINAL_DATA_WIDTH / 8; //4 for 32-bit data
-        localparam int SETS        = CACHE_TOTAL_LINES / CACHE_WAY; // 256
-        localparam int LINE_BYTES  = CACHE_LINE_WORDS * DATA_BYTES; // 16
-        localparam int TRANSFER_SIZE = $clog2(DATA_BYTES); // AXI size encoding (0=1B, 1=2B, 2=4B, ...)
+        localparam int DATA_BYTES  = FINAL_DATA_WIDTH / 8;
+        localparam int SETS        = CACHE_TOTAL_LINES / CACHE_WAY;
+        localparam int LINE_BYTES  = CACHE_LINE_WORDS * DATA_BYTES;
+        localparam int TRANSFER_SIZE = $clog2(DATA_BYTES);
 
-        localparam int BYTE_OFF_W  = (DATA_BYTES  > 1)  ? $clog2(DATA_BYTES)  : 0; //2
-        localparam int OFF_W       = (LINE_BYTES  > 1)  ? $clog2(LINE_BYTES)  : 0; //4
-        localparam int IDX_W_RAW   = (SETS        > 1)  ? $clog2(SETS)        : 0; //5
-        localparam int IDX_W       = (IDX_W_RAW   > 0)  ? IDX_W_RAW           : 1; //5
-        localparam int WAY_W       = (CACHE_WAY         > 1)  ? $clog2(CACHE_WAY)         : 1; //1
-        localparam int WORD_W_RAW  = (CACHE_LINE_WORDS  > 1)  ? $clog2(CACHE_LINE_WORDS)  : 0; //2
-        localparam int WORD_W      = (WORD_W_RAW  > 0)  ? WORD_W_RAW          : 1; //2
-        localparam int TAG_W       = FINAL_ADDR_WIDTH - OFF_W - IDX_W_RAW; //1
+        localparam int BYTE_OFF_W  = (DATA_BYTES  > 1)  ? $clog2(DATA_BYTES)  : 0;
+        localparam int OFF_W       = (LINE_BYTES  > 1)  ? $clog2(LINE_BYTES)  : 0;
+        localparam int IDX_W_RAW   = (SETS        > 1)  ? $clog2(SETS)        : 0;
+        localparam int IDX_W       = (IDX_W_RAW   > 0)  ? IDX_W_RAW           : 1;
+        localparam int WAY_W       = (CACHE_WAY         > 1)  ? $clog2(CACHE_WAY)         : 1;
+        localparam int WORD_W_RAW  = (CACHE_LINE_WORDS  > 1)  ? $clog2(CACHE_LINE_WORDS)  : 0;
+        localparam int WORD_W      = (WORD_W_RAW  > 0)  ? WORD_W_RAW          : 1;
+        localparam int TAG_W       = FINAL_ADDR_WIDTH - OFF_W - IDX_W_RAW;
 
-        // Single-cycle reference data memory. Inits to 0 to match the
-        // data_memory AXI slave (which clears its array at time 0).
         logic signed [FINAL_DATA_WIDTH-1:0] memory [DEPTH];
         logic signed [FINAL_DATA_WIDTH-1:0] cache [SETS][CACHE_WAY][CACHE_LINE_WORDS];
         logic cache_valid [SETS][CACHE_WAY];
@@ -78,7 +52,6 @@ package mem_predictor_pkg;
         logic [FINAL_ADDR_WIDTH-3:0] OldTagAddr;
         logic [FINAL_ADDR_WIDTH-3:0] AddressAlign;
 
-        // ── MEM/WB pipeline-register shadows (emit-before-update) ────────────
         logic signed [FINAL_DATA_WIDTH-1:0] q_ReadDataW;
         gpr_t                               q_RdW;
         logic                               q_RegWriteW;
@@ -91,6 +64,7 @@ package mem_predictor_pkg;
         move_operation_t                    q_MoveOperationW;
         logic                               q_FPURegWriteW;
 
+        // Creates the expected item and the export port, then resets the shadow state.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             exp_port = new("exp_port",this);
@@ -98,6 +72,7 @@ package mem_predictor_pkg;
             reset_shadow();
         endfunction:build_phase
 
+        // Resets the shadow state and clears the reference memory.
         virtual task reset_phase (uvm_phase phase);
             super.reset_phase(phase);
             reset_shadow();
@@ -133,13 +108,14 @@ package mem_predictor_pkg;
             cache_hit = 1'b0;
         endfunction:reset_shadow
 
+        // Computes the reference cache lookup, hit detection, and update for one memory item.
         function void cache_predict (mem_item t);
             CPUAddr = t.ALUOutM[FINAL_ADDR_WIDTH-1:0];
             cache_hit_array = '0;
             cache_hit = 1'b0;
             CpuOffset = CPUAddr[OFF_W-1:0];
             AddressAlign = 'b0;
-            AddressAlign = {t.ALUOutM[FINAL_ADDR_WIDTH-1:OFF_W], {(OFF_W - 2){1'b0}}}; // Align to word boundary for memory array access
+            AddressAlign = {t.ALUOutM[FINAL_ADDR_WIDTH-1:OFF_W], {(OFF_W - 2){1'b0}}};
             
             if(CACHE_WAY == CACHE_TOTAL_LINES)
             begin
@@ -228,7 +204,6 @@ package mem_predictor_pkg;
             end:direct_mapped
             else
             begin:set_associative
-                // ── Hit detection across all ways ────────────────────────────
                 foreach(cache_hit_array[i])
                     cache_hit_array[i] = 1'b0;
                 cache_hit = 1'b0;
@@ -241,9 +216,6 @@ package mem_predictor_pkg;
                     end
                 end
 
-                // ── Victim selection (mirror cache.sv): default to the LRU way,
-                //    but any invalid way takes priority (lowest index wins). The
-                //    lru_way loop reproduces the DUT's last-two-way comparison.
                 lru_way = '0;
                 for(int way = 1; way < CACHE_WAY; way++)
                 begin
@@ -257,19 +229,11 @@ package mem_predictor_pkg;
                         cache_victim[CpuIdx] = WAY_W'(way);
                 end
 
-                // Word-base address of the victim line (for write-back) and of
-                // the requested line (refill uses AddressAlign) - arithmetic
-                // addressing, the same scheme the direct-mapped path uses. When
-                // fully associative (WAY == TOTAL_LINES) there is no index field.
                 if(CACHE_WAY == CACHE_TOTAL_LINES)
                     OldTagAddr = {cache_tag[CpuIdx][cache_victim[CpuIdx]], {(OFF_W-2){1'b0}}};
                 else
                     OldTagAddr = {cache_tag[CpuIdx][cache_victim[CpuIdx]], CpuIdx, {(OFF_W-2){1'b0}}};
 
-                // Only present hit data on a serviced cycle. During a masked
-                // hit (line present but the FSM is busy, CacheHitM == 0) the DUT
-                // drives ReadDataM = 0, so the model must too - mirrors the
-                // direct-mapped path and cache.sv's CacheHit-gated read mux.
                 q_ReadDataW = 0;
                 if(cache_hit && t.CacheHitM)
                 begin
@@ -322,11 +286,6 @@ package mem_predictor_pkg;
                     end:read_allocate
                 end:read_way_scenario
 
-                // ── LRU counter update (mirror cache.sv): on a serviced access
-                //    increment the hit way and decrement every other way, both
-                //    saturating. Performed after victim selection so this access
-                //    sees the pre-update counters, like the DUT's registered
-                //    lru_way. No counter is poked on allocate (matches the DUT).
                 if(t.CacheHitM)
                 begin
                     for(int way = 0; way < CACHE_WAY; way++)
@@ -346,81 +305,8 @@ package mem_predictor_pkg;
             end:set_associative
         endfunction:cache_predict
 
-        // Compute the NEXT-cycle *W shadow from this cycle's *M inputs. The
-        // store commits then the load is read back (the single-cycle golden
-        // for the whole cache/AXI path). Called only on a serviced cycle
-        // (rst asserted, CacheHitM == 1).
+        // Copies the current *M inputs into the *W shadow registers for the next cycle.
         function void update_shadow (mem_item t);
-            // q_ReadDataW = '0;
-            // if(t.MemWriteM && t.CacheHitM)
-            // begin:ReadWrite_shadow_update
-            //     case(load_store_t'(t.funct3M))
-            //         W: memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]] = t.WriteDataM;
-            //         HW:  case(t.ALUOutM[1])
-            //             1'b1: memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][FINAL_DATA_WIDTH-1:FINAL_DATA_WIDTH/2] = t.WriteDataM[FINAL_DATA_WIDTH-1:FINAL_DATA_WIDTH/2];
-            //             1'b0: memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][FINAL_DATA_WIDTH/2-1:'b0] = t.WriteDataM[FINAL_DATA_WIDTH/2-1:0];
-            //         endcase
-            //         B:  case(t.ALUOutM[1:0])
-            //             2'b11: memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][FINAL_DATA_WIDTH-1:(3*(FINAL_DATA_WIDTH/4))] = t.WriteDataM[FINAL_DATA_WIDTH-1:(3*(FINAL_DATA_WIDTH/4))];
-            //             2'b10: memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][(3*(FINAL_DATA_WIDTH/4))-1:(FINAL_DATA_WIDTH/2)] = t.WriteDataM[(3*(FINAL_DATA_WIDTH/4))-1:(FINAL_DATA_WIDTH/2)];
-            //             2'b01: memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][(FINAL_DATA_WIDTH/2)-1:(FINAL_DATA_WIDTH/4)] = t.WriteDataM[(FINAL_DATA_WIDTH/2)-1:(FINAL_DATA_WIDTH/4)];
-            //             2'b00: memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][(FINAL_DATA_WIDTH/4)-1:'b0] = t.WriteDataM[(FINAL_DATA_WIDTH/4)-1:0];
-            //         endcase
-            //     endcase
-            // end:ReadWrite_shadow_update
-            // case(load_store_t'(t.funct3M))
-            //     W: q_ReadDataW = memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]];
-            //     HW:  case(t.ALUOutM[1])
-            //             1'b1:   begin
-            //                         q_ReadDataW[(FINAL_DATA_WIDTH/2)-1:'b0] = memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][FINAL_DATA_WIDTH-1:(FINAL_DATA_WIDTH/2)];
-            //                         q_ReadDataW[FINAL_DATA_WIDTH-1:(FINAL_DATA_WIDTH/2)] = {FINAL_DATA_WIDTH/2{memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][(FINAL_DATA_WIDTH)-1]}};
-            //                     end
-            //             1'b0:   begin
-            //                         q_ReadDataW[(FINAL_DATA_WIDTH/2)-1:'b0] = memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][(FINAL_DATA_WIDTH/2)-1:'b0];
-            //                         q_ReadDataW[FINAL_DATA_WIDTH-1:(FINAL_DATA_WIDTH/2)] = {FINAL_DATA_WIDTH/2{memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][(FINAL_DATA_WIDTH/2)-1]}};
-            //                     end
-            //         endcase
-            //     HWU: case(t.ALUOutM[1]) //For unsigned  the most significant bits remain zero
-            //             1'b1:   begin
-            //                         q_ReadDataW[(FINAL_DATA_WIDTH/2)-1:'b0] = memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][FINAL_DATA_WIDTH-1:(FINAL_DATA_WIDTH/2)];
-            //                     end
-            //             1'b0:   begin
-            //                         q_ReadDataW[(FINAL_DATA_WIDTH/2)-1:'b0] = memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][(FINAL_DATA_WIDTH/2)-1:'b0];
-            //                     end
-            //         endcase
-            //     B:  case(t.ALUOutM[1:0])
-            //             2'b11:  begin
-            //                         q_ReadDataW[(FINAL_DATA_WIDTH/4)-1:'b0] = memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][FINAL_DATA_WIDTH-1:(3*(FINAL_DATA_WIDTH/4))];
-            //                         q_ReadDataW[FINAL_DATA_WIDTH-1:(FINAL_DATA_WIDTH/4)] = {3*(FINAL_DATA_WIDTH/4){memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][(FINAL_DATA_WIDTH)-1]}};
-            //                     end
-            //             2'b10:  begin
-            //                         q_ReadDataW[(FINAL_DATA_WIDTH/4)-1:'b0] = memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][(3*(FINAL_DATA_WIDTH/4))-1:(FINAL_DATA_WIDTH/2)];
-            //                         q_ReadDataW[FINAL_DATA_WIDTH-1:(FINAL_DATA_WIDTH/4)] = {3*(FINAL_DATA_WIDTH/4){memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][(3*FINAL_DATA_WIDTH/4)-1]}};
-            //                     end
-            //             2'b01:  begin
-            //                         q_ReadDataW[(FINAL_DATA_WIDTH/4)-1:'b0] = memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][(FINAL_DATA_WIDTH/2)-1:(FINAL_DATA_WIDTH/4)];
-            //                         q_ReadDataW[FINAL_DATA_WIDTH-1:(FINAL_DATA_WIDTH/4)] = {3*(FINAL_DATA_WIDTH/4){memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][(FINAL_DATA_WIDTH/2)-1]}};
-            //                     end
-            //             2'b00:  begin
-            //                         q_ReadDataW[(FINAL_DATA_WIDTH/4)-1:'b0] = memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][(FINAL_DATA_WIDTH/4)-1:'b0];
-            //                         q_ReadDataW[FINAL_DATA_WIDTH-1:(FINAL_DATA_WIDTH/4)] = {3*(FINAL_DATA_WIDTH/4){memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][(FINAL_DATA_WIDTH/4)-1]}};
-            //                     end
-            //         endcase
-            //     BU:  case(t.ALUOutM[1:0]) //For unsigned the most significant bits remain zero
-            //             2'b11:  begin
-            //                         q_ReadDataW[(FINAL_DATA_WIDTH/4)-1:'b0] = memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][FINAL_DATA_WIDTH-1:(3*(FINAL_DATA_WIDTH/4))];
-            //                     end
-            //             2'b10:  begin
-            //                         q_ReadDataW[(FINAL_DATA_WIDTH/4)-1:'b0] = memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][(3*(FINAL_DATA_WIDTH/4))-1:(FINAL_DATA_WIDTH/2)];
-            //                     end
-            //             2'b01:  begin
-            //                         q_ReadDataW[(FINAL_DATA_WIDTH/4)-1:'b0] = memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][(FINAL_DATA_WIDTH/2)-1:(FINAL_DATA_WIDTH/4)];
-            //                     end
-            //             2'b00:  begin
-            //                         q_ReadDataW[(FINAL_DATA_WIDTH/4)-1:'b0] = memory[t.ALUOutM[FINAL_ADDR_WIDTH-1:2]][(FINAL_DATA_WIDTH/4)-1:'b0];
-            //                     end
-            //         endcase
-            // endcase
             q_RdW            = t.RdM;
             q_RegWriteW      = t.RegWriteM;
             q_SelectorW      = t.SelectorM;
@@ -433,15 +319,11 @@ package mem_predictor_pkg;
             q_FPURegWriteW   = t.FPURegWriteM;
         endfunction:update_shadow
 
-        // ── Emit-before-update reference model ───────────────────────────────
+        // Emits the expected item from the current shadow, then advances the shadow with the new item.
         virtual function void write (mem_item t);
-            // Async active-low rst clears the registered *W + reference memory
-            // immediately, so the reset defaults are emitted THIS cycle.
             if(!t.rst)
                 reset_shadow();
 
-            // Emit the *W shadow built last cycle (= what the DUT registered at
-            // the most recent posedge and the monitor sampled this cycle).
             exp.ReadDataW      = q_ReadDataW;
             exp.RdW            = q_RdW;
             exp.RegWriteW      = q_RegWriteW;
@@ -456,20 +338,14 @@ package mem_predictor_pkg;
             foreach(exp.memory[i])
                 exp.memory[i] = memory[i];
 
-            // Stamp the matching cycle's inputs for readable messaging.
             if(!(shadow_inputs == null))
                 exp.copy_inputs(shadow_inputs);
 
-            // Clone before publishing so the FIFO never holds the mutating exp.
             if(!$cast(exp_clone, exp.clone()))
                 `uvm_fatal("MEM_PRED", "Failed to clone expected item - check for non-cloneable fields")
             else
                 exp_port.write(exp_clone);
 
-            // Advance the shadow from this cycle's *M inputs, but only on a
-            // serviced cycle: not in reset (rst == 1) AND cache hit. On a miss
-            // the pipeline stalls - inputs are held and the shadow freezes
-            // (the store does not commit, *W hold their previous values).
             if(t.rst)
             begin
                 update_shadow(t);

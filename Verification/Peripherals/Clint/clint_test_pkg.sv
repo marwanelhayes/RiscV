@@ -1,14 +1,4 @@
-// =============================================================================
-// clint_test_pkg.sv
-// -----------------------------------------------------------------------------
-// CLINT test: active clint_env. First the UVM built-in register sequences run
-// through the APB frontdoor (hw reset, access, bit bash), then the random
-// scenarios of clint_seq. mtime is excluded from the reset compare and the bit
-// bash (see clint_reg_block_pkg).
-//
-// Configuration, environment, main sequence and objection handling come from
-// tb_base_pkg::block_test.
-// =============================================================================
+// Used by clint_top.
 package clint_test_pkg;
 
     import uvm_pkg::*;
@@ -18,17 +8,17 @@ package clint_test_pkg;
     import clint_seq_pkg::*;
     import clint_config_pkg::*;
 
-    // =========================================================================
-    // clint_test: stand-alone CLINT test
-    // =========================================================================
+    // Used by clint_top via run_test.
     class clint_test extends block_test #(clint_config, clint_env, clint_seq, virtual clint_interface);
 
         `uvm_component_utils(clint_test)
 
+        // Constructs the test component.
         function new (string name = "clint_test", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new
 
+        // Runs the register reset, access and bit-bash sequences and connects the interface to the main sequence.
         virtual task pre_main ();
             uvm_reg_hw_reset_seq  hw_reset = uvm_reg_hw_reset_seq::type_id::create("hw_reset");
             uvm_reg_access_seq    access   = uvm_reg_access_seq::type_id::create("access");
@@ -42,6 +32,7 @@ package clint_test_pkg;
             main_sequence.vif = configuration.vif;
         endtask:pre_main
 
+        // Holds the bus idle after the main sequence.
         virtual task post_main ();
             configuration.vif.idle();
         endtask:post_main

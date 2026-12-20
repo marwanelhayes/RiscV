@@ -1,16 +1,8 @@
-// =============================================================================
-// hazard_wr.sv
-// -----------------------------------------------------------------------------
-// Bind wrapper for the Hazard unit inside the full core (risc_top).
-//
-// Bound into the Hazard unit instance; copies its ports onto a hazard_interface
-// and publishes it in uvm_config_db, so the Hazard unit environment
-// monitors the stage passively inside riscv_processor.
-// =============================================================================
 import uvm_pkg::*;
 `include "uvm_macros.svh"
 import shared_pkg::*;
 
+// Used by risc_top via bind.
 interface hazard_wr 
 (   
     input   gpr_t Rs1E,
@@ -69,6 +61,7 @@ interface hazard_wr
     bit clk;
 
 
+    // Copies the hazard-unit DUT signals into the interface.
     always_comb
     begin
         hazard_intf.Rs1E =Rs1E; 
@@ -124,6 +117,7 @@ interface hazard_wr
         hazard_intf.ForwardFloatingCE = ForwardFloatingCE;
     end
 
+    // Generates the clock.
     initial 
     begin
         clk = 0;
@@ -138,6 +132,7 @@ interface hazard_wr
         .clk(clk)
     );
     
+    // Publishes the hazard virtual interface in the configuration database.
     initial
     begin
         uvm_config_db #(virtual hazard_interface)::set(null,"","INTF",hazard_intf.RISC);

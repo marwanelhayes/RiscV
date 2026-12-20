@@ -1,75 +1,25 @@
-// =============================================================================
-// commit_checker.sv
-// -----------------------------------------------------------------------------
-// Full-core architectural checker: lock-steps the ISA golden model
-// (riscv_iss_pkg) with the core and reports the first divergences.
-//
-// Bound into riscv_processor from risc_top. Every signal is sampled at the
-// falling edge, when the cycle's combinational values are settled and before
-// the next rising edge latches them.
-//
-// Events compared:
-//   - M commit (ValidM && !StallM): step the ISS with the interrupt lines
-//     sampled at M entry. Compare the PC, trap decision and trap/xRET target.
-//     Check privilege, fflags, mstatus.FS and trap CSRs after the committing edge.
-//   - Compare stores with the same ISS step. An SC / AMO* cache write can
-//     complete before commit during an I-cache stall; retain its data until M advances.
-//   - WB write (a new instruction in MEM/WB): rd/value and frd/value must match
-//     the oldest register write the ISS performed.
-//
-// The program ends at a self-loop (JAL x0, 0); the checker then triggers the
-// global "ISS_DONE" uvm_event.
-//
-// Compliance programs (riscv-tests, see Verification/Core/Compliance) also have a
-// data image (dmem.hex, preloaded into the ISS here and into the TB data memory
-// by risc_top) and a tohost address (tohost.txt). Their end is the first store
-// to tohost: 1 means the test passed, any other value v means test case v>>1
-// failed. risc_test drains the pipeline and triggers
-// "ISS_FINAL", on which the checker verifies that every expected write was
-// seen (still inside the UVM run phase, so the errors are counted).
-//
-// time/timeh: both models read the TB's MTime (the DUT's MTimeM, latched with the
-// interrupt lines when the instruction entered M), not the DUT's read value, so the DUT read path is checked.
-//
-// With +SPIKE (and -sv_lib Verification/Reference/spike/libspike_dpi), Spike is
-// stepped next to the ISS on every commit with the same inputs and the two
-// commit records must be identical. The DUT is already checked against the
-// ISS, so a Spike-only mismatch means the ISS and the RTL share a misreading
-// of the spec (see Verification/Reference/spike/spike_dpi.cc for the core profile Spike runs with).
-//
-// SoC mode (MAP != BENCH_MAP, soc_top): both models run the core's
-// map (MAP, RESET_VECTOR): the image at MAP.MemBase, the boot ROM words that
-// soc_top read from the DUT ROM (riscv_iss_pkg::soc_rom_words), the device list
-// SOC_DEV_*. The Uc* ports carry the committing instruction's uncached access
-// (the MMIO feed): an I/O load takes the DUT's value, an I/O store and the
-// load address are compared, and an uncached access the ISS did not make is an
-// error. The program ends at the commit of its finisher write (a pass or fail
-// code to SOC_FINISHER_BASE), not at a self-loop. risc_top leaves the Uc* ports
-// unconnected (their defaults: no access).
-// =============================================================================
 import uvm_pkg::*;
 `include "uvm_macros.svh"
 import shared_pkg::*;
 import riscv_iss_pkg::*;
 import tb_base_pkg::*;
 
+// Used by risc_top and soc_top via bind.
 module commit_checker
 #(
-    parameter pma_map_t    MAP          = BENCH_MAP,            // the bound core's PMA_MAP
-    parameter logic [63:0] RESET_VECTOR = BENCH_RESET_VECTOR    // the bound core's RESET_VECTOR
+    parameter pma_map_t    MAP          = BENCH_MAP,
+    parameter logic [63:0] RESET_VECTOR = BENCH_RESET_VECTOR
 )
 (
     input logic                        clk,
     input logic                        rst,
 
-    // ── Interrupt lines ───────────────────────────────────────────────────────
     input logic                        ExternalInterruptM,
     input logic                        TimerInterruptM,
     input logic                        SoftwareInterruptM,
-    input logic                        SExternalInterruptM,   // S external line (TB pulse until the PLIC)
-    input logic [63:0]                 MTime,                // DUT MTimeM (time/timeh, Sstc)
+    input logic                        SExternalInterruptM,
+    input logic [63:0]                 MTime,
 
-    // ── M stage (commit point) ────────────────────────────────────────────────
     input logic                        TrapIsSet,
     input logic                        TrapTakenM,
     input logic [FINAL_DATA_WIDTH-1:0] CsrOutPC,
@@ -80,24 +30,27 @@ module commit_checker
     input logic [FINAL_DATA_WIDTH-1:0] SepcM,
     input logic [FINAL_DATA_WIDTH-1:0] ScauseM,
     input logic [FINAL_DATA_WIDTH-1:0] StvalM,
-    input priv_mode_t                  PrivModeM,            // csr_file.PrivMode
-    input logic [4:0]                  FflagsM,              // csr_file.Fflags
-    input logic [1:0]                  MStatusFSM,           // csr_file.MStatusFS
+    input priv_mode_t                  PrivModeM,
+    input logic [4:0]                  FflagsM,
+    input logic [1:0]                  MStatusFSM,
 
-    // ── MEM stage (stores) ────────────────────────────────────────────────────
     input logic                        ValidM,
     input logic                        StallM,
     input logic                        MemWriteM,
     input logic [FINAL_DATA_WIDTH-1:0] ALUOutM,
     input logic [2:0]                  funct3M,
     input logic [FINAL_DATA_WIDTH-1:0] WriteDataM,
-    input logic [FINAL_DATA_WIDTH-1:0] PCPlus4M,           // next sequential PC (PC + 2 or PC + 4)
-    input logic                        IsCompressedM,      // 16-bit instruction in M
+    input logic [FINAL_DATA_WIDTH-1:0] PCPlus4M,
+    input logic                        IsCompressedM,
     input logic                        AmoM,
-    input logic                        AtomicStoreM,         // SC / AMO* cache write completes
-    input logic [FINAL_DATA_WIDTH-1:0] AtomicStoreDataM,     // its data (before lane replication)
+    input logic                        AtomicStoreM,
+    input logic [FINAL_DATA_WIDTH-1:0] AtomicStoreDataM,
+    input logic [63:0]                 FpStoreDataM,
+    input logic                        DataWriteM = 1'b0,
+    input logic [FINAL_DATA_WIDTH-1:0] DataWriteAddrM = '0,
+    input logic [FINAL_DATA_WIDTH-1:0] DataWriteDataM = '0,
+    input logic [FINAL_DATA_WIDTH/8-1:0] DataWriteByteEnM = '0,
 
-    // ── WB stage (register writes) ───────────────────────────────────────────
     input logic                        ValidW,
     input logic                        StallW,
     input logic                        RegWriteW,
@@ -107,22 +60,21 @@ module commit_checker
     input fpr_t                        RdFW,
     input logic [FINAL_FLP_WIDTH-1:0]  FPUOutW,
 
-    // ── MMIO feed (SoC): uncached access of the M instruction ────────────────
-    input logic                        UcValid  = 1'b0,      // access done (uncached_port Done)
+    input logic                        UcValid  = 1'b0,
     input logic                        UcWrite  = 1'b0,
-    input logic [63:0]                 UcAddr   = '0,        // exact physical address
-    input logic [FINAL_DATA_WIDTH-1:0] UcRData  = '0,        // load data, bus byte lanes
-    input logic [FINAL_DATA_WIDTH-1:0] UcWData  = '0,        // store data, bus byte lanes
-    input logic [FINAL_DATA_WIDTH/8-1:0] UcByteEn = '0       // store strobes
+    input logic [63:0]                 UcAddr   = '0,
+    input logic [FINAL_DATA_WIDTH-1:0] UcRData  = '0,
+    input logic [FINAL_DATA_WIDTH-1:0] UcWData  = '0,
+    input logic [FINAL_DATA_WIDTH/8-1:0] UcByteEn = '0
 );
 
     localparam int XL = FINAL_DATA_WIDTH;
-    localparam logic [31:0] SELF_LOOP = 32'h0000_006F;      // JAL x0, 0
+    localparam logic [31:0] SELF_LOOP = 32'h0000_006F;
     localparam bit          SOC       = (MAP != BENCH_MAP);
 
     typedef struct { int rd; logic [XL-1:0] val; xlen_t pc; } wr_t;
+    typedef struct { int rd; logic [FINAL_FLP_WIDTH-1:0] val; xlen_t pc; } fwr_t;
 
-    // ── Spike lock-step (Verification/Reference/spike/spike_dpi.cc) ─────────────────
     import "DPI-C" function int  spike_init(int xlen, string image, int unsigned mvendorid, string data_image);
     import "DPI-C" function void spike_reset();
     import "DPI-C" function void spike_step(input bit ext, input bit tmr, input bit sw, input bit sext,
@@ -130,7 +82,7 @@ module commit_checker
         output longint unsigned pc, output int unsigned insn, output bit trap, output bit interrupt,
         output longint unsigned cause, output longint unsigned tval,
         output bit rd_we, output int rd, output longint unsigned rd_val,
-        output bit frd_we, output int frd, output int unsigned frd_val,
+        output bit frd_we, output int frd, output longint unsigned frd_val,
         output bit st_we, output longint unsigned st_addr, output int st_size,
         output longint unsigned st_data, output longint unsigned next_pc);
     import "DPI-C" function void spike_soc(longint unsigned mem_base, int mem_log2, longint unsigned rom_base,
@@ -140,32 +92,41 @@ module commit_checker
     import "DPI-C" function void spike_mmio(input bit valid, input bit write, input longint unsigned addr,
                                             input longint unsigned rdata);
 
-    localparam int SPIKE_MAX_ERRORS = 10;   // the models diverge after the first mismatch
+    localparam int SPIKE_MAX_ERRORS = 10;
 
-    bit          use_spike;               // +SPIKE given
-    bit          trace;                   // +TRACE given
-    bit          spike_on;                // still comparing
+    bit          use_spike;
+    bit          trace;
+    bit          spike_on;
     int unsigned spike_commits, spike_errors;
 
     riscv_iss    iss;
-    wr_t         gpr_q[$], fpr_q[$];
+    wr_t         gpr_q[$];
+    fwr_t        fpr_q[$];
     bit          AtomicSeen;
+    logic [63:0] FsdBytes = '0;
+    logic [7:0]  FsdMask = '0;
     logic [XL-1:0] AtomicData;
-    iss_commit_t hist[$];                 // last commits, for error context
-    bit          w_new;                   // MEM/WB loaded at the last edge
-    bit          check_trap_csrs;         // a trap was taken at the last edge
-    bit          check_priv;              // an instruction committed at the last edge
+    iss_commit_t hist[$];
+    bit          w_new;
+    bit          check_trap_csrs;
+    bit          check_priv;
     bit          done;
-    bit          tohost_on;               // compliance program: end on a store to tohost
+    bit          tohost_on;
     xlen_t       tohost_addr, tohost_val;
     int unsigned commits, traps, interrupts, errors, pmp_faults;
-    int unsigned cause_n[int unsigned];   // exceptions by cause
-    int unsigned to_s_n;                  // traps taken in S-mode
-    int unsigned pf_to_s_n;               // page faults (12, 13, 15) taken in S-mode
+    int unsigned cause_n[int unsigned];
+    int unsigned to_s_n;
+    int unsigned pf_to_s_n;
     uvm_event    done_ev, final_ev;
 
+    bit          off = $test$plusargs("NO_COSIM");
+    bit          open_end = $test$plusargs("UART_DONE");
+
+    // Creates the ISS model and loads the program image unless checking is off.
     initial
-    begin
+    begin : init_blk
+        if(off)
+            disable init_blk;
         iss = new();
         iss.pma_map = MAP;
         iss.reset_pc = xlen_t'(RESET_VECTOR);
@@ -188,7 +149,7 @@ module commit_checker
         end
         done_ev  = uvm_event_pool::get_global("ISS_DONE");
         final_ev = uvm_event_pool::get_global("ISS_FINAL");
-        trace     = $test$plusargs("TRACE");    // +TRACE: print every ISS commit record
+        trace     = $test$plusargs("TRACE");
         use_spike = $test$plusargs("SPIKE");
         if(use_spike)
         begin
@@ -207,14 +168,17 @@ module commit_checker
             spike_on = 1;
         end
         final_ev.wait_trigger();
-        if(gpr_q.size() || fpr_q.size())
+        if(!open_end && (gpr_q.size() || fpr_q.size()))
             `uvm_error("ISS_CHK", $sformatf("expected writes never seen: %0d integer, %0d FP",
                                             gpr_q.size(), fpr_q.size()))
         if(commits == 0)
             `uvm_error("ISS_CHK", "no instruction was committed")
         if(!done)
-            `uvm_error("ISS_CHK", SOC ? "the program never wrote the finisher" :
-                                  tohost_on ? "the program never wrote tohost" : "the program never reached its end (self-loop)")
+        begin
+            if(!open_end)
+                `uvm_error("ISS_CHK", SOC ? "the program never wrote the finisher" :
+                                      tohost_on ? "the program never wrote tohost" : "the program never reached its end (self-loop)")
+        end
         else if(tohost_on)
         begin
             if(tohost_val == 1)
@@ -237,6 +201,7 @@ module commit_checker
         end
     end
 
+    // Returns true when the named file can be opened.
     function automatic bit file_exists(string path);
         int fd = $fopen(path, "r");
         if(fd != 0)
@@ -244,12 +209,14 @@ module commit_checker
         return fd != 0;
     endfunction
 
+    // Formats one ISS commit record as text.
     function automatic string fmt(iss_commit_t c);
         return $sformatf("pc=%h insn=%h trap=%0d cause=%h rd_we=%0d x%0d=%h frd_we=%0d f%0d=%h st=%0d next=%h",
                          c.pc, c.insn, c.trap, c.cause, c.rd_we, c.rd, c.rd_val,
                          c.frd_we, c.frd, c.frd_val, c.st_we, c.next_pc);
     endfunction
 
+    // Counts a checker error and reports it with the recent commit history.
     function automatic void fail(string what);
         string ctx = "";
         errors++;
@@ -257,15 +224,16 @@ module commit_checker
         `uvm_error("ISS_CHK", $sformatf("%s\n  last ISS commits (oldest first):%s", what, ctx))
     endfunction
 
-    // Step Spike with the inputs the ISS just used and compare the two records
+    // Steps Spike with the inputs the ISS used and compares the two commit records.
     function automatic void spike_check(iss_commit_t r, bit ext, bit tmr, bit sw, bit sext, logic [XL-1:0] csr_rdata,
                                         logic [63:0] mtime);
         iss_commit_t s;
         longint unsigned pc, cause, tval, rd_val, st_addr, st_data, next_pc;
-        int unsigned     insn, frd_val;
+        int unsigned     insn;
+        longint unsigned frd_val;
         bit              trap, intr, rd_we, frd_we, st_we;
         int              rd, frd, st_size;
-        logic [XL-1:0]   st_mask;
+        logic [63:0]     st_mask;
         string           diff;
 
         spike_step(ext, tmr, sw, sext, 64'(csr_rdata), mtime, pc, insn, trap, intr, cause, tval,
@@ -287,7 +255,7 @@ module commit_checker
         s.st_we = st_we;
         s.st_addr = xlen_t'(st_addr);
         s.st_size = st_size;
-        s.st_data = xlen_t'(st_data);
+        s.st_data = st_data;
         s.next_pc = xlen_t'(next_pc);
 
         diff = "";
@@ -316,7 +284,7 @@ module commit_checker
                 diff = {diff, " st_we"};
             else if(s.st_we)
             begin
-                st_mask = (s.st_size >= XL/8) ? '1 : ((XL'(1) << (8*s.st_size)) - 1);
+                st_mask = (s.st_size >= 8) ? '1 : ((64'(1) << (8*s.st_size)) - 1);
                 if((s.st_addr !== r.st_addr) || (s.st_size != r.st_size) ||
                    ((s.st_data & st_mask) !== (r.st_data & st_mask)))
                     diff = {diff, " store"};
@@ -338,7 +306,8 @@ module commit_checker
         end
     endfunction
 
-    always @(negedge clk or negedge rst)
+    // Resets the checker state on reset and compares each retired instruction against the ISS.
+    always @(negedge clk or negedge rst) if(!off)
     begin
         if(!rst)
         begin
@@ -355,11 +324,7 @@ module commit_checker
         end
         else
         begin
-            // After the program end only writes of instructions the ISS already
-            // committed are checked; anything later (e.g. an interrupt taken on
-            // the final self-loop) is outside the program.
 
-            // ── Trap CSRs one cycle after a trap ───────────────────────────────
             if(check_trap_csrs)
             begin
                 if(iss.last_trap_to_s)
@@ -384,7 +349,6 @@ module commit_checker
                 check_priv = 0;
             end
 
-            // ── WB: register writes of the instruction that entered MEM/WB ─────
             if(w_new && ValidW)
             begin
                 if(RegWriteW && (RdW != zero))
@@ -412,11 +376,11 @@ module commit_checker
                     end
                     else
                     begin
-                        wr_t e;
+                        fwr_t e;
                         e = fpr_q.pop_front();
-                        if((e.rd != int'(RdFW)) || (e.val[FINAL_FLP_WIDTH-1:0] !== FPUOutW))
+                        if((e.rd != int'(RdFW)) || (e.val !== FPUOutW))
                             fail($sformatf("FP write mismatch (pc %h): DUT f%0d=%h ISS f%0d=%h",
-                                           e.pc, RdFW, FPUOutW, e.rd, e.val[FINAL_FLP_WIDTH-1:0]));
+                                           e.pc, RdFW, FPUOutW, e.rd, e.val));
                     end
                 end
             end
@@ -429,7 +393,20 @@ module commit_checker
                 AtomicData = AtomicStoreDataM;
             end
 
-            // ── M: commit point ────────────────────────────────────────────────
+            if(DataWriteM)
+            begin
+                for(int b = 0; b < XL/8; b++)
+                begin
+                    int off;
+                    off = int'(longint'(DataWriteAddrM & ~FINAL_DATA_WIDTH'(XL/8 - 1)) - longint'(ALUOutM)) + b;
+                    if(DataWriteByteEnM[b] && (off >= 0) && (off < 8))
+                    begin
+                        FsdBytes[8*off +: 8] = DataWriteDataM[8*b +: 8];
+                        FsdMask[off] = 1'b1;
+                    end
+                end
+            end
+
             if(ValidM && !StallM && !done)
             begin
                 iss_commit_t r;
@@ -453,8 +430,6 @@ module commit_checker
                 if(hist.size() > 10)
                     void'(hist.pop_front());
 
-                // MMIO feed: a device access must match the DUT's; the DUT may access the bus
-                // only for an I/O access of the ISS or one the bus refused (hole: access fault)
                 if(iss.uc_err != "")
                     fail($sformatf("pc %h: %s", r.pc, iss.uc_err));
                 else if(UcValid && !iss.uc_used && !(r.trap && !r.interrupt && r.cause inside {5, 7}))
@@ -491,7 +466,7 @@ module commit_checker
                 if(r.rd_we)
                     gpr_q.push_back('{r.rd, r.rd_val, r.pc});
                 if(r.frd_we)
-                    fpr_q.push_back('{r.frd, XL'(r.frd_val), r.pc});
+                    fpr_q.push_back('{r.frd, FINAL_FLP_WIDTH'(r.frd_val), r.pc});
 
                 dut_store = (MemWriteM && !AmoM && !TrapTakenM) || AtomicSeen;
                 if(dut_store !== r.st_we)
@@ -501,7 +476,14 @@ module commit_checker
                     size = 1 << funct3M[1:0];
                     mask = (size == XL/8) ? '1 : ((XL'(1) << (8*size)) - 1);
                     data = (AtomicSeen ? AtomicData : WriteDataM) & mask;
-                    if(ALUOutM !== r.st_addr || size != r.st_size || data !== r.st_data)
+                    if((XL == 32) && (size == 8))
+                    begin
+                        if(ALUOutM !== r.st_addr || size != r.st_size || FsdMask !== 8'hFF || FsdBytes !== r.st_data ||
+                           FpStoreDataM !== r.st_data)
+                            fail($sformatf("FSD mismatch at pc %h: DUT [%h] size %0d writes %h (bytes %b) source %h, ISS [%h] size %0d data %h",
+                                           dut_pc, ALUOutM, size, FsdBytes, FsdMask, FpStoreDataM, r.st_addr, r.st_size, r.st_data));
+                    end
+                    else if(ALUOutM !== r.st_addr || size != r.st_size || data !== r.st_data)
                         fail($sformatf("store mismatch at pc %h: DUT [%h] size %0d data %h, ISS [%h] size %0d data %h",
                                        dut_pc, ALUOutM, size, data, r.st_addr, r.st_size, r.st_data));
                 end
@@ -531,7 +513,11 @@ module commit_checker
                 end
             end
             if(!StallM)
+            begin
                 AtomicSeen = 0;
+                FsdBytes = '0;
+                FsdMask = '0;
+            end
             w_new = !StallW;
         end
     end

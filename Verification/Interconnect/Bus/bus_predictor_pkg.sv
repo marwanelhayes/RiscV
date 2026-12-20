@@ -1,33 +1,4 @@
-// =============================================================================
-// bus_predictor_pkg.sv
-// -----------------------------------------------------------------------------
-// Reference model of the SoC bus, written from the SoC address map and AMBA AXI4, never from the RTL.
-//
-// Address map (QEMU virt):
-//   boot ROM     0x0000_1000, 4 KiB     read-only, writes -> SLVERR
-//   finisher     0x0010_0000, 4 KiB \
-//   CLINT        0x0200_0000, 64 KiB |  I/O window [0x0010_0000, 0x1000_1000):
-//   PLIC         0x0C00_0000, 64 MiB |  one APB device each; an address inside the
-//   UART         0x1000_0000, 256 B  /  window that no device claims -> SLVERR
-//   DRAM         0x8000_0000, 64 MiB    leaves the SoC (sparse RAM)
-//   anywhere else                       DECERR
-// Responses: a read gets ARLEN+1 beats, a write one response. A burst to an APB
-// device (ARLEN/AWLEN != 0) gets SLVERR on every beat and no APB transfer.
-//
-// APB side (32-bit data, TB device models answer PSLVERR = 0):
-//   - RV32: one transfer at the word address, the device word in the lane
-//   - RV64 write: strobes cover both halves -> two transfers, low word first;
-//     only the upper half -> one transfer at base + 4; only the lower half -> one
-//     transfer at base. Strobes, data and offset are those of the half.
-//   - RV64 read: size 8 -> two transfers; otherwise the half the address is in.
-//     The lane that was not transferred reads 0.
-//   - offset = byte address inside the device window (PADDR[1:0] = AXI address[1:0],
-//     the UART picks byte registers by it), PSTRB = 0 on a read.
-//
-// State: byte-addressed DRAM, one word memory per device (TB register files,
-// unwritten words read 0) and the ROM words from the spec.
-// Read data of an error beat is not predicted (the item compare skips it).
-// =============================================================================
+// Used by bus_env_pkg and bus_subscriber_pkg.
 package bus_predictor_pkg;
 
     import uvm_pkg::*;
@@ -41,7 +12,19 @@ package bus_predictor_pkg;
 
     localparam bit WIDE = (DW == 64);
 
-    // Region of an address from the spec map
+    // Returns the DRAM model response for a beat address: row [11:4] equal to 8'hEE gives SLVERR and 8'hDD gives DECERR.
+    function automatic axi_resp_t dram_resp (bit [31:0] a);
+        if (ram_err_mode)
+        begin
+            if (a[11:4] == 8'hEE)
+                return AXI_SLVERR;
+            if (a[11:4] == 8'hDD)
+                return AXI_DECERR;
+        end
+        return AXI_OKAY;
+    endfunction:dram_resp
+
+    // Returns the memory map region of an address.
     function automatic bus_region_t region_of (bit [31:0] a);
         if (a >= 32'h0010_0000 && a < 32'h1000_1000)
         begin
@@ -62,8 +45,9 @@ package bus_predictor_pkg;
         return R_HOLE;
     endfunction:region_of
 
-    // Which hole or I/O gap an address is in
+    // Returns the kind of hole or I/O gap an address lies in.
     function automatic hole_kind_t hole_of (bit [31:0] a);
+        // Selects the hole kind by region and address.
         case (region_of(a))
             R_IO_GAP:
             begin
@@ -87,20 +71,22 @@ package bus_predictor_pkg;
         endcase
     endfunction:hole_of
 
-    // Boot ROM word from the spec (5 instructions, rest 0)
+    // Returns the boot ROM word at an index.
     function automatic bit [31:0] rom_word (int unsigned idx);
+        // Selects the ROM word by index.
         case (idx)
-            0: return 32'hf1402573;     // csrr  a0, mhartid
-            1: return 32'h00000593;     // li    a1, 0
-            2: return 32'h00100293;     // li    t0, 1
-            3: return 32'h01f29293;     // slli  t0, t0, 31
-            4: return 32'h00028067;     // jr    t0
+            0: return 32'hf1402573;
+            1: return 32'h00000593;
+            2: return 32'h00100293;
+            3: return 32'h01f29293;
+            4: return 32'h00028067;
             default: return 32'h0;
         endcase
     endfunction:rom_word
 
-    // log2 of a device window: finisher 4 KiB, CLINT 64 KiB, PLIC 64 MiB, UART 256 B
+    // Returns the log2 of the window size of a device region.
     function automatic int unsigned window_log2 (bus_region_t r);
+        // Selects the window size by region.
         case (r)
             R_FINISHER: return 12;
             R_CLINT:    return 16;
@@ -109,7 +95,9 @@ package bus_predictor_pkg;
         endcase
     endfunction:window_log2
 
+    // Returns the APB device index of a device region.
     function automatic bit [1:0] dev_index (bus_region_t r);
+        // Selects the device index by region.
         case (r)
             R_FINISHER: return 2'd0;
             R_CLINT:    return 2'd1;
@@ -118,18 +106,20 @@ package bus_predictor_pkg;
         endcase
     endfunction:dev_index
 
+    // Used by bus_env.
     class bus_predictor extends base_predictor #(bus_item);
 
         `uvm_component_utils(bus_predictor)
 
+        // Constructs the bus_predictor.
         function new (string name = "bus_predictor", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new
 
-        bit [7:0]  dram   [bit [31:0]];      // byte-addressed DRAM
-        bit [31:0] devmem [bit [33:0]];      // key {dev, word offset}
+        bit [7:0]  dram   [bit [31:0]];
+        bit [31:0] devmem [bit [33:0]];
 
-        // The map in this file is the spec's; shared_pkg (used by the RTL) must agree
+        // Reports an error if the shared_pkg SoC address constants differ from the map of this file.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             if (SOC_DRAM_BASE != 64'h8000_0000 || SOC_DRAM_LOG2 != 26 || SOC_ROM_BASE != 64'h1000 || SOC_ROM_LOG2 != 12 ||
@@ -138,12 +128,13 @@ package bus_predictor_pkg;
                 `uvm_error(get_type_name(), "shared_pkg SoC address constants differ from the spec map")
         endfunction:build_phase
 
+        // Returns the stored 32-bit word of a device at a byte offset.
         function bit [31:0] dev_word (bit [1:0] dev, bit [31:0] byte_off);
             bit [33:0] key = {dev, byte_off[31:2]};
             return devmem.exists(key) ? devmem[key] : 32'h0;
         endfunction:dev_word
 
-        // Apply the byte strobes of one 32-bit word write
+        // Applies the byte strobes of one 32-bit word write to the device model.
         function void dev_write (bit [1:0] dev, bit [31:0] byte_off, bit [31:0] data, bit [3:0] strb);
             bit [33:0] key = {dev, byte_off[31:2]};
             bit [31:0] w = dev_word(dev, byte_off);
@@ -155,6 +146,7 @@ package bus_predictor_pkg;
             devmem[key] = w;
         endfunction:dev_write
 
+        // Returns the DRAM data word that contains an address.
         function bit [DW-1:0] dram_word (bit [31:0] a);
             bit [31:0] base = a & ~32'(DB - 1);
             bit [DW-1:0] w = '0;
@@ -166,6 +158,7 @@ package bus_predictor_pkg;
             return w;
         endfunction:dram_word
 
+        // Returns the boot ROM data beat that contains an address.
         function bit [DW-1:0] rom_beat (bit [31:0] a);
             bit [DW-1:0] w = '0;
             int unsigned first = ((a & 32'hFFF) & ~32'(DB - 1)) >> 2;
@@ -176,16 +169,17 @@ package bus_predictor_pkg;
             return w;
         endfunction:rom_beat
 
-        // APB transfers of one single-beat access to a device; fills exp.apb, exp.rdata
+        // Builds the expected APB transfers and read data of one single-beat device access.
         function void apb_beat (bus_item exp, bus_region_t reg_, bus_item t);
             bit [1:0]    dev = dev_index(reg_);
             bit [31:0]   win_mask = 32'((64'd1 << window_log2(reg_)) - 1);
-            bit [31:0]   base = t.addr & ~32'(DB - 1);       // beat base: word (RV32) or double-word (RV64)
+            bit [31:0]   base = t.addr & ~32'(DB - 1);
             bit [63:0]   wd = 64'(t.write ? t.wdata[0] : '0);
             bit [7:0]    ws = 8'(t.write ? t.wstrb[0] : '0);
             bit          use_hi;
             bit          use_lo;
             bit [DW-1:0] rd = '0;
+            bit          err = 1'b0;
             bus_apb_t    x;
             if (t.write)
             begin
@@ -204,7 +198,8 @@ package bus_predictor_pkg;
                     bit [31:0] a = base + 32'(4 * h);
                     x.dev = dev;
                     x.write = t.write;
-                    x.off = 26'((a | 32'(t.addr[1:0])) & win_mask);   // byte offset: the UART selects byte registers by PADDR[2:0]
+                    x.split = use_lo && use_hi;
+                    x.off = 26'((a | 32'(t.addr[1:0])) & win_mask);
                     if (t.write)
                     begin
                         x.data = wd[32*h +: 32];
@@ -218,16 +213,27 @@ package bus_predictor_pkg;
                         rd[32*h +: 32] = x.data;
                     end
                     exp.apb.push_back(x);
+                    err |= apb_slverr(x.off);
                 end
             end
+            if (err)
+                exp.resp[0] = AXI_SLVERR;
             if (!t.write)
-                exp.rdata.push_back(rd);
+            begin
+                if (err)
+                    exp.rdata.push_back('0);
+                else
+                    exp.rdata.push_back(rd);
+            end
         endfunction:apb_beat
 
+        // Predicts the expected item for a bus item and sends it to the analysis port.
         virtual function void write (bus_item t);
             bus_item exp;
             bus_region_t reg_;
             bit [31:0] ba;
+            axi_resp_t wr_resp;
+            axi_resp_t beat_resp;
             exp = bus_item::type_id::create("exp");
             exp.copy_inputs(t);
             exp.clear_outputs();
@@ -235,27 +241,32 @@ package bus_predictor_pkg;
             if (t.rst)
             begin
                 reg_ = region_of(t.addr);
+                // Selects the expected result by region of the address.
                 case (reg_)
                     R_DRAM:
                     begin
                         if (t.write)
                         begin
+                            wr_resp = AXI_OKAY;
                             foreach (t.wdata[i])
                             begin
+                                beat_resp = dram_resp(t.beat_addr(i));
+                                if (beat_resp == AXI_DECERR || (beat_resp == AXI_SLVERR && wr_resp == AXI_OKAY))
+                                    wr_resp = beat_resp;
                                 ba = t.beat_addr(i) & ~32'(DB - 1);
                                 for (int j = 0; j < DB; j++)
                                 begin
-                                    if (t.wstrb[i][j])
+                                    if (t.wstrb[i][j] && beat_resp == AXI_OKAY)
                                         dram[ba + 32'(j)] = t.wdata[i][8*j +: 8];
                                 end
                             end
-                            exp.resp.push_back(AXI_OKAY);
+                            exp.resp.push_back(wr_resp);
                         end
                         else
                         begin
                             for (int i = 0; i <= t.len; i++)
                             begin
-                                exp.resp.push_back(AXI_OKAY);
+                                exp.resp.push_back(dram_resp(t.beat_addr(i)));
                                 exp.rdata.push_back(dram_word(t.beat_addr(i)));
                             end
                         end
@@ -287,14 +298,14 @@ package bus_predictor_pkg;
                             apb_beat(exp, reg_, t);
                         end
                     end
-                    R_IO_GAP: error_resp(exp, t, AXI_SLVERR);
+                    R_IO_GAP: error_resp(exp, t, AXI_DECERR);
                     default:  error_resp(exp, t, AXI_DECERR);
                 endcase
             end
             exp_port.write(exp);
         endfunction:write
 
-        // Error response: ARLEN+1 read beats (data not predicted) or one write response
+        // Builds the expected error response: ARLEN+1 read beats without data, or one write response.
         function void error_resp (bus_item exp, bus_item t, axi_resp_t r);
             if (t.write)
             begin

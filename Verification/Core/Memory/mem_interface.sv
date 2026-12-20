@@ -1,26 +1,6 @@
-// =============================================================================
-// mem_interface.sv
-// -----------------------------------------------------------------------------
-// Memory stage verification interface for RISC-V processor.
-//
-// The DUT's AXI4 master (cache refill / write-back) is NOT modelled here any
-// more - it is driven end-to-end by a real data_memory AXI slave instantiated
-// in mem_top, and checked structurally by the bound AXI_Assertions module.
-// This interface only carries the *M pipeline inputs, the *W pipeline outputs,
-// and the CacheHitM stall response.
-//
-//   - mem_top drives StallW = !CacheHitM (the hazard-unit contract: any miss
-//     freezes the pipeline), and drv2intf holds the *M inputs while StallW.
-//   - intf2mon samples the *M inputs, the *W outputs, and CacheHitM so the
-//     predictor can gate its single-cycle golden model on the hit response.
-//   - Sv32: satp.MODE/SUM/MXR/TLBFlush are driven with the *M inputs (a flush
-//     is one cycle, when the item enters MEM; on RV32 only a flush item
-//     changes PmpCfg); SatpPpn is the mem_test root
-//     table; the ITLB request (ITLBMissF, VAddrI, FaultClearI) comes from the
-//     ITLB stand-in in mem_top. The walker outputs are sampled.
-// =============================================================================
 import shared_pkg::*;
 import mem_item_pkg::*;
+// Instantiated in mem_top as intf and in memory_wr as mem_intf.
 interface mem_interface
 (
     input bit clk
@@ -28,7 +8,6 @@ interface mem_interface
 
     localparam CLK = (CLK_PERIOD/5.0);
 
-    // ─── DUT input signals (*M) ──────────────────────────────────────────────
     logic rst;
     priv_mode_t DataMode;
     logic [7:0] PmpCfg [PMP_ENTRIES];
@@ -47,6 +26,7 @@ interface mem_interface
     logic MemWriteM;
     fpr_t RdFM;
     logic [FINAL_FLP_WIDTH-1:0] FPUOutM;
+    logic [FINAL_FLP_WIDTH-1:0] FpStoreDataM;
     move_operation_t MoveOperationM;
     logic FPURegWriteM;
     logic FpLoadM;
@@ -61,37 +41,34 @@ interface mem_interface
     logic TLBFlushAnyVA, TLBFlushAnyAsid;
     logic [MMU_VPN_W-1:0] TLBFlushVPN;
     logic [MMU_ASID_W-1:0] TLBFlushAsid;
-    logic FenceIM;                   // driven by mem_top
-    logic ITLBMissF;                 // ITLB stand-in (mem_top)
+    logic FenceIM;
+    logic ITLBMissF;
     logic [FINAL_DATA_WIDTH-1:0] VAddrI;
     logic FaultClearI;
 
-    // ─── Walker outputs (DUT) ────────────────────────────────────────────────
     logic PTWBusy;
-    // Coverage view of the DTLB / walker (tied by mem_top, never compared)
     logic DTLBHit, DTLBVAFault, PtePmpFault;
-    logic IoM, UncachedM, UcDone;     // coverage taps: M access targets I/O, goes to the uncached port, port Done
+    logic IoM, UncachedM, UcDone;
     logic [2:0] HitLevel, HitClass;
     logic ITLBWaitF;
     logic RefillI;
     logic [MMU_VPN_W-1:0] RefillVPN;
     logic [MMU_PPN_W-1:0] RefillPPN;
     logic [2:0] RefillLevel;
-    logic [6:0] RefillFlags;          // {G, D, A, U, X, W, R}
+    logic [6:0] RefillFlags;
     logic [MMU_ASID_W-1:0] RefillAsid;
     logic FaultI;
     logic FaultAccI;
 
-    // ─── Cache hit response (DUT output) and the stall it causes ────────────
     logic CacheHitM;
-    logic DataExcM;                  // PMP or RAM access fault (DUT output)
+    logic CacheHitC;
+    logic DataExcM;
     exc_cause_t DataExcCauseM;
-    logic [FINAL_DATA_WIDTH-1:0] DataTvalM;   // faulting address of the part that faulted
-    mis_state_t MisPart;             // coverage / predictor tap: part of a crossing access in MEM
+    logic [FINAL_DATA_WIDTH-1:0] DataTvalM;
+    mis_state_t MisPart;
     logic FlushW;
-    logic StallW;                    // hazard-unit contract, driven by mem_top
+    logic StallW;
 
-    // ─── DUT output signals (*W) ─────────────────────────────────────────────
     logic ValidW;
     logic signed [FINAL_DATA_WIDTH-1:0] ReadDataW;
     gpr_t RdW;
@@ -105,7 +82,6 @@ interface mem_interface
     move_operation_t MoveOperationW;
     logic FPURegWriteW;
 
-    //For clocking block the input output signal direction is with respect to the testbench not the design
     clocking mck @(posedge clk);
         default input #1step output #CLK;
 
@@ -125,6 +101,7 @@ interface mem_interface
         output MemWriteM;
         output RdFM;
         output FPUOutM;
+        output FpStoreDataM;
         output MoveOperationM;
         output FPURegWriteM;
         output FpLoadM;
@@ -170,6 +147,7 @@ interface mem_interface
         input MemWriteM;
         input RdFM;
         input FPUOutM;
+        input FpStoreDataM;
         input MoveOperationM;
         input FPURegWriteM;
         input FpLoadM;
@@ -179,7 +157,7 @@ interface mem_interface
         input ITLBMissF, VAddrI, FaultClearI;
         input PTWBusy, DTLBHit, DTLBVAFault, PtePmpFault, IoM, UncachedM, UcDone, HitLevel, HitClass, ITLBWaitF, RefillI, RefillVPN, RefillPPN, RefillLevel, RefillFlags, RefillAsid, FaultI, FaultAccI;
 
-        input CacheHitM;
+        input CacheHitM, CacheHitC;
         input DataExcM;
         input DataExcCauseM;
         input DataTvalM, MisPart;
@@ -198,6 +176,7 @@ interface mem_interface
 
     endclocking:pck
 
+    // Drives the interface inputs to their reset values.
     task initialize;
         rst = 0;
         DataMode <= MachineMode;
@@ -217,6 +196,7 @@ interface mem_interface
         MemWriteM <= 0;
         RdFM <= f0;
         FPUOutM <= 0;
+        FpStoreDataM <= '0;
         MoveOperationM <= FPUToFPU;
         FPURegWriteM <= 0;
         FpLoadM <= 0;
@@ -240,10 +220,7 @@ interface mem_interface
         rst = 1;
     endtask:initialize
 
-    // ─── Driver to interface (BFM) ───────────────────────────────────────────
-    // Accept fresh stimulus only when MEM advances (StallW == 0). On a cache
-    // miss the *M inputs are HELD so the address/control freeze for the whole
-    // refill, exactly like the upstream pipeline stall.
+    // Drives the driver item onto the interface signals.
     task drv2intf (mem_item drv);
         @(mck);
         rst <= drv.rst;
@@ -251,14 +228,12 @@ interface mem_interface
         begin
             mck.ValidM <= drv.ValidM;
             mck.DataMode <= drv.DataMode;
-            // A PMP write and a satp MODE change come with a full flush: the DTLB keeps a translation whose PTE reads passed the old PMP, and the PTEs a
-            // walk reads depend on the mode
             if (drv.TLBFlush && drv.TLBFlushAnyVA && drv.TLBFlushAnyAsid)
             begin
                 mck.PmpCfg <= drv.PmpCfg;
                 mck.PmpAddr <= drv.PmpAddr;
                 mck.SatpMode <= drv.SatpMode;
-                mck.SatpPpn <= table_ppn((vm_levels(drv.SatpMode) > 0) ? vm_levels(drv.SatpMode) - 1 : 0);   // root of the mode
+                mck.SatpPpn <= table_ppn((vm_levels(drv.SatpMode) > 0) ? vm_levels(drv.SatpMode) - 1 : 0);
             end
             mck.TrapPendingM <= drv.TrapPendingM;
             mck.MemReadM <= drv.MemReadM;
@@ -273,6 +248,7 @@ interface mem_interface
             mck.MemWriteM <= drv.MemWriteM;
             mck.RdFM <= drv.RdFM;
             mck.FPUOutM <= drv.FPUOutM;
+            mck.FpStoreDataM <= drv.FpStoreDataM;
             mck.MoveOperationM <= drv.MoveOperationM;
             mck.FPURegWriteM <= drv.FPURegWriteM;
             mck.FpLoadM <= drv.FpLoadM;
@@ -289,11 +265,12 @@ interface mem_interface
         end
         else
         begin
-            mck.TLBFlush <= 0;             // StallW: hold the other *M inputs; a flush lasts one cycle
+            mck.TLBFlush <= 0;
         end
     endtask:drv2intf
 
 
+    // Samples the passive clocking block into the monitor item.
     task intf2mon (mem_item mon);
         @(pck);
         mon.rst = pck.rst;
@@ -316,6 +293,7 @@ interface mem_interface
         mon.MemWriteM = pck.MemWriteM;
         mon.RdFM = pck.RdFM;
         mon.FPUOutM = pck.FPUOutM;
+        mon.FpStoreDataM = pck.FpStoreDataM;
         mon.MoveOperationM = pck.MoveOperationM;
         mon.FPURegWriteM = pck.FPURegWriteM;
         mon.FpLoadM = pck.FpLoadM;
@@ -355,6 +333,7 @@ interface mem_interface
         mon.FaultAccI = pck.FaultAccI;
 
         mon.CacheHitM = pck.CacheHitM;
+        mon.CacheHitC = pck.CacheHitC;
         mon.DataExcM = pck.DataExcM;
         mon.DataExcCauseM = pck.DataExcCauseM;
         mon.DataTvalM = pck.DataTvalM;

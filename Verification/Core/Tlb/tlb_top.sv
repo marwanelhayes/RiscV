@@ -1,8 +1,4 @@
-// =============================================================================
-// tlb_top.sv
-// -----------------------------------------------------------------------------
-// TLB top-level testbench module for UVM verification.
-// =============================================================================
+// Used by the simulator as the top-level testbench.
 module tlb_top;
 
     import uvm_pkg::*;
@@ -48,13 +44,11 @@ module tlb_top;
     .FlushAsid(intf.FlushAsid)
     );
 
-    // Coverage-only view of the DUT (never compared)
     assign intf.HitIdx   = DUT.HitIdx;
     assign intf.HitFlags = DUT.HitFlags;
     assign intf.HitLevel = DUT.Level[DUT.HitIdx];
 
-    // Class of the lowest valid entry whose VPN matches the lookup, ASID aside, and what the flush did
-    // to each kind of entry. Mask rule restated here from Priv §12.3.2 step 10.
+    // Computes the class and level of the lowest valid entry whose VPN matches the lookup, and the flush outcome.
     always_comb
     begin
         intf.VpnClass   = '0;
@@ -92,9 +86,9 @@ module tlb_top;
         end
     end
 
-    // Timing assertions (Verification/Core/Tlb/tlb_sva.sv)
     bind tlb tlb_sva #(.ENTRIES(ENTRIES)) TlbSva (.*);
 
+    // Generates the clock.
     initial
     begin
         clk = 0;
@@ -104,6 +98,7 @@ module tlb_top;
         end
     end
 
+    // Selects the test named by +UVM_TESTNAME and starts it.
     initial
     begin
         string test_name;

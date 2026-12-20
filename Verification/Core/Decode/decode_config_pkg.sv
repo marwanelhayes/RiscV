@@ -1,23 +1,16 @@
-// =============================================================================
-// decode_config_pkg.sv
-// -----------------------------------------------------------------------------
-// Decode stage environment configuration: agent mode and virtual interface.
-//
-// All behaviour is inherited from tb_base_pkg::base_config.
-// =============================================================================
+// Used by decode_env_pkg, decode_agent_pkg, decode_test_pkg and risc_test_pkg.
 package decode_config_pkg;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
     import tb_base_pkg::*;
 
-    // =========================================================================
-    // decode_config: agent mode and decode_interface handle
-    // =========================================================================
+    // Used by decode_env_pkg, decode_agent_pkg, decode_test_pkg and risc_test_pkg.
     class decode_config extends base_config #(virtual decode_interface);
 
         `uvm_object_utils(decode_config)
 
+        // Constructs the decode_config object with its name.
         function new (string name = "decode_config");
             super.new(name);
         endfunction:new

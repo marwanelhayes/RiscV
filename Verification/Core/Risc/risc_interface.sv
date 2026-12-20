@@ -1,10 +1,6 @@
-// =============================================================================
-// risc_interface.sv
-// -----------------------------------------------------------------------------
-// RISC-V processor verification interface for UVM.
-// =============================================================================
 import shared_pkg::*;
 
+// Instantiated in risc_top.
 interface risc_interface  
 (
     input bit clk
@@ -17,7 +13,6 @@ interface risc_interface
     logic SoftwareInterrupt; 
     logic SExternalInterrupt;
 
-    //For clocking block the input output signal direction is with respect to the testbench not the design
     clocking cb @(posedge clk);
         default input #0; 
         default output #CLK;
@@ -29,6 +24,7 @@ interface risc_interface
     endclocking:cb
 
 
+    // Clears the reset and interrupt inputs.
     task initialize;
         rst = 0;
         ExternalInterrupt = 0;

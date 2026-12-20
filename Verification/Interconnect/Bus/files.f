@@ -1,4 +1,5 @@
 bus_sva.sv
+decoder_sva.sv
 bus_apb_model.sv
 bus_item_pkg.sv
 bus_config_pkg.sv

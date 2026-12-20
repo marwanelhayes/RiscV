@@ -1,13 +1,4 @@
-// =============================================================================
-// csr_test_pkg.sv
-// -----------------------------------------------------------------------------
-// CSR file test: active csr_env driven by csr_seq.
-//
-// Configuration, environment, main sequence and objection handling come from
-// tb_base_pkg::block_test.
-//
-// After the main sequence the reg checker sweeps every CSR (model == DUT).
-// =============================================================================
+// Used by csr_top.
 package csr_test_pkg;
 
     import uvm_pkg::*;
@@ -17,17 +8,17 @@ package csr_test_pkg;
     import csr_seq_pkg::*;
     import csr_config_pkg::*;
 
-    // =========================================================================
-    // csr_test: stand-alone CSR file test
-    // =========================================================================
+    // Used by csr_top through run_test.
     class csr_test extends block_test #(csr_config, csr_env, csr_seq, virtual csr_interface);
 
         `uvm_component_utils(csr_test)
 
+        // Constructs the CSR test with the given name and parent.
         function new (string name = "csr_test", uvm_component parent = null);
             super.new(name,parent);
         endfunction:new
 
+        // Runs the final register-reference sweep after the main sequence.
         virtual task post_main ();
             env.reg_checker.do_final_sweep();
         endtask:post_main

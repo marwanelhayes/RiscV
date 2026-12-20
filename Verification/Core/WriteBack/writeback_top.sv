@@ -1,42 +1,47 @@
-// =============================================================================
-// writeback_top.sv
-// -----------------------------------------------------------------------------
-// Write-back stage top-level testbench module for UVM verification.
-// =============================================================================
+// Used by the simulator as the top-level testbench.
 module writeback_top;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
     import uvm_pkg::uvm_cmdline_processor;
     import shared_pkg::*;
+    import pipe_pkg::*;
     import writeback_test_pkg::*;
 
     bit clk;
 
     writeback_interface intf (clk);
 
-    wb_stage #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(FINAL_ADDR_WIDTH), .RESET_VECTOR(BENCH_RESET_VECTOR)) DUT 
+    memwb_t MemWbW;
+    // Builds the MEM/WB register from the interface signals.
+    always_comb
+    begin
+        MemWbW           = MEMWB_RESET;
+        MemWbW.ALUOutW   = intf.ALUOutW;
+        MemWbW.ReadDataW = intf.ReadDataW;
+        MemWbW.SelectorW = intf.SelectorW;
+        MemWbW.CsrOutW   = intf.CsrOutW;
+        MemWbW.PCPlus4W  = intf.PCPlus4W;
+    end
+
+    wb_stage #(.DATA_WIDTH(FINAL_DATA_WIDTH), .RESET_VECTOR(BENCH_RESET_VECTOR)) DUT 
     (
         .clk(intf.clk),
         .rst(intf.rst),
         .PCPlus4F(intf.PCPlus4F),
         .PCBranchE(intf.PCBranchE),
-        .ALUOutW(intf.ALUOutW),
         .PCSrcE(intf.PCSrcE),
         .StallF(intf.StallF),
-        .ReadDataW(intf.ReadDataW),
-        .SelectorW(intf.SelectorW),
-        .CsrOutW(intf.CsrOutW),
-        .PCPlus4W(intf.PCPlus4W),
+        .MemWbW(MemWbW),
         .TrapIsSet(intf.TrapIsSet),
         .CsrOutPC(intf.CsrOutPC),
         .ResultW(intf.ResultW),
         .PCF(intf.PCF)
     );
 
-    // Timing assertions (Verification/Core/<unit>/<unit>_sva.sv)
     bind wb_stage wb_sva WbSva (.*);
 
+    // Generates the clock.
     initial 
     begin
         clk = 0;
@@ -46,6 +51,7 @@ module writeback_top;
         end
     end
 
+    // Selects the test named by +UVM_TESTNAME and starts it.
     initial
     begin
         string test_name;

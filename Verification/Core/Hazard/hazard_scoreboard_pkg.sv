@@ -1,11 +1,4 @@
-// =============================================================================
-// hazard_scoreboard_pkg.sv
-// -----------------------------------------------------------------------------
-// Hazard unit scoreboard: in-order comparison of monitored and predicted items.
-// The reference model is hazard_predictor; hazard_item::do_compare picks the fields.
-//
-// All behaviour is inherited from tb_base_pkg::base_scoreboard.
-// =============================================================================
+// Used by hazard_env_pkg.
 package hazard_scoreboard_pkg;
 
     import uvm_pkg::*;
@@ -13,13 +6,12 @@ package hazard_scoreboard_pkg;
     import tb_base_pkg::*;
     import hazard_item_pkg::*;
 
-    // =========================================================================
-    // hazard_scoreboard: in-order comparator for the Hazard unit
-    // =========================================================================
+    // Used by hazard_env_pkg.
     class hazard_scoreboard extends base_scoreboard #(hazard_item);
 
         `uvm_component_utils(hazard_scoreboard)
 
+        // Constructs the hazard_scoreboard object and passes its name and parent to the base class.
         function new (string name = "hazard_scoreboard", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

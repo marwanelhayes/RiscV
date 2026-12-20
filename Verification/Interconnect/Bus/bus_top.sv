@@ -1,17 +1,4 @@
-// =============================================================================
-// bus_top.sv
-// -----------------------------------------------------------------------------
-// SoC bus testbench: the AXI master of bus_interface drives
-//   axi_decoder -> { DRAM : axi_sparse_ram, ROM : boot_rom, I/O : axi_apb_bridge -> four bus_apb_model }
-// Each decoder target port goes through an axi_random_stall shim (25 % stall per
-// channel and cycle unless +AXI_STALL_PCT is given), so every handshake order is
-// exercised. DUT = axi_decoder + boot_rom + axi_apb_bridge; the DRAM and the
-// device register files are testbench models.
-//
-// Checkers bound here: AXI_Assertions on the decoder slave port and on every
-// AXI target port (DRAM, ROM, bridge); APB_Assertions on every device port;
-// bus_sva on the bridge.
-// =============================================================================
+// Used by the bus bench as its simulation top module.
 module bus_top;
 
     import uvm_pkg::*;
@@ -20,29 +7,65 @@ module bus_top;
     import bus_test_pkg::*;
     import shared_pkg::*;
 
-    bit clk;
+    bit   clk;
+    bit   PClk;
+    logic PRst;
+    logic PRstMeta;
+    bit   CClk;
+    logic CRst;
+    logic CRstMeta;
+    logic CRstSel;
+    bit   ClintAsync;
 
-    bus_interface intf (clk);
+    int unsigned AclkNs     = CLK_PERIOD;
+    int unsigned PclkNs     = 37;
+    int unsigned PclkPhase  = 3;
+    int unsigned ClintNs    = 0;
+    int unsigned ClintPhase = 7;
 
-    // AXI hops between the decoder master ports and their targets (wire bundles)
+    bus_interface intf (clk, PClk, CClk);
+
     axi_interface #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(SOC_ADDR_WIDTH), .AXI_SIZE(CACHE_AXI_SIZE)) dram_dec (clk), dram_tgt (clk);
     axi_interface #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(SOC_ADDR_WIDTH), .AXI_SIZE(CACHE_AXI_SIZE)) rom_dec (clk), rom_tgt (clk);
     axi_interface #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(SOC_ADDR_WIDTH), .AXI_SIZE(CACHE_AXI_SIZE)) apb_dec (clk), apb_tgt (clk);
+    axi_interface #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(SOC_ADDR_WIDTH), .AXI_SIZE(CACHE_AXI_SIZE)) clint_dec (clk), clint_tgt (clk);
 
-    // APB bus between the bridge and the device models
     logic [25:0] PAddr;
     logic        PWrite;
     logic [31:0] PWData;
     logic [3:0]  PStrb;
-    logic        PEnable;
-    logic        PSelFinisher, PSelClint, PSelPlic, PSelUart;
-    logic [31:0] PRDataFinisher, PRDataClint, PRDataPlic, PRDataUart;
-    logic        PReadyFinisher, PReadyClint, PReadyPlic, PReadyUart;
-    logic        PSlvErrFinisher, PSlvErrClint, PSlvErrPlic, PSlvErrUart;
+    logic        PEnable, PSplit;
+    logic        PSelFinisher, PSelPlic, PSelUart;
+    logic [31:0] PRDataFinisher, PRDataPlic, PRDataUart;
+    logic        PReadyFinisher, PReadyPlic, PReadyUart;
+    logic        PSlvErrFinisher, PSlvErrPlic, PSlvErrUart;
 
-    // ─── DUT ──────────────────────────────────────────────────────────────────
+    logic [15:0] CPAddr;
+    logic        CPWrite;
+    logic [31:0] CPWData;
+    logic [3:0]  CPStrb;
+    logic        CPEnable, CPSplit;
+    logic        PSelClint;
+    logic [31:0] PRDataClint;
+    logic        PReadyClint;
+    logic        PSlvErrClint;
+
+    localparam int CB_AW = SOC_ADDR_WIDTH;
+    localparam int CB_DW = FINAL_DATA_WIDTH;
+
+    logic                       CbProbe = 1'b0;
+    logic [CB_AW-1:0]           PrAWAddr, PrARAddr, CbAWAddr, CbARAddr;
+    logic [7:0]                 PrAWLen, PrARLen, CbAWLen, CbARLen;
+    logic [CACHE_AXI_SIZE-1:0]  PrAWSize, PrARSize, CbAWSize, CbARSize;
+    axi_burst_t                 PrAWBurst, PrARBurst, CbAWBurst, CbARBurst;
+    logic                       PrAWValid, PrARValid, PrWValid, PrWLast, PrBReady, PrRReady;
+    logic                       CbAWValid, CbARValid, CbWValid, CbWLast, CbBReady, CbRReady;
+    logic [CB_DW-1:0]           PrWData, CbWData;
+    logic [CB_DW/8-1:0]         PrWStrb, CbWStrb;
+    int unsigned                CbPselCnt = 0;
+
     axi_decoder #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(SOC_ADDR_WIDTH), .AXI_SIZE(CACHE_AXI_SIZE),
-        .IO_BASE(SOC_IO_BASE), .IO_LIMIT(SOC_IO_LIMIT), .ROM_BASE(SOC_ROM_BASE), .ROM_LOG2(SOC_ROM_LOG2),
+        .CLINT_BASE(64'(SOC_CLINT_BASE)), .CLINT_LOG2(SOC_CLINT_LOG2), .IO_BASE(SOC_IO_BASE), .IO_LIMIT(SOC_IO_LIMIT), .ROM_BASE(SOC_ROM_BASE), .ROM_LOG2(SOC_ROM_LOG2),
         .DRAM_BASE(SOC_DRAM_BASE), .DRAM_LOG2(SOC_DRAM_LOG2)) DUT
     (
         .clk(clk),
@@ -146,7 +169,32 @@ module bus_top;
         .ApbRData(apb_dec.MRRData),
         .ApbRResp(apb_dec.MRRResp),
         .ApbRLast(apb_dec.MRRLast),
-        .ApbRValid(apb_dec.MRRValid)
+        .ApbRValid(apb_dec.MRRValid),
+        .ClintAWAddr(clint_dec.MAWAddr),
+        .ClintAWLen(clint_dec.MAWLen),
+        .ClintAWSize(clint_dec.MAWSize),
+        .ClintAWBurst(clint_dec.MAWBurst),
+        .ClintAWValid(clint_dec.MAWValid),
+        .ClintAWReady(clint_dec.MAWReady),
+        .ClintWData(clint_dec.MWData),
+        .ClintWStrb(clint_dec.MWStrb),
+        .ClintWLast(clint_dec.MWLast),
+        .ClintWValid(clint_dec.MWValid),
+        .ClintWReady(clint_dec.MWReady),
+        .ClintBReady(clint_dec.MBReady),
+        .ClintBResp(clint_dec.MBResp),
+        .ClintBValid(clint_dec.MBValid),
+        .ClintARAddr(clint_dec.MARAddr),
+        .ClintARLen(clint_dec.MARLen),
+        .ClintARSize(clint_dec.MARSize),
+        .ClintARBurst(clint_dec.MARBurst),
+        .ClintARValid(clint_dec.MARValid),
+        .ClintARReady(clint_dec.MARReady),
+        .ClintRReady(clint_dec.MRReady),
+        .ClintRData(clint_dec.MRRData),
+        .ClintRResp(clint_dec.MRRResp),
+        .ClintRLast(clint_dec.MRRLast),
+        .ClintRValid(clint_dec.MRRValid)
     );
 
     axi_random_stall #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(SOC_ADDR_WIDTH), .AXI_SIZE(CACHE_AXI_SIZE)) DramStalls
@@ -239,7 +287,37 @@ module bus_top;
         .m_MRRValid(apb_dec.MRRValid), .s_MRRValid(apb_tgt.MRRValid)
     );
 
-    axi_sparse_ram #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(SOC_ADDR_WIDTH), .AXI_SIZE(CACHE_AXI_SIZE)) Dram
+    axi_random_stall #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(SOC_ADDR_WIDTH), .AXI_SIZE(CACHE_AXI_SIZE)) ClintStalls
+    (
+        .clk(clk),
+        .m_MAWAddr(clint_dec.MAWAddr), .s_MAWAddr(clint_tgt.MAWAddr),
+        .m_MAWLen(clint_dec.MAWLen), .s_MAWLen(clint_tgt.MAWLen),
+        .m_MAWSize(clint_dec.MAWSize), .s_MAWSize(clint_tgt.MAWSize),
+        .m_MAWBurst(clint_dec.MAWBurst), .s_MAWBurst(clint_tgt.MAWBurst),
+        .m_MAWValid(clint_dec.MAWValid), .s_MAWValid(clint_tgt.MAWValid),
+        .m_MAWReady(clint_dec.MAWReady), .s_MAWReady(clint_tgt.MAWReady),
+        .m_MWData(clint_dec.MWData), .s_MWData(clint_tgt.MWData),
+        .m_MWStrb(clint_dec.MWStrb), .s_MWStrb(clint_tgt.MWStrb),
+        .m_MWLast(clint_dec.MWLast), .s_MWLast(clint_tgt.MWLast),
+        .m_MWValid(clint_dec.MWValid), .s_MWValid(clint_tgt.MWValid),
+        .m_MWReady(clint_dec.MWReady), .s_MWReady(clint_tgt.MWReady),
+        .m_MBReady(clint_dec.MBReady), .s_MBReady(clint_tgt.MBReady),
+        .m_MBResp(clint_dec.MBResp), .s_MBResp(clint_tgt.MBResp),
+        .m_MBValid(clint_dec.MBValid), .s_MBValid(clint_tgt.MBValid),
+        .m_MARAddr(clint_dec.MARAddr), .s_MARAddr(clint_tgt.MARAddr),
+        .m_MARLen(clint_dec.MARLen), .s_MARLen(clint_tgt.MARLen),
+        .m_MARSize(clint_dec.MARSize), .s_MARSize(clint_tgt.MARSize),
+        .m_MARBurst(clint_dec.MARBurst), .s_MARBurst(clint_tgt.MARBurst),
+        .m_MARValid(clint_dec.MARValid), .s_MARValid(clint_tgt.MARValid),
+        .m_MARReady(clint_dec.MARReady), .s_MARReady(clint_tgt.MARReady),
+        .m_MRReady(clint_dec.MRReady), .s_MRReady(clint_tgt.MRReady),
+        .m_MRRData(clint_dec.MRRData), .s_MRRData(clint_tgt.MRRData),
+        .m_MRRResp(clint_dec.MRRResp), .s_MRRResp(clint_tgt.MRRResp),
+        .m_MRRLast(clint_dec.MRRLast), .s_MRRLast(clint_tgt.MRRLast),
+        .m_MRRValid(clint_dec.MRRValid), .s_MRRValid(clint_tgt.MRRValid)
+    );
+
+    axi_sparse_ram #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(SOC_ADDR_WIDTH), .AXI_SIZE(CACHE_AXI_SIZE), .KEYED_ERR(1'b1)) Dram
     (
         .clk(clk),
         .rst(intf.rst),
@@ -302,11 +380,13 @@ module bus_top;
     );
 
     axi_apb_bridge #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(SOC_ADDR_WIDTH), .AXI_SIZE(CACHE_AXI_SIZE), .OFF_W(SOC_PLIC_LOG2),
-        .FINISHER_LOG2(SOC_FINISHER_LOG2), .CLINT_LOG2(SOC_CLINT_LOG2), .PLIC_LOG2(SOC_PLIC_LOG2), .UART_LOG2(SOC_UART_LOG2),
-        .FINISHER_BASE(SOC_FINISHER_BASE), .CLINT_BASE(SOC_CLINT_BASE), .PLIC_BASE(SOC_PLIC_BASE), .UART_BASE(SOC_UART_BASE)) Bridge
+        .NDEV(3), .DEV_BASE({SOC_UART_BASE, SOC_PLIC_BASE, SOC_FINISHER_BASE}),
+        .DEV_LOG2({8'(SOC_UART_LOG2), 8'(SOC_PLIC_LOG2), 8'(SOC_FINISHER_LOG2)})) Bridge
     (
         .clk(clk),
         .rst(intf.rst),
+        .PClk(PClk),
+        .PRst(PRst),
         .MAWAddr(apb_tgt.MAWAddr),
         .MAWLen(apb_tgt.MAWLen),
         .MAWSize(apb_tgt.MAWSize),
@@ -337,64 +417,376 @@ module bus_top;
         .PWData(PWData),
         .PStrb(PStrb),
         .PEnable(PEnable),
-        .PSelFinisher(PSelFinisher), .PRDataFinisher(PRDataFinisher), .PReadyFinisher(PReadyFinisher), .PSlvErrFinisher(PSlvErrFinisher),
-        .PSelClint(PSelClint), .PRDataClint(PRDataClint), .PReadyClint(PReadyClint), .PSlvErrClint(PSlvErrClint),
-        .PSelPlic(PSelPlic), .PRDataPlic(PRDataPlic), .PReadyPlic(PReadyPlic), .PSlvErrPlic(PSlvErrPlic),
-        .PSelUart(PSelUart), .PRDataUart(PRDataUart), .PReadyUart(PReadyUart), .PSlvErrUart(PSlvErrUart)
+        .PSplit(PSplit),
+        .PSel({PSelUart, PSelPlic, PSelFinisher}),
+        .PRData({PRDataUart, PRDataPlic, PRDataFinisher}),
+        .PReady({PReadyUart, PReadyPlic, PReadyFinisher}),
+        .PSlvErr({PSlvErrUart, PSlvErrPlic, PSlvErrFinisher})
     );
 
-    // Device register files: each takes the low OFF_W bits of PAddr (finisher 12, CLINT 16, PLIC 26, UART 8)
-    bus_apb_model #(.OFF_W(12)) FinisherModel (.clk(clk), .rst(intf.rst), .PSel(PSelFinisher), .PEnable(PEnable), .PWrite(PWrite),
+    axi_apb_bridge #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(SOC_ADDR_WIDTH), .AXI_SIZE(CACHE_AXI_SIZE), .OFF_W(SOC_CLINT_LOG2),
+        .NDEV(1), .DEV_BASE(SOC_CLINT_BASE), .DEV_LOG2(8'(SOC_CLINT_LOG2))) ClintBridge
+    (
+        .clk(clk),
+        .rst(intf.rst),
+        .PClk(CClk),
+        .PRst(CRstSel),
+        .MAWAddr(CbAWAddr),
+        .MAWLen(CbAWLen),
+        .MAWSize(CbAWSize),
+        .MAWBurst(CbAWBurst),
+        .MAWValid(CbAWValid),
+        .MAWReady(clint_tgt.MAWReady),
+        .MWData(CbWData),
+        .MWStrb(CbWStrb),
+        .MWLast(CbWLast),
+        .MWValid(CbWValid),
+        .MWReady(clint_tgt.MWReady),
+        .MBReady(CbBReady),
+        .MBResp(clint_tgt.MBResp),
+        .MBValid(clint_tgt.MBValid),
+        .MARAddr(CbARAddr),
+        .MARLen(CbARLen),
+        .MARSize(CbARSize),
+        .MARBurst(CbARBurst),
+        .MARValid(CbARValid),
+        .MARReady(clint_tgt.MARReady),
+        .MRReady(CbRReady),
+        .MRRData(clint_tgt.MRRData),
+        .MRRResp(clint_tgt.MRRResp),
+        .MRRLast(clint_tgt.MRRLast),
+        .MRRValid(clint_tgt.MRRValid),
+        .PAddr(CPAddr),
+        .PWrite(CPWrite),
+        .PWData(CPWData),
+        .PStrb(CPStrb),
+        .PEnable(CPEnable),
+        .PSplit(CPSplit),
+        .PSel(PSelClint),
+        .PRData(PRDataClint),
+        .PReady(PReadyClint),
+        .PSlvErr(PSlvErrClint)
+    );
+
+    bus_apb_model #(.OFF_W(12)) FinisherModel (.clk(PClk), .rst(PRst), .PSel(PSelFinisher), .PEnable(PEnable), .PWrite(PWrite),
         .PAddr(PAddr[11:0]), .PWData(PWData), .PStrb(PStrb), .PRData(PRDataFinisher), .PReady(PReadyFinisher), .PSlvErr(PSlvErrFinisher));
-    bus_apb_model #(.OFF_W(16)) ClintModel (.clk(clk), .rst(intf.rst), .PSel(PSelClint), .PEnable(PEnable), .PWrite(PWrite),
-        .PAddr(PAddr[15:0]), .PWData(PWData), .PStrb(PStrb), .PRData(PRDataClint), .PReady(PReadyClint), .PSlvErr(PSlvErrClint));
-    bus_apb_model #(.OFF_W(26)) PlicModel (.clk(clk), .rst(intf.rst), .PSel(PSelPlic), .PEnable(PEnable), .PWrite(PWrite),
+    bus_apb_model #(.OFF_W(16)) ClintModel (.clk(CClk), .rst(CRstSel), .PSel(PSelClint), .PEnable(CPEnable), .PWrite(CPWrite),
+        .PAddr(CPAddr), .PWData(CPWData), .PStrb(CPStrb), .PRData(PRDataClint), .PReady(PReadyClint), .PSlvErr(PSlvErrClint));
+    bus_apb_model #(.OFF_W(26)) PlicModel (.clk(PClk), .rst(PRst), .PSel(PSelPlic), .PEnable(PEnable), .PWrite(PWrite),
         .PAddr(PAddr[25:0]), .PWData(PWData), .PStrb(PStrb), .PRData(PRDataPlic), .PReady(PReadyPlic), .PSlvErr(PSlvErrPlic));
-    bus_apb_model #(.OFF_W(8)) UartModel (.clk(clk), .rst(intf.rst), .PSel(PSelUart), .PEnable(PEnable), .PWrite(PWrite),
+    bus_apb_model #(.OFF_W(8)) UartModel (.clk(PClk), .rst(PRst), .PSel(PSelUart), .PEnable(PEnable), .PWrite(PWrite),
         .PAddr(PAddr[7:0]), .PWData(PWData), .PStrb(PStrb), .PRData(PRDataUart), .PReady(PReadyUart), .PSlvErr(PSlvErrUart));
 
-    // ─── Monitor view of the APB bus ──────────────────────────────────────────
+    // Selects the AXI inputs of the CLINT bridge: the decoder path, or the directed probe while the probe runs.
     always_comb
     begin
-        intf.PSel     = {PSelUart, PSelPlic, PSelClint, PSelFinisher};
-        intf.PReady   = {PReadyUart, PReadyPlic, PReadyClint, PReadyFinisher};
+        if (CbProbe)
+        begin
+            CbAWAddr  = PrAWAddr;
+            CbAWLen   = PrAWLen;
+            CbAWSize  = PrAWSize;
+            CbAWBurst = PrAWBurst;
+            CbAWValid = PrAWValid;
+            CbWData   = PrWData;
+            CbWStrb   = PrWStrb;
+            CbWLast   = PrWLast;
+            CbWValid  = PrWValid;
+            CbBReady  = PrBReady;
+            CbARAddr  = PrARAddr;
+            CbARLen   = PrARLen;
+            CbARSize  = PrARSize;
+            CbARBurst = PrARBurst;
+            CbARValid = PrARValid;
+            CbRReady  = PrRReady;
+        end
+        else
+        begin
+            CbAWAddr  = clint_tgt.MAWAddr;
+            CbAWLen   = clint_tgt.MAWLen;
+            CbAWSize  = clint_tgt.MAWSize;
+            CbAWBurst = clint_tgt.MAWBurst;
+            CbAWValid = clint_tgt.MAWValid;
+            CbWData   = clint_tgt.MWData;
+            CbWStrb   = clint_tgt.MWStrb;
+            CbWLast   = clint_tgt.MWLast;
+            CbWValid  = clint_tgt.MWValid;
+            CbBReady  = clint_tgt.MBReady;
+            CbARAddr  = clint_tgt.MARAddr;
+            CbARLen   = clint_tgt.MARLen;
+            CbARSize  = clint_tgt.MARSize;
+            CbARBurst = clint_tgt.MARBurst;
+            CbARValid = clint_tgt.MARValid;
+            CbRReady  = clint_tgt.MRReady;
+        end
+    end
+
+    // Counts the CClk cycles in which the CLINT APB device is selected.
+    always @(posedge CClk)
+    begin
+        if (PSelClint)
+            CbPselCnt <= CbPselCnt + 1;
+    end
+
+    // Reads one address through the probe and checks that every R beat of the burst returns the expected response with no APB select.
+    task automatic cb_read (input logic [CB_AW-1:0] a, input logic [7:0] len, input axi_resp_t exp);
+        int unsigned cyc = 0;
+        int unsigned beats = 0;
+        int unsigned psel0 = CbPselCnt;
+        PrARAddr  <= a;
+        PrARLen   <= len;
+        PrARSize  <= CACHE_AXI_SIZE'(2);
+        PrARBurst <= INCR;
+        PrARValid <= 1'b1;
+        PrRReady  <= 1'b1;
+        forever
+        begin
+            @(posedge clk);
+            cyc++;
+            if (cyc > 2000)
+            begin
+                `uvm_error("bus_top", $sformatf("probe read did not finish: addr=%h", a))
+                break;
+            end
+            if (PrARValid && clint_tgt.MARReady)
+                PrARValid <= 1'b0;
+            if (clint_tgt.MRRValid && PrRReady)
+            begin
+                beats++;
+                if (clint_tgt.MRRResp !== exp)
+                    `uvm_error("bus_top", $sformatf("probe read addr=%h beat=%0d resp=%s expected %s", a, beats, clint_tgt.MRRResp.name(), exp.name()))
+                if (clint_tgt.MRRLast)
+                    break;
+            end
+        end
+        PrRReady <= 1'b0;
+        if (beats != 32'(len) + 1)
+            `uvm_error("bus_top", $sformatf("probe read addr=%h returned %0d beats, expected %0d", a, beats, 32'(len) + 1))
+        if (CbPselCnt != psel0)
+            `uvm_error("bus_top", $sformatf("probe read addr=%h started an APB transfer", a))
+        @(posedge clk);
+    endtask:cb_read
+
+    // Writes one word through the probe and checks that the B response is the expected response with no APB select.
+    task automatic cb_write (input logic [CB_AW-1:0] a, input axi_resp_t exp);
+        int unsigned cyc = 0;
+        int unsigned psel0 = CbPselCnt;
+        PrAWAddr  <= a;
+        PrAWLen   <= 8'd0;
+        PrAWSize  <= CACHE_AXI_SIZE'(2);
+        PrAWBurst <= INCR;
+        PrAWValid <= 1'b1;
+        PrWData   <= CB_DW'(64'hA5A5_5A5A_C3C3_3C3C);
+        PrWStrb   <= '1;
+        PrWLast   <= 1'b1;
+        PrWValid  <= 1'b1;
+        PrBReady  <= 1'b1;
+        forever
+        begin
+            @(posedge clk);
+            cyc++;
+            if (cyc > 2000)
+            begin
+                `uvm_error("bus_top", $sformatf("probe write did not finish: addr=%h", a))
+                break;
+            end
+            if (PrAWValid && clint_tgt.MAWReady)
+                PrAWValid <= 1'b0;
+            if (PrWValid && clint_tgt.MWReady)
+                PrWValid <= 1'b0;
+            if (clint_tgt.MBValid && PrBReady)
+            begin
+                if (clint_tgt.MBResp !== exp)
+                    `uvm_error("bus_top", $sformatf("probe write addr=%h resp=%s expected %s", a, clint_tgt.MBResp.name(), exp.name()))
+                break;
+            end
+        end
+        PrBReady <= 1'b0;
+        if (CbPselCnt != psel0)
+            `uvm_error("bus_top", $sformatf("probe write addr=%h started an APB transfer", a))
+        @(posedge clk);
+    endtask:cb_write
+
+    // Reads and writes addresses the AXI decoder never routes to the CLINT bridge and expects DECERR without an APB transfer.
+    initial
+    begin
+        logic [31:0] holes [8] = '{32'h0204_0000, 32'h0204_0020, 32'h0204_BFF8, 32'h0201_0000,
+                                   32'h0202_0000, 32'h0220_0000, 32'h0300_0000, 32'h0000_0000};
+        PrAWValid = 1'b0;
+        PrARValid = 1'b0;
+        PrWValid  = 1'b0;
+        PrWLast   = 1'b0;
+        PrBReady  = 1'b0;
+        PrRReady  = 1'b0;
+        PrAWAddr  = '0;
+        PrARAddr  = '0;
+        PrAWLen   = '0;
+        PrARLen   = '0;
+        PrAWSize  = '0;
+        PrARSize  = '0;
+        PrAWBurst = INCR;
+        PrARBurst = INCR;
+        PrWData   = '0;
+        PrWStrb   = '0;
+        wait (intf.rst === 1'b1);
+        repeat (100) @(posedge clk);
+        CbProbe <= 1'b1;
+        @(posedge clk);
+        foreach (holes[i])
+        begin
+            cb_read(CB_AW'(holes[i]), 8'd0, AXI_DECERR);
+            cb_write(CB_AW'(holes[i]), AXI_DECERR);
+        end
+        cb_read(CB_AW'(holes[0]), 8'd1, AXI_DECERR);
+        CbProbe <= 1'b0;
+        @(posedge clk);
+        intf.apbq.delete();
+        intf.ProbeDone = 1'b1;
+    end
+
+    // Maps the APB select and handshake signals onto the monitor interface.
+    always_comb
+    begin
+        intf.PSel     = {PSelUart, PSelPlic, 1'b0, PSelFinisher};
+        intf.PReady   = {PReadyUart, PReadyPlic, 1'b0, PReadyFinisher};
         intf.PEnable  = PEnable;
         intf.PWrite   = PWrite;
         intf.PAddr    = PAddr;
         intf.PWData   = PWData;
         intf.PStrb    = PStrb;
+        intf.PSplit = PSplit;
         intf.PRData[0] = PRDataFinisher;
-        intf.PRData[1] = PRDataClint;
+        intf.PRData[1] = '0;
         intf.PRData[2] = PRDataPlic;
         intf.PRData[3] = PRDataUart;
+        intf.CPSel    = PSelClint;
+        intf.CPReady  = PReadyClint;
+        intf.CPEnable = CPEnable;
+        intf.CPWrite  = CPWrite;
+        intf.CPAddr   = CPAddr;
+        intf.CPWData  = CPWData;
+        intf.CPStrb   = CPStrb;
+        intf.CPSplit = CPSplit;
+        intf.CPRData  = PRDataClint;
     end
 
-    // ─── Protocol checkers ────────────────────────────────────────────────────
     bind axi_decoder AXI_Assertions #(DATA_WIDTH, ADDR_WIDTH, AXI_SIZE) DecoderAxi (.*);
+    bind axi_decoder decoder_sva #(.ADDR_WIDTH(ADDR_WIDTH), .CLINT_BASE(CLINT_BASE), .CLINT_LOG2(CLINT_LOG2), .IO_BASE(IO_BASE),
+        .IO_LIMIT(IO_LIMIT), .ROM_BASE(ROM_BASE), .ROM_LOG2(ROM_LOG2), .DRAM_BASE(DRAM_BASE), .DRAM_LOG2(DRAM_LOG2)) DecoderSva
+        (.*, .kDram(TgtDram), .kRom(TgtRom), .kApb(TgtApb), .kClint(TgtClint));
     bind axi_sparse_ram AXI_Assertions #(DATA_WIDTH, ADDR_WIDTH, AXI_SIZE) DramAxi (.*);
     bind boot_rom AXI_Assertions #(DATA_WIDTH, ADDR_WIDTH, AXI_SIZE) RomAxi (.*);
     bind axi_apb_bridge AXI_Assertions #(DATA_WIDTH, ADDR_WIDTH, AXI_SIZE) BridgeAxi (.*);
+    bind axi_apb_bridge bus_sva #(.NDEV(NDEV), .OFF_W(OFF_W), .DATA_WIDTH(DATA_WIDTH)) BusSva (.*);
 
-    bind axi_apb_bridge APB_Assertions #(.OFF_W(OFF_W)) ApbFinisher
-        (.clk, .rst, .PSelAny(|{PSelFinisher, PSelClint, PSelPlic, PSelUart}), .PSel(PSelFinisher), .PEnable, .PWrite, .PAddr, .PWData, .PStrb, .PReady(PReadyFinisher), .PSlvErr(PSlvErrFinisher));
-    bind axi_apb_bridge APB_Assertions #(.OFF_W(OFF_W)) ApbClint
-        (.clk, .rst, .PSelAny(|{PSelFinisher, PSelClint, PSelPlic, PSelUart}), .PSel(PSelClint), .PEnable, .PWrite, .PAddr, .PWData, .PStrb, .PReady(PReadyClint), .PSlvErr(PSlvErrClint));
-    bind axi_apb_bridge APB_Assertions #(.OFF_W(OFF_W)) ApbPlic
-        (.clk, .rst, .PSelAny(|{PSelFinisher, PSelClint, PSelPlic, PSelUart}), .PSel(PSelPlic), .PEnable, .PWrite, .PAddr, .PWData, .PStrb, .PReady(PReadyPlic), .PSlvErr(PSlvErrPlic));
-    bind axi_apb_bridge APB_Assertions #(.OFF_W(OFF_W)) ApbUart
-        (.clk, .rst, .PSelAny(|{PSelFinisher, PSelClint, PSelPlic, PSelUart}), .PSel(PSelUart), .PEnable, .PWrite, .PAddr, .PWData, .PStrb, .PReady(PReadyUart), .PSlvErr(PSlvErrUart));
-    bind axi_apb_bridge bus_sva BusSva (.*);
-
+    // Bench clocks: periods and PClk phase from the command line.
     initial
     begin
-        clk = 0;
-        forever
+        void'($value$plusargs("ACLK_NS=%d", AclkNs));
+        void'($value$plusargs("PCLK_NS=%d", PclkNs));
+        void'($value$plusargs("PCLK_PHASE_NS=%d", PclkPhase));
+        ClintAsync = $value$plusargs("CLINT_PCLK_NS=%d", ClintNs) && (ClintNs != 0);
+        fork
+            begin
+                clk = 0;
+                forever
+                begin
+                    #(AclkNs - AclkNs/2)
+                    begin
+                        clk = 1;
+                        if (!ClintAsync)
+                            CClk = 1;
+                    end
+                    #(AclkNs/2)
+                    begin
+                        clk = 0;
+                        if (!ClintAsync)
+                            CClk = 0;
+                    end
+                end
+            end
+            begin
+                if (ClintAsync)
+                begin
+                    CClk = 0;
+                    #(ClintPhase);
+                    forever
+                    begin
+                        #(ClintNs - ClintNs/2) CClk = 1;
+                        #(ClintNs/2) CClk = 0;
+                    end
+                end
+            end
+            begin
+                PClk = 0;
+                #(PclkPhase);
+                forever
+                begin
+                    #(PclkNs - PclkNs/2) PClk = 1;
+                    #(PclkNs/2) PClk = 0;
+                end
+            end
+        join
+    end
+
+    // Switches a default run to a slow ACLK and fast PCLK once half of the AXI address handshakes have completed.
+    initial
+    begin
+        int unsigned Hs = 0;
+        if (!($test$plusargs("ACLK_NS") || $test$plusargs("PCLK_NS") || $test$plusargs("PCLK_PHASE_NS") || $test$plusargs("CLINT_PCLK_NS")))
         begin
-            #(CLK_PERIOD/2) clk = !clk;
+            while (Hs < 10000)
+            begin
+                @(posedge clk);
+                if (intf.MARValid && intf.MARReady)
+                    Hs++;
+                if (intf.MAWValid && intf.MAWReady)
+                    Hs++;
+            end
+            AclkNs = 37;
+            PclkNs = 10;
         end
     end
 
-    // Stall shims default to 25 % unless the command line gives +AXI_STALL_PCT
+    // PRESETn: asserts with the bench reset, releases after two PClk edges.
+    always @(posedge PClk or negedge intf.rst)
+    begin
+        if (!intf.rst)
+        begin
+            PRstMeta <= 1'b0;
+            PRst     <= 1'b0;
+        end
+        else
+        begin
+            PRstMeta <= 1'b1;
+            PRst     <= PRstMeta;
+        end
+    end
+
+    // PRESETn of the CLINT bridge (own clock only): asserts with the bench reset, releases after two CClk edges.
+    always @(posedge CClk or negedge intf.rst)
+    begin
+        if (!intf.rst)
+        begin
+            CRstMeta <= 1'b0;
+            CRst     <= 1'b0;
+        end
+        else
+        begin
+            CRstMeta <= 1'b1;
+            CRst     <= CRstMeta;
+        end
+    end
+
+    // Selects the CLINT bridge reset: synchronized bench reset when the CLINT clock is asynchronous, else the bench reset.
+    always_comb
+    begin
+        if (ClintAsync)
+            CRstSel = CRst;
+        else
+            CRstSel = intf.rst;
+    end
+
+    // Stall shims default to 25 % unless the command line gives +AXI_STALL_PCT.
     initial
     begin
         #1;
@@ -403,9 +795,11 @@ module bus_top;
             DramStalls.stall_pct = 25;
             RomStalls.stall_pct = 25;
             ApbStalls.stall_pct = 25;
+            ClintStalls.stall_pct = 25;
         end
     end
 
+    // Selects the UVM test and starts it with the interface in the config database.
     initial
     begin
         string test_name;

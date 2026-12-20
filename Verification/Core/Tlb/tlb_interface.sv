@@ -1,20 +1,12 @@
-// =============================================================================
-// tlb_interface.sv
-// -----------------------------------------------------------------------------
-// TLB interface: DUT signals, clocking blocks, and the tasks used by the base
-// driver/monitor (initialize, drv2intf, intf2mon). The coverage-only group
-// (HitIdx ... FlushMissN) is tied from the DUT's internals by tlb_top and is
-// never compared.
-// =============================================================================
 import shared_pkg::*;
 import tlb_item_pkg::*;
+// Instantiated in tlb_top.
 interface tlb_interface
 (
     input bit clk
 );
     localparam CLK = (CLK_PERIOD/5.0);
 
-    // ─── DUT inputs ───────────────────────────────────────────────────────────
     logic rst;
     logic [FINAL_DATA_WIDTH-1:0] VAddr;
     logic IsFetch;
@@ -36,13 +28,11 @@ interface tlb_interface
     logic [FINAL_DATA_WIDTH-1:0] FlushVA;
     logic [MMU_ASID_W-1:0] FlushAsid;
 
-    // ─── DUT outputs ──────────────────────────────────────────────────────────
     logic TLBHit;
     logic [MMU_PA_W-1:0] PAddr;
     logic PageFault;
     logic VAFault;
 
-    // ─── Coverage only ────────────────────────────────────────────────────────
     int HitIdx;
     logic [5:0] HitFlags;
     logic [2:0] HitLevel;
@@ -53,7 +43,6 @@ interface tlb_interface
     logic FlushHitN;
     logic FlushMissN;
 
-    // For the clocking block, directions are from the testbench's point of view
     clocking mck @(posedge clk);
         default input #1step output #CLK;
 
@@ -131,7 +120,7 @@ interface tlb_interface
         input  FlushMissN;
     endclocking:pck
 
-    // Reset for five cycles, then release
+    // Drives all TLB inputs to their idle values.
     task initialize;
         rst = 0;
         VAddr = 0;
@@ -160,6 +149,7 @@ interface tlb_interface
         rst = 1;
     endtask:initialize
 
+    // Copies the item fields onto the driver-side clocking block.
     task drv2intf (tlb_item drv);
         @(mck);
         mck.rst <= drv.rst;
@@ -184,6 +174,7 @@ interface tlb_interface
         mck.FlushAsid <= drv.FlushAsid;
     endtask:drv2intf
 
+    // Copies the sampled TLB inputs and outputs into the monitor item.
     task intf2mon (tlb_item mon);
         @(pck);
         mon.rst = pck.rst;

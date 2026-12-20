@@ -1,10 +1,4 @@
-// =============================================================================
-// hazard_driver_pkg.sv
-// -----------------------------------------------------------------------------
-// Hazard unit driver: applies each hazard_item to the DUT through hazard_interface.
-//
-// All behaviour is inherited from tb_base_pkg::base_driver.
-// =============================================================================
+// Used by hazard_agent_pkg.
 package hazard_driver_pkg;
 
     import uvm_pkg::*;
@@ -12,13 +6,12 @@ package hazard_driver_pkg;
     import tb_base_pkg::*;
     import hazard_item_pkg::*;
 
-    // =========================================================================
-    // hazard_driver: drive Hazard unit stimulus through the virtual interface
-    // =========================================================================
+    // Used by hazard_agent_pkg.
     class hazard_driver extends base_driver #(hazard_item, virtual hazard_interface);
 
         `uvm_component_utils(hazard_driver)
 
+        // Constructs the hazard_driver object and passes its name and parent to the base class.
         function new (string name = "hazard_driver", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

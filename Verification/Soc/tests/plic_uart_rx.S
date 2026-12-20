@@ -67,6 +67,10 @@ _start:
     li t3, 0x200
     and t4, t0, t3
     CHK_EQ(t4, t3, 6)              # SEIP (ctx1)
+    # Priv §3.1.9: an unrelated mip write must not latch the external SEIP line.
+    csrrci t0, mip, 2
+    and t4, t0, t3
+    CHK_EQ(t4, t3, 24)             # the read still includes the line, check 21 verifies deassertion
     # threshold masks: threshold = 3 (priority 3 not > 3) drops both, 2 raises both
     li t1, P_THR0
     li t0, 3

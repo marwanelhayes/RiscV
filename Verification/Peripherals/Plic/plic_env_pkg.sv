@@ -1,15 +1,4 @@
-// =============================================================================
-// plic_env_pkg.sv
-// -----------------------------------------------------------------------------
-// PLIC environment.
-//
-// Agent, coverage subscriber, predictor and scoreboard come from
-// tb_base_pkg::base_env (monitor -> subscriber, predictor, scoreboard).
-//
-// Adds the RAL model with a frontdoor APB adapter: register operations become
-// plic_items on the agent's sequencer, so the same monitor, predictor and
-// scoreboard check them. The built-in sequences run from plic_test.
-// =============================================================================
+// Used by plic_test_pkg.
 package plic_env_pkg;
 
     import uvm_pkg::*;
@@ -24,13 +13,12 @@ package plic_env_pkg;
     import plic_config_pkg::*;
     import plic_reg_block_pkg::*;
 
-    // =========================================================================
-    // plic_env: PLIC agent, coverage, predictor, scoreboard and RAL
-    // =========================================================================
+    // Used by plic_test_pkg as the env parameter of plic_test.
     class plic_env extends base_env #(plic_config, plic_agent, plic_scoreboard, plic_subscriber, plic_predictor);
 
         `uvm_component_utils(plic_env)
 
+        // Creates the env with its UVM name and parent.
         function new (string name = "plic_env", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new
@@ -38,6 +26,7 @@ package plic_env_pkg;
         plic_reg_block                    reg_model;
         apb_reg_adapter #(plic_item)      adapter;
 
+        // Builds the register model and its frontdoor adapter.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             reg_model = plic_reg_block::type_id::create("plic_reg_block");
@@ -45,6 +34,7 @@ package plic_env_pkg;
             adapter = apb_reg_adapter #(plic_item)::type_id::create("adapter");
         endfunction:build_phase
 
+        // Connects the register model to the sequencer and enables auto-prediction.
         virtual function void connect_phase (uvm_phase phase);
             super.connect_phase(phase);
             reg_model.default_map.set_sequencer(agent.seq, adapter);

@@ -1,10 +1,4 @@
-// =============================================================================
-// flp_driver_pkg.sv
-// -----------------------------------------------------------------------------
-// FPU driver: applies each flp_item to the DUT through flp_interface.
-//
-// All behaviour is inherited from tb_base_pkg::base_driver.
-// =============================================================================
+// Used by flp_agent_pkg.
 package flp_driver_pkg;
 
     import uvm_pkg::*;
@@ -12,13 +6,12 @@ package flp_driver_pkg;
     import tb_base_pkg::*;
     import flp_item_pkg::*;
 
-    // =========================================================================
-    // flp_driver: drive FPU stimulus through the virtual interface
-    // =========================================================================
+    // Used by flp_agent_pkg.
     class flp_driver extends base_driver #(flp_item, virtual flp_interface);
 
         `uvm_component_utils(flp_driver)
 
+        // Constructs the flp_driver component with its name and parent.
         function new (string name = "flp_driver", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

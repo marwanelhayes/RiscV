@@ -1,14 +1,4 @@
-// =============================================================================
-// execute_env_pkg.sv
-// -----------------------------------------------------------------------------
-// Execute stage environment.
-//
-// Agent, coverage subscriber, predictor and scoreboard come from
-// tb_base_pkg::base_env (monitor -> subscriber, predictor, scoreboard).
-//
-// Also builds the FPU and CSR environments in passive mode: they monitor the
-// FPU and CSR file inside the execute stage through FLP_INTF and CSR_INTF.
-// =============================================================================
+// Used by execute_test_pkg and risc_test_pkg.
 package execute_env_pkg;
 
     import uvm_pkg::*;
@@ -24,13 +14,12 @@ package execute_env_pkg;
     import csr_env_pkg::*;
     import csr_config_pkg::*;
 
-    // =========================================================================
-    // execute_env: Execute stage agent, coverage, predictor and scoreboard
-    // =========================================================================
+    // Used by execute_test_pkg and risc_test_pkg.
     class execute_env extends base_env #(execute_config, execute_agent, execute_scoreboard, execute_subscriber, execute_predictor);
 
         `uvm_component_utils(execute_env)
 
+        // Constructs the execute_env component with its name and parent.
         function new (string name = "execute_env", uvm_component parent = null);
             super.new(name,parent);
         endfunction:new
@@ -40,6 +29,7 @@ package execute_env_pkg;
         csr_env    csr_environment;
         csr_config csr_configuration;
 
+        // Creates the FPU configuration and fetches its virtual interface from the config database.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             flp_configuration = flp_config::type_id::create("flp_configuration",this);

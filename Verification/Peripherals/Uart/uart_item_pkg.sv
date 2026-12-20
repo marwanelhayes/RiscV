@@ -1,21 +1,4 @@
-// =============================================================================
-// uart_item_pkg.sv
-// -----------------------------------------------------------------------------
-// UART sequence item: one bus cycle as the monitor sees it, or one stimulus
-// transaction as the driver plays it.
-//
-// Driver side: a transfer kind is one APB4 transfer (setup cycle, access
-// cycle); RxByte / RxValid are applied in the access cycle. K_RX is one idle
-// bus cycle with an RX byte (bursts = consecutive K_RX); K_IDLE is one idle
-// cycle. K_RAL is the item the RAL adapter builds (byte view, see the driver
-// lane steering in uart_interface). Monitor side: one item per clock.
-//
-// Stimulus kinds follow the register map of the card: byte registers sit in
-// byte lane n%4, so every single-register write strobes exactly its lane.
-// K_WORD (whole word, any strobes) and K_OUT (offsets >= 8) cover the rest of
-// the port contract. Compare rules: PRData only in a read access cycle,
-// TxByte only with TxValid, nothing while rst is low.
-// =============================================================================
+// Used by uart_agent_pkg, uart_driver_pkg, uart_monitor_pkg, uart_predictor_pkg, uart_seq_pkg and uart_subscriber_pkg.
 package uart_item_pkg;
 
     import uvm_pkg::*;
@@ -27,14 +10,14 @@ package uart_item_pkg;
     typedef enum {K_RAL, K_IDLE, K_RX, K_THR_WR, K_RBR_RD, K_IER_WR, K_FCR_WR, K_LCR_WR, K_MCR_WR, K_SCR_WR,
                   K_DLX_WR, K_REG_WR, K_REG_RD, K_IIR_RD, K_LSR_RD, K_MSR_RD, K_WORD, K_OUT} uart_kind_t;
 
+    // Used by uart_driver_pkg, uart_monitor_pkg and uart_seq_pkg as the transaction item.
     class uart_item extends uvm_sequence_item;
 
         `uvm_object_utils(uart_item)
 
-        // ─── Inputs ─────────────────────────────────────────────────────────
         rand logic        rst;
         rand uart_kind_t  kind;
-        logic             PSel;                 // set by the driver / monitor
+        logic             PSel;
         logic             PEnable;
         rand logic        PWrite;
         rand logic [7:0]  PAddr;
@@ -43,7 +26,6 @@ package uart_item_pkg;
         rand logic [7:0]  RxByte;
         rand logic        RxValid;
 
-        // ─── Outputs ────────────────────────────────────────────────────────
         logic [31:0]      PRData;
         logic             PReady;
         logic             PSlvErr;
@@ -51,18 +33,17 @@ package uart_item_pkg;
         logic             TxValid;
         logic             Irq;
 
-        // ─── DUT state taps (coverage only, never compared) ─────────────────
         logic [CNT_W-1:0] RxCount;
         logic             Dlab;
         logic             ThrePending;
         logic [3:0]       Ier;
         logic             FifoEn;
 
-        // ─── Model flags (expected item only: stream check) ─────────────────
-        bit               ThrWrote;             // THR write accepted this cycle
-        bit               RxTaken;              // RX byte stored this cycle
-        bit               RbrPopped;            // RBR read popped a byte this cycle
+        bit               ThrWrote;
+        bit               RxTaken;
+        bit               RbrPopped;
 
+        // Creates the item with its name.
         function new (string name = "uart_item");
             super.new(name);
             rst = 1'b1;
@@ -86,7 +67,6 @@ package uart_item_pkg;
                        K_MSR_RD:=3, K_WORD:=6, K_OUT:=3};
         }
 
-        // One rule per kind: register, direction and the lane strobe of that register
         constraint Shape
         {
             (kind == K_THR_WR) -> (PWrite && PAddr == 8'd0 && PStrb == 4'b0001);
@@ -107,17 +87,16 @@ package uart_item_pkg;
             (kind == K_RX)     -> RxValid;
         }
 
-        // LCR value: DLAB (bit 7 of the strobed lane 3) set in 30 % of the writes
         constraint DlabProb { (kind == K_LCR_WR) -> PWData[31] dist {1'b0:=7, 1'b1:=3}; }
 
-        // An RX byte arrives with 5 % of the transfers (push next to pop in one cycle); with K_RX the
-        // push and pop rates are about equal, so the FIFO walks between empty and full
         constraint RxProb { RxValid dist {1'b0:=19, 1'b1:=1}; }
 
+        // Returns 1 when the item is a transfer, that is neither an idle nor an RX cycle.
         function bit is_transfer ();
             return (kind != K_IDLE) && (kind != K_RX);
         endfunction:is_transfer
 
+        // Formats the item fields as one text line for logs.
         virtual function string convert2str();
             return $sformatf({"Inputs: rst=%0d kind=%s PSel=%0d PEnable=%0d PWrite=%0d PAddr=%0h PWData=%0h PStrb=%0h RxValid=%0d RxByte=%0h ",
                               "Outputs: PRData=%0h PReady=%0d PSlvErr=%0d TxValid=%0d TxByte=%0h Irq=%0d ",
@@ -126,6 +105,7 @@ package uart_item_pkg;
             PRData, PReady, PSlvErr, TxValid, TxByte, Irq, RxCount, Dlab, ThrePending, Ier, FifoEn);
         endfunction:convert2str
 
+        // Logs a mismatch and returns 0 when actual and expected differ, otherwise returns 1.
         function bit chk(string name, logic [63:0] act, logic [63:0] exp);
             if(act !== exp)
             begin
@@ -135,7 +115,7 @@ package uart_item_pkg;
             return 1'b1;
         endfunction:chk
 
-        // this = actual, rhs = expected. Nothing is defined while rst is low.
+        // Compares actual (this) with expected (rhs) field by field and returns 1 when they match.
         virtual function bit do_compare(uvm_object rhs, uvm_comparer comparer);
             uart_item e;
             bit ok;
@@ -158,6 +138,7 @@ package uart_item_pkg;
             return ok;
         endfunction:do_compare
 
+        // Copies all fields of another UART item into this one.
         virtual function void do_copy(uvm_object rhs);
             uart_item o;
             super.do_copy(rhs);
@@ -183,6 +164,7 @@ package uart_item_pkg;
             this.RbrPopped = o.RbrPopped;
         endfunction:do_copy
 
+        // Copies only the driven input fields of another UART item.
         function void copy_inputs (uart_item o);
             this.rst = o.rst;
             this.kind = o.kind;

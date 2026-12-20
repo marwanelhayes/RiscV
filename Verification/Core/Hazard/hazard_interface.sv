@@ -1,11 +1,6 @@
-// =============================================================================
-// hazard_interface.sv
-// -----------------------------------------------------------------------------
-// Hazard unit interface: DUT signals, clocking block, and the tasks used by
-// the base driver/monitor (initialize, drv2intf, intf2mon).
-// =============================================================================
 import shared_pkg::*;
 import hazard_item_pkg::*;
+// Instantiated in hazard_top.
 interface hazard_interface  
 (
     input bit clk
@@ -64,7 +59,6 @@ interface hazard_interface
     logic [1:0] ForwardFloatingBE; 
     logic [1:0] ForwardFloatingCE;
 
-    //For clocking block the input output signal direction is with respect to the testbench not the design
     clocking mck @(posedge clk);
         default input #1step output #CLK;
         
@@ -178,6 +172,7 @@ interface hazard_interface
     endclocking:pck
 
 
+    // Drives all hazard inputs to their idle values.
     task initialize;
         Rs1E = zero;
         Rs2E = zero;
@@ -221,6 +216,7 @@ interface hazard_interface
         end
     endtask:initialize
 
+    // Copies the item fields onto the driver-side clocking block.
     task drv2intf (hazard_item drv);
         @(mck);     
         mck.Rs1E <= drv.Rs1E;
@@ -261,6 +257,7 @@ interface hazard_interface
         mck.ITLBWaitF <= drv.ITLBWaitF;
     endtask:drv2intf
 
+    // Copies the sampled hazard inputs and outputs into the monitor item.
     task intf2mon (hazard_item mon);
         @(pck);   
         mon.Rs1E = pck.Rs1E;

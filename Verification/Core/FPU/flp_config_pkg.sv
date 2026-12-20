@@ -1,23 +1,16 @@
-// =============================================================================
-// flp_config_pkg.sv
-// -----------------------------------------------------------------------------
-// FPU environment configuration: agent mode and virtual interface.
-//
-// All behaviour is inherited from tb_base_pkg::base_config.
-// =============================================================================
+// Used by flp_env_pkg, flp_test_pkg, execute_env_pkg and flp_agent_pkg.
 package flp_config_pkg;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
     import tb_base_pkg::*;
 
-    // =========================================================================
-    // flp_config: agent mode and flp_interface handle
-    // =========================================================================
+    // Used by flp_env_pkg, flp_test_pkg, execute_env_pkg and flp_agent_pkg.
     class flp_config extends base_config #(virtual flp_interface);
 
         `uvm_object_utils(flp_config)
 
+        // Constructs the flp_config object with its name.
         function new (string name = "flp_config");
             super.new(name);
         endfunction:new

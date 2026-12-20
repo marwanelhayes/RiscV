@@ -1,47 +1,29 @@
-// =============================================================================
-// uncached_port.sv
-// -----------------------------------------------------------------------------
-// Single-beat AXI4 master for accesses to non-cacheable (I/O) addresses
-// (Priv §3.6: I/O regions are neither cached nor merged).
-//
-// Responsibilities:
-//   - Issue exactly one AXI beat per access: exact address, AxSIZE = access
-//     size, AxLEN = 0, INCR, WSTRB = byte enables (AMBA AXI4 A3.4.1)
-//   - Store: AW and W issued together, each VALID drops on its own handshake
-//   - Register the read data and the bus error (resp != OKAY) once, so the
-//     error is a register and the pipeline never sees a combinational path
-//   - Hold Done until the M instruction advances (!StallW): the access is
-//     never reissued during a pipeline freeze
-// =============================================================================
 import shared_pkg::*;
 
+// Instantiated in memory_stage as UcPort.
 module uncached_port
 #(
     parameter int DATA_WIDTH = 32,
     parameter int ADDR_WIDTH = 32,
-    parameter int AXI_SIZE   = 4                    // AxSIZE port width (as the cache)
+    parameter int AXI_SIZE   = 4
 )
 (
-    // ─── Clock and reset ──────────────────────────────────────────────────────
     input  logic                      clk,
-    input  logic                      rst,          // active low, asynchronous
+    input  logic                      rst,
 
-    // ─── Request from memory_stage ────────────────────────────────────────────
-    input  logic                      Req,          // uncached access in M, not yet started
-    input  logic                      IsWrite,      // store (else load)
-    input  logic [ADDR_WIDTH-1:0]     Addr,         // exact physical address
-    input  logic [2:0]                Size,         // log2(bytes)
-    input  logic [DATA_WIDTH-1:0]     WData,        // store data, replicated over the lanes
-    input  logic [(DATA_WIDTH/8)-1:0] ByteEn,       // store byte enables
-    input  logic                      StallW,       // M instruction is held
+    input  logic                      Req,
+    input  logic                      IsWrite,
+    input  logic [ADDR_WIDTH-1:0]     Addr,
+    input  logic [2:0]                Size,
+    input  logic [DATA_WIDTH-1:0]     WData,
+    input  logic [(DATA_WIDTH/8)-1:0] ByteEn,
+    input  logic                      StallW,
 
-    // ─── Response to memory_stage ─────────────────────────────────────────────
-    output logic                      Busy,         // port owns the AXI master
-    output logic                      Done,         // access complete, held until !StallW
-    output logic [DATA_WIDTH-1:0]     RData,        // load data, byte lanes as on the bus
-    output logic                      Err,          // bus answered with an error
+    output logic                      Busy,
+    output logic                      Done,
+    output logic [DATA_WIDTH-1:0]     RData,
+    output logic                      Err,
 
-    // ─── AXI4 master: write address channel ───────────────────────────────────
     output logic [ADDR_WIDTH-1:0]     MAWAddr,
     output logic [7:0]                MAWLen,
     output logic [AXI_SIZE-1:0]       MAWSize,
@@ -49,19 +31,16 @@ module uncached_port
     output logic                      MAWValid,
     input  logic                      MAWReady,
 
-    // ─── AXI4 master: write data channel ──────────────────────────────────────
     output logic [DATA_WIDTH-1:0]     MWData,
     output logic [(DATA_WIDTH/8)-1:0] MWStrb,
     output logic                      MWLast,
     output logic                      MWValid,
     input  logic                      MWReady,
 
-    // ─── AXI4 master: write response channel ──────────────────────────────────
     output logic                      MBReady,
     input  axi_resp_t                 MBResp,
     input  logic                      MBValid,
 
-    // ─── AXI4 master: read address channel ────────────────────────────────────
     output logic [ADDR_WIDTH-1:0]     MARAddr,
     output logic [7:0]                MARLen,
     output logic [AXI_SIZE-1:0]       MARSize,
@@ -69,7 +48,6 @@ module uncached_port
     output logic                      MARValid,
     input  logic                      MARReady,
 
-    // ─── AXI4 master: read data channel ───────────────────────────────────────
     output logic                      MRReady,
     input  logic [DATA_WIDTH-1:0]     MRRData,
     input  axi_resp_t                 MRRResp,
@@ -80,24 +58,26 @@ module uncached_port
     typedef enum logic [1:0] {UcIdle, UcAddr, UcResp, UcDone} uc_state_t;
 
     uc_state_t State;
-    logic                      WriteQ;              // latched request
+    logic                      WriteQ;
     logic [ADDR_WIDTH-1:0]     AddrQ;
     logic [2:0]                SizeQ;
     logic [DATA_WIDTH-1:0]     WDataQ;
     logic [(DATA_WIDTH/8)-1:0] ByteEnQ;
-    logic                      ArPend;              // AR VALID
-    logic                      AwPend;              // AW VALID
-    logic                      WPend;               // W VALID
-    logic                      AddrLeft;            // an address/data beat still waits
-    logic                      RespHandshake;       // R or B accepted
+    logic                      ArPend;
+    logic                      AwPend;
+    logic                      WPend;
+    logic                      AddrLeft;
+    logic                      RespHandshake;
     logic                      RespErr;
     logic                      unused_rlast;
 
+    // Consumes MRRLast, which is unused because every uncached read is a single beat.
     always_comb
     begin
-        unused_rlast = MRRLast;                     // AxLEN = 0: the only beat is the last
+        unused_rlast = MRRLast;
     end
 
+    // Computes the outstanding-address flag and the response handshake and error for a read or a write.
     always_comb
     begin
         AddrLeft = (ArPend && !MARReady) || (AwPend && !MAWReady) || (WPend && !MWReady);
@@ -113,6 +93,7 @@ module uncached_port
         end
     end
 
+    // Drives the AXI master channels and the busy and done status from the latched request.
     always_comb
     begin
         Busy     = (State != UcIdle);
@@ -137,7 +118,7 @@ module uncached_port
         MBReady  = (State == UcResp) && WriteQ;
     end
 
-    // ─── Control: FSM, VALIDs, error ─────────────────────────────────────────
+    // Registers the FSM state, the channel valid flags and the error flag.
     always_ff @(posedge clk or negedge rst)
     begin
         if (!rst)
@@ -151,6 +132,7 @@ module uncached_port
         end
         else
         begin
+            // Steps the uncached access FSM from request through address and response phases to done.
             case (State)
                 UcIdle:
                 begin
@@ -195,7 +177,7 @@ module uncached_port
         end
     end
 
-    // ─── Payload: no reset, read only behind State ───────────────────────────
+    // Latches the request payload without reset, which is read only behind State.
     always_ff @(posedge clk)
     begin
         if ((State == UcIdle) && Req)

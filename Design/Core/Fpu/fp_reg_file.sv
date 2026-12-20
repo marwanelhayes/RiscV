@@ -1,65 +1,51 @@
-// =============================================================================
-// fp_reg_file.sv
-// -----------------------------------------------------------------------------
-// Floating-Point Register (FPR) File for RISC-V processor.
-//
-// Responsibilities:
-//   - Provide triple-ported read access for FPU operands
-//   - Provide single-ported write access for FPU results
-//   - Store 32 floating-point registers (f0-f31)
-//   - f0 is an ordinary register (only x0 is hardwired to zero)
-// =============================================================================
 import shared_pkg::*;
 
+// Instantiated in decode_stage as FPRF.
 module fp_reg_file
 #(
     parameter int DATA_WIDTH = 32,
     parameter int ADDR_WIDTH = 5
 )
 (
-    // ─── Clock and reset ───────────────────────────────────────────────────────
     input clk,
     input rst,
 
-    // ─── Read/Write interface ─────────────────────────────────────────────────
-    input fpr_t Rs1,             // Source register 1 index
-    input fpr_t Rs2,             // Source register 2 index
-    input fpr_t Rs3,             // Source register 3 index (fused multiply-add addend)
-    input fpr_t Rd,              // Destination register index
-    input [DATA_WIDTH-1:0] WData,    // Write data
-    input WE,                    // Write enable
+    input fpr_t Rs1,
+    input fpr_t Rs2,
+    input fpr_t Rs3,
+    input fpr_t Rd,
+    input [DATA_WIDTH-1:0] WData,
+    input WE,
 
-    // ─── Read data outputs ───────────────────────────────────────────────────
-    output logic [DATA_WIDTH-1:0] RD1,   // Read data port 1
-    output logic [DATA_WIDTH-1:0] RD2,   // Read data port 2
-    output logic [DATA_WIDTH-1:0] RD3    // Read data port 3
+    output logic [DATA_WIDTH-1:0] RD1,
+    output logic [DATA_WIDTH-1:0] RD2,
+    output logic [DATA_WIDTH-1:0] RD3
 );
 
     localparam int DEPTH = 2**ADDR_WIDTH;
 
-    
-    // ─── Internal registers – register file storage ─────────────────────────
-    logic [DATA_WIDTH-1:0] mem [32];    // 32 × FLEN registers
 
-    // ─── Combinational read ─────────────────────────────────────────────────
+    logic [DATA_WIDTH-1:0] mem [DEPTH];
+
+    // Reads three registers combinationally.
     always_comb
     begin
-        RD1 = mem[Rs1];    // Read source 1
-        RD2 = mem[Rs2];    // Read source 2
-        RD3 = mem[Rs3];    // Read source 3
+        RD1 = mem[Rs1];
+        RD2 = mem[Rs2];
+        RD3 = mem[Rs3];
     end
 
-    // ─── Synchronous write on negative edge ─────────────────────────────────
-    always_ff @(negedge clk or negedge rst) 
+    // Writes the destination register on the falling clock edge when WE is set, and clears all registers on reset.
+    always_ff @(negedge clk or negedge rst)
     begin
-        if (!rst) 
+        if (!rst)
         begin
-            foreach(mem[i]) 
-                mem[i] <= '0;    // Reset all registers
+            foreach(mem[i])
+                mem[i] <= '0;
         end
-        else if (WE) 
+        else if (WE)
         begin
-            mem[Rd] <= WData;    // Write to destination register
+            mem[Rd] <= WData;
         end
     end
 endmodule:fp_reg_file

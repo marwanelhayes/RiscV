@@ -1,10 +1,4 @@
-// =============================================================================
-// csr_agent_pkg.sv
-// -----------------------------------------------------------------------------
-// CSR file agent: driver and sequencer when active, monitor always.
-//
-// All behaviour is inherited from tb_base_pkg::base_agent.
-// =============================================================================
+// Used by csr_env_pkg.
 package csr_agent_pkg;
 
     import uvm_pkg::*;
@@ -15,13 +9,12 @@ package csr_agent_pkg;
     import csr_config_pkg::*;
     import csr_item_pkg::*;
 
-    // =========================================================================
-    // csr_agent: CSR file driver, sequencer and monitor
-    // =========================================================================
+    // Used by csr_env as the agent type.
     class csr_agent extends base_agent #(csr_item, csr_driver, csr_monitor, csr_config);
 
         `uvm_component_utils(csr_agent)
 
+        // Constructs the CSR agent with the given name and parent.
         function new (string name = "csr_agent", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

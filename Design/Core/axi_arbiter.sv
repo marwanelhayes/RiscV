@@ -1,27 +1,6 @@
-// =============================================================================
-// axi_arbiter.sv
-// -----------------------------------------------------------------------------
-// Merges the I-cache read channels and the D side (D-cache + uncached port)
-// into the core's single AXI4 master port. One transaction at a
-// time: a read owns the bus from its AR to the R beat with RLAST, a write from
-// its AW to its B. D beats I when both wait (the core is blocking: a D request
-// comes from a frozen M stage, so I cannot starve).
-//
-// The grant is registered: a master's VALID is forwarded only from the cycle
-// after it was chosen, and the owner cannot change before its transaction
-// ends, so a forwarded VALID and its payload stay stable until the handshake
-// (AXI4 IHI 0022 A3.2.1). Cost: one cycle per transaction.
-//
-// Responsibilities:
-//   - Choose the next owner in ArbIdle: D read, then D write, then I read
-//   - Forward the owner's channels; the other master sees every READY low
-//   - Return R beats and B responses to the owner only
-//
-// ponytail: single transaction, no AXI IDs; add IDs and outstanding
-// transactions when a non-blocking cache, an L2 or a DMA master appears.
-// =============================================================================
 import shared_pkg::*;
 
+// Instantiated in riscv_processor as Arbiter.
 module axi_arbiter
 #(
     parameter int DATA_WIDTH = 32,
@@ -29,11 +8,9 @@ module axi_arbiter
     parameter int AXI_SIZE   = 4
 )
 (
-    // ─── Clock and reset ──────────────────────────────────────────────────────
     input  logic                      clk,
-    input  logic                      rst,          // active low, asynchronous
+    input  logic                      rst,
 
-    // ─── I side: read channels of the I-cache ─────────────────────────────────
     input  logic [ADDR_WIDTH-1:0]     IMARAddr,
     input  logic [7:0]                IMARLen,
     input  logic [AXI_SIZE-1:0]       IMARSize,
@@ -46,7 +23,6 @@ module axi_arbiter
     output logic                      IMRRLast,
     output logic                      IMRRValid,
 
-    // ─── D side: all five channels ────────────────────────────────────────────
     input  logic [ADDR_WIDTH-1:0]     DMAWAddr,
     input  logic [7:0]                DMAWLen,
     input  logic [AXI_SIZE-1:0]       DMAWSize,
@@ -73,7 +49,6 @@ module axi_arbiter
     output logic                      DMRRLast,
     output logic                      DMRRValid,
 
-    // ─── Core master port ─────────────────────────────────────────────────────
     output logic [ADDR_WIDTH-1:0]     MAWAddr,
     output logic [7:0]                MAWLen,
     output logic [AXI_SIZE-1:0]       MAWSize,
@@ -109,14 +84,14 @@ module axi_arbiter
         ArbReadI
     } arb_state_t;
 
-    // ─── Owner ────────────────────────────────────────────────────────────────
-    arb_state_t State;                          // current owner of the bus
-    logic       ReadI;                          // I owns a read
-    logic       ReadD;                          // D owns a read
-    logic       WriteD;                         // D owns a write
-    logic       ReadDone;                       // R beat with RLAST accepted
-    logic       WriteDone;                      // B accepted
+    arb_state_t State;
+    logic       ReadI;
+    logic       ReadD;
+    logic       WriteD;
+    logic       ReadDone;
+    logic       WriteDone;
 
+    // Decodes the arbiter state into per-owner read and write strobes and completion flags.
     always_comb
     begin
         ReadI     = (State == ArbReadI);
@@ -126,6 +101,7 @@ module axi_arbiter
         WriteDone = WriteD && MBValid && MBReady;
     end
 
+    // Arbitrates one transaction at a time, granting D reads, then D writes, then I reads from idle.
     always_ff @(posedge clk or negedge rst)
     begin
         if (!rst)
@@ -134,6 +110,7 @@ module axi_arbiter
         end
         else
         begin
+            // Steps idle, read-I, read-D and write-D states on grant and completion.
             case (State)
                 ArbIdle:
                 begin
@@ -172,7 +149,7 @@ module axi_arbiter
         end
     end
 
-    // ─── Read address and data: owner's channels only ────────────────────────
+    // Routes the granted reader's read address and data channels to the master port and back.
     always_comb
     begin
         if (ReadI)
@@ -203,7 +180,7 @@ module axi_arbiter
         DMRRValid = ReadD && MRRValid;
     end
 
-    // ─── Write channels: D only, while D owns a write ─────────────────────────
+    // Routes the D-side write address, data and response channels while D owns a write.
     always_comb
     begin
         MAWAddr   = DMAWAddr;

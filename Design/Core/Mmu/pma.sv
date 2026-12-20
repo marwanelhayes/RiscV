@@ -1,44 +1,28 @@
-// =============================================================================
-// pma.sv
-// -----------------------------------------------------------------------------
-// Physical memory attribute checker (Priv §3.6). One combinational lookup of
-// the platform map MAP (shared_pkg pma_map_t): main memory, an optional boot
-// ROM and an optional I/O window. Every address outside them does not exist.
-// The bench map is today's single RAM at 0; the SoC passes the
-// QEMU-virt map (VIRT_MAP). Lookup order: I/O, then ROM, then memory, so an
-// I/O window may overlap memory (mem_top uses that).
-//
-// Responsibilities:
-//   - Exists: some region claims the address (else access fault, §3.6)
-//   - Cacheable / Executable: memory and ROM (I/O is uncached, not executable)
-//   - Writable: memory and I/O (the ROM is read-only)
-//   - AmoOk: memory only (I/O is AMONone and RsrvNone, §3.6.3.1-§3.6.3.2)
-// =============================================================================
 import shared_pkg::*;
 
+// Instantiated in fetch_stage as FetchPma and in memory_stage as DataPma.
 module pma
 #(
-    parameter int       PA_W = 34,                // Physical address width checked
+    parameter int       PA_W = 34,
     parameter pma_map_t MAP  = '{MemBase: 64'h0, MemLog2: 6'd17, RomBase: 64'h0, RomLog2: 6'd0,
-                                 IoBase: 64'h0, IoLimit: 64'h0}   // Platform map (bench: one 128 KiB RAM at 0)
+                                 IoBase: 64'h0, IoLimit: 64'h0}
 )
 (
-    // ─── Address ──────────────────────────────────────────────────────────────
-    input  logic [PA_W-1:0] PAddr,                // Physical address of the access
+    input  logic [PA_W-1:0] PAddr,
 
-    // ─── Attributes ───────────────────────────────────────────────────────────
-    output logic            Exists,               // Some region claims PAddr
-    output logic            Cacheable,            // Memory or ROM
-    output logic            Executable,           // Memory or ROM
-    output logic            Writable,             // Memory or I/O
-    output logic            AmoOk                 // Memory: AMO, LR and SC allowed
+    output logic            Exists,
+    output logic            Cacheable,
+    output logic            Executable,
+    output logic            Writable,
+    output logic            AmoOk
 );
 
-    logic [63:0] Addr;                            // PAddr zero-extended to the map width
-    logic        InIo;                            // Inside the I/O window
-    logic        InRom;                           // Inside the boot ROM
-    logic        InMem;                           // Inside main memory
+    logic [63:0] Addr;
+    logic        InIo;
+    logic        InRom;
+    logic        InMem;
 
+    // Classifies the physical address as I/O, ROM or memory and derives its existence, cacheability, executability, writability and AMO support.
     always_comb
     begin
         Addr       = 64'(PAddr);

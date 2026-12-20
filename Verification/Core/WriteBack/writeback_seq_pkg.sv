@@ -1,11 +1,4 @@
-// =============================================================================
-// writeback_seq_pkg.sv
-// -----------------------------------------------------------------------------
-// Write-back stage sequences.
-//
-// writeback_seq: 10000 fully random items.
-// The item loop comes from tb_base_pkg::base_seq.
-// =============================================================================
+// Used by writeback_test_pkg.
 package writeback_seq_pkg;
 
     import uvm_pkg::*;
@@ -14,13 +7,12 @@ package writeback_seq_pkg;
     import tb_base_pkg::*;
     import writeback_item_pkg::*;
 
-    // =========================================================================
-    // writeback_seq: 10000 random Write-back stage items
-    // =========================================================================
+    // Used by writeback_test_pkg.
     class writeback_seq extends base_seq #(writeback_item);
 
         `uvm_object_utils(writeback_seq)
 
+        // Constructs the writeback_seq object and passes its name to the base class.
         function new (string name = "writeback_seq");
             super.new(name);
             num_items = 10000;

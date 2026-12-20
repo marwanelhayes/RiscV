@@ -1,8 +1,4 @@
-// =============================================================================
-// execute_top.sv
-// -----------------------------------------------------------------------------
-// Execute stage top-level testbench module for UVM verification.
-// =============================================================================
+// Used by sim_execute.do as the simulation top.
 module execute_top;
 
     import uvm_pkg::*;
@@ -10,76 +6,29 @@ module execute_top;
     import uvm_pkg::uvm_cmdline_processor;
     import execute_test_pkg::*;
     import shared_pkg::*;
+    import pipe_pkg::*;
 
     bit clk;
-    logic DivWaitE;                   // Divide in EX, result not ready (DUT output)
+    logic DivWaitE;
+    idex_t IdExE;
+    exmem_t ExMemM;
 
     execute_interface intf (clk);
 
-    execute_stage #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(FINAL_ADDR_WIDTH),
-        .ALU_SUB_CONTROL_WIDTH(FINAL_ALU_SUB_CONTROL_WIDTH), .STAGES(FINAL_FPU_STAGES), .PRECISION(FINAL_PRECISION),
+    execute_stage #(.DATA_WIDTH(FINAL_DATA_WIDTH), .STAGES(FINAL_FPU_STAGES),
         .PMP_COUNT(PMP_ENTRIES), .PMPADDR_W(PMP_ADDR_W), .ASID_W(MMU_ASID_W), .PPN_W(MMU_PPN_W), .VPN_W(MMU_VPN_W)) DUT 
     (
         .clk(intf.clk),
         .rst(intf.rst),
-        .ValidE(intf.ValidE),
-        .FetchExcE(intf.FetchExcE),
-        .FetchExcCauseE(intf.FetchExcCauseE),
-        .FetchExcHiE(intf.FetchExcHiE),
-        .IsCompressedE(intf.IsCompressedE),
+        .IdExE(IdExE),
         .DataExcM(intf.DataExcM),
         .DataExcCauseM(intf.DataExcCauseM),
         .DataTvalM(intf.DataTvalM),
-        .RD1E(intf.RD1E),
-        .RD2E(intf.RD2E),
-        .SignImmE(intf.SignImmE),
-        .PCPlus4E(intf.PCPlus4E),
-        .PCBranchE(intf.PCBranchE),
-        .ALUControlE(intf.ALUControlE),
-        .funct3E(intf.funct3E),
-        .BranchE(intf.BranchE),
-        .JumpE(intf.JumpE),
-        .JalrE(intf.JalrE),
-        .AuipcE(intf.AuipcE),
-        .WordOpE(intf.WordOpE),
-        .AmoE(intf.AmoE),
-        .AmoOpE(intf.AmoOpE),
         .ForwardAE(intf.ForwardAE),
         .ForwardBE(intf.ForwardBE),
-        .Rs1E(intf.Rs1E),
-        .RdE(intf.RdE),
-        .RegWriteE(intf.RegWriteE),
-        .CsrAccessE(intf.CsrAccessE),
-        .CsrOperationE(intf.CsrOperationE),
-        .CsrIndexE(intf.CsrIndexE),
-        .SelectorE(intf.SelectorE),
-        .ALUSrcE(intf.ALUSrcE),
-        .MemWriteE(intf.MemWriteE),
-        .MemReadE(intf.MemReadE),
-        .MRetE(intf.MRetE),
-        .SRetE(intf.SRetE),
-        .FenceIE(1'b0),
-        .WfiE(intf.WfiE),
-        .SFenceVmaE(intf.SFenceVmaE),
-        .EcallE(intf.EcallE),
-        .EbreakE(intf.EbreakE),
-        .IllegaleInstructionE(intf.IllegaleInstructionE),
-        .RdFE(intf.RdFE),
-        .RD1FE(intf.RD1FE),
-        .RD2FE(intf.RD2FE),
-        .FPUControlE(intf.FPUControlE),
-        .RoundModeE(intf.RoundModeE),
-        .FPURegWriteE(intf.FPURegWriteE),
-        .FPUValidE(intf.FPUValidE),
-        .MoveOperationE(intf.MoveOperationE),
         .ForwardFloatingAE(intf.ForwardFloatingAE),
         .ForwardFloatingBE(intf.ForwardFloatingBE),
         .ForwardFloatingCE(intf.ForwardFloatingCE),
-        .RD3FE(intf.RD3FE),
-        .FpLoadE(intf.FpLoadE),
-        .FpStoreE(intf.FpStoreE),
-        .Rs1FE(intf.Rs1FE),
-        .Rs2FE(intf.Rs2FE),
         .ResultW(intf.ResultW),
         .FPUOutW(intf.FPUOutW),
         .TimerInterrupt(intf.TimerInterrupt),
@@ -90,37 +39,18 @@ module execute_top;
         .StallE(intf.StallE),
         .StallM(intf.StallM),
         .FlushM(intf.FlushM),
-        .ValidM(intf.ValidM),
-        .FenceIM(),
+        .ExMemM(ExMemM),
         .FenceIStartE(),
-        .ALUOutM(intf.ALUOutM),
-        .WriteDataM(intf.WriteDataM),
-        .RdM(intf.RdM),
         .PCSrcE(intf.PCSrcE),
         .PCTargetE(intf.PCTargetE),
-        .RegWriteM(intf.RegWriteM),
-        .PCPlus4M(intf.PCPlus4M),
-        .IsCompressedM(intf.IsCompressedM),
-        .SelectorM(intf.SelectorM),
-        .funct3M(intf.funct3M),
         .CsrOutM(intf.CsrOutM),
-        .MemWriteM(intf.MemWriteM),
-        .MemReadM(intf.MemReadM),
-        .AmoM(intf.AmoM),
-        .AmoOpM(intf.AmoOpM),
         .TrapIsSet(intf.TrapIsSet),
         .TrapTakenM(intf.TrapTakenM),
         .TrapPendingM(intf.TrapPendingM),
         .SerializeM(intf.SerializeM),
         .CsrOutPC(intf.CsrOutPC),
-        .RdFM(intf.RdFM),
-        .FpFlagsM(intf.FpFlagsM),
-        .FpLoadM(intf.FpLoadM),
         .FsOff(intf.FsOff),
         .Frm(intf.Frm),
-        .FPUOutM(intf.FPUOutM),
-        .FPURegWriteM(intf.FPURegWriteM),
-        .MoveOperationM(intf.MoveOperationM),
         .FPUBusyE(intf.FPUBusyE),
         .FPUDoneE(intf.FPUDoneE),
         .DivWaitE(DivWaitE),
@@ -138,15 +68,93 @@ module execute_top;
         .TLBFlushAsid(intf.TLBFlushAsid),
         .PmpCfg(),
         .PmpAddr(),
+        .PmpNapotMask(),
         .WfiStallE(intf.WfiStallE)
     );
 
-    // ── Hazard-unit contract for a stand-alone EX stage ──────────────────────
-    // A cache freeze (MemStallBit) holds EX and EX/MEM; an FP instruction or a
-    // divide holds EX until its unit is done, and WfiStallE holds the
-    // instruction after a WFI; each leaves a bubble in EX/MEM. An M redirect
-    // squashes the younger EX instruction.
+    // Packs the interface ID/EX signals into the idex_t input of the DUT, with unused members at their reset value.
+    always_comb
+    begin
+        IdExE                      = IDEX_RESET;
+        IdExE.ValidE               = intf.ValidE;
+        IdExE.FetchExcE            = intf.FetchExcE;
+        IdExE.FetchExcCauseE       = intf.FetchExcCauseE;
+        IdExE.FetchExcHiE          = intf.FetchExcHiE;
+        IdExE.IsCompressedE        = intf.IsCompressedE;
+        IdExE.Rs1E                 = intf.Rs1E;
+        IdExE.RdE                  = intf.RdE;
+        IdExE.ALUControlE          = intf.ALUControlE;
+        IdExE.RD1E                 = intf.RD1E;
+        IdExE.RD2E                 = intf.RD2E;
+        IdExE.SignImmE             = intf.SignImmE;
+        IdExE.PCBranchE            = intf.PCBranchE;
+        IdExE.funct3E              = intf.funct3E;
+        IdExE.RegWriteE            = intf.RegWriteE;
+        IdExE.SelectorE            = intf.SelectorE;
+        IdExE.MemWriteE            = intf.MemWriteE;
+        IdExE.MemReadE             = intf.MemReadE;
+        IdExE.BranchE              = intf.BranchE;
+        IdExE.ALUSrcE              = intf.ALUSrcE;
+        IdExE.AuipcE               = intf.AuipcE;
+        IdExE.WordOpE              = intf.WordOpE;
+        IdExE.AmoE                 = intf.AmoE;
+        IdExE.AmoOpE               = intf.AmoOpE;
+        IdExE.JumpE                = intf.JumpE;
+        IdExE.JalrE                = intf.JalrE;
+        IdExE.CsrOperationE        = intf.CsrOperationE;
+        IdExE.CsrAccessE           = intf.CsrAccessE;
+        IdExE.CsrIndexE            = intf.CsrIndexE;
+        IdExE.PCPlus4E             = intf.PCPlus4E;
+        IdExE.MRetE                = intf.MRetE;
+        IdExE.SRetE                = intf.SRetE;
+        IdExE.WfiE                 = intf.WfiE;
+        IdExE.SFenceVmaE           = intf.SFenceVmaE;
+        IdExE.EcallE               = intf.EcallE;
+        IdExE.EbreakE              = intf.EbreakE;
+        IdExE.IllegaleInstructionE = intf.IllegaleInstructionE;
+        IdExE.RdFE                 = intf.RdFE;
+        IdExE.RD1FE                = intf.RD1FE;
+        IdExE.RD2FE                = intf.RD2FE;
+        IdExE.RD3FE                = intf.RD3FE;
+        IdExE.FpLoadE              = intf.FpLoadE;
+        IdExE.FpStoreE             = intf.FpStoreE;
+        IdExE.FPUControlE          = intf.FPUControlE;
+        IdExE.FmtE                 = intf.FmtE;
+        IdExE.RoundModeE           = intf.RoundModeE;
+        IdExE.MoveOperationE       = intf.MoveOperationE;
+        IdExE.FPURegWriteE         = intf.FPURegWriteE;
+        IdExE.Rs1FE                = intf.Rs1FE;
+        IdExE.Rs2FE                = intf.Rs2FE;
+        IdExE.FPUValidE            = intf.FPUValidE;
+    end
+
+    // Copies the EX/MEM struct members of the DUT back to the interface signals.
+    always_comb
+    begin
+        intf.ValidM          = ExMemM.ValidM;
+        intf.RegWriteM       = ExMemM.RegWriteM;
+        intf.SelectorM       = ExMemM.SelectorM;
+        intf.MemWriteM       = ExMemM.MemWriteM;
+        intf.MemReadM        = ExMemM.MemReadM;
+        intf.AmoM            = ExMemM.AmoM;
+        intf.AmoOpM          = ExMemM.AmoOpM;
+        intf.ALUOutM         = ExMemM.ALUOutM;
+        intf.WriteDataM      = ExMemM.WriteDataM;
+        intf.RdM             = ExMemM.RdM;
+        intf.funct3M         = ExMemM.funct3M;
+        intf.PCPlus4M        = ExMemM.PCPlus4M;
+        intf.IsCompressedM   = ExMemM.IsCompressedM;
+        intf.FpLoadM         = ExMemM.FpLoadM;
+        intf.FpStoreDataM    = ExMemM.FpStoreDataM;
+        intf.FpFlagsM        = ExMemM.FpFlagsM;
+        intf.RdFM            = ExMemM.RdFM;
+        intf.FPUOutM         = ExMemM.FPUOutM;
+        intf.FPURegWriteM    = ExMemM.FPURegWriteM;
+        intf.MoveOperationM  = ExMemM.MoveOperationM;
+    end
+
     logic ExWait;
+    // Derives the EX stall and MEM flush signals from the FPU, divider, WFI and memory stall inputs.
     always_comb
     begin
         ExWait      = (intf.FPUValidE && intf.ValidE && !intf.FPUDoneE) || DivWaitE || intf.WfiStallE;
@@ -155,7 +163,6 @@ module execute_top;
         intf.FlushM = intf.TrapIsSet || intf.SerializeM || (ExWait && !intf.MemStallBit);
     end
 
-    // Passive FPU and CSR sub-env taps (bound here, not inside the RTL).
     bind DUT.FPU flp_wr FPU_bind
     (
         .*
@@ -166,11 +173,37 @@ module execute_top;
         .*
     );
 
-    // Timing assertions (Verification/Core/<unit>/<unit>_sva.sv)
-    bind execute_stage execute_sva ExecuteSva (.FpuIssue(FPU.valid), .DivIssue(DIVIDER.start), .*);
+    bind execute_stage execute_sva ExecuteSva
+    (
+        .ValidE(IdExE.ValidE),
+        .RdE(IdExE.RdE),
+        .RegWriteE(IdExE.RegWriteE),
+        .MemWriteE(IdExE.MemWriteE),
+        .MemReadE(IdExE.MemReadE),
+        .AmoE(IdExE.AmoE),
+        .IllegaleInstructionE(IdExE.IllegaleInstructionE),
+        .FpLoadE(IdExE.FpLoadE),
+        .FpStoreE(IdExE.FpStoreE),
+        .FetchExcE(IdExE.FetchExcE),
+        .AmoOpE(IdExE.AmoOpE),
+        .funct3E(IdExE.funct3E),
+        .ValidM(ExMemM.ValidM),
+        .RdM(ExMemM.RdM),
+        .RegWriteM(ExMemM.RegWriteM),
+        .MemWriteM(ExMemM.MemWriteM),
+        .MemReadM(ExMemM.MemReadM),
+        .FPURegWriteM(ExMemM.FPURegWriteM),
+        .ALUOutM(ExMemM.ALUOutM),
+        .AmoM(ExMemM.AmoM),
+        .AmoOpM(ExMemM.AmoOpM),
+        .FpuIssue(FPU.valid),
+        .DivIssue(DIVIDER.start),
+        .*
+    );
     bind risc_fpu fpu_sva #(.WIDTH(WIDTH)) FpuSva (.*);
     bind csr_file csr_sva CsrSva (.*);
 
+    // Generates the clock by toggling clk every half CLK_PERIOD.
     initial 
     begin
         clk = 0;
@@ -180,6 +213,7 @@ module execute_top;
         end
     end
 
+    // Publishes the interface to the UVM config database and starts the test named by +UVM_TESTNAME.
     initial
     begin
         string test_name;

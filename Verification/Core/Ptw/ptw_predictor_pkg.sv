@@ -1,13 +1,4 @@
-// =============================================================================
-// ptw_predictor_pkg.sv
-// -----------------------------------------------------------------------------
-// Reference model for the PTW: a software multi-level walk (Sv32 / Sv39 / Sv48 / Sv57) written from the
-// privileged spec "Virtual Address Translation Process" (steps 2-7) with vm_ref_pkg::pte_eval, run on the
-// page-table image of each completed walk.
-//
-// The served side is predicted too: when both TLBs request, the data side is
-// walked first and the instruction side second.
-// =============================================================================
+// Used by ptw_env_pkg.
 package ptw_predictor_pkg;
 
     import uvm_pkg::*;
@@ -17,10 +8,12 @@ package ptw_predictor_pkg;
     import vm_ref_pkg::*;
     import ptw_item_pkg::*;
 
+    // Used by ptw_env_pkg.
     class ptw_predictor extends base_predictor #(ptw_item);
 
         `uvm_component_utils(ptw_predictor)
 
+        // Constructs the ptw_predictor object and passes its name and parent to the base class.
         function new (string name = "ptw_predictor", uvm_component parent = null);
             super.new(name,parent);
         endfunction:new
@@ -28,8 +21,7 @@ package ptw_predictor_pkg;
         pte_mem_t mem;
         pa_set_t fault;
 
-        // Walk side s of t, one PTE per level from vm_levels(mode) - 1 down (Priv §12.3.2); fills Kind
-        // and the refill fields of exp. The structural PTE rules are vm_ref_pkg::pte_eval.
+        // Walks side s of the item one PTE per level from the top level down, filling the expected outcome.
         function void walk (ptw_item t, ptw_item exp, int s);
             logic [MMU_PPN_W-1:0] ppn = t.SatpPpn;
             logic [MMU_VPN_W-1:0] vpn = t.VAddr[s][MMU_VPN_W+11:12];
@@ -45,6 +37,7 @@ package ptw_predictor_pkg;
                     return;
                 end
                 pte = 64'(mem[addr >> MMU_PTE_OFF_W]);
+                // Maps the PTE evaluation result to the expected walk outcome.
                 case (pte_eval(pte, i))
                     PTE_PAGE_FAULT:
                     begin
@@ -66,6 +59,7 @@ package ptw_predictor_pkg;
             end
         endfunction:walk
 
+        // Computes the expected walk result for one observed item and sends it to the scoreboard.
         virtual function void write (ptw_item t);
             ptw_item exp;
             exp = ptw_item::type_id::create("exp");

@@ -1,10 +1,4 @@
-// =============================================================================
-// plic_top.sv
-// -----------------------------------------------------------------------------
-// PLIC unit testbench: the DUT behind an APB4 master driver (plic_interface),
-// the bound assertions of plic_sva, and the UVM test. The DUT is the whole
-// device; nothing needs emulating around it.
-// =============================================================================
+// Used by the PLIC simulation as the top module.
 module plic_top;
 
     import uvm_pkg::*;
@@ -37,6 +31,7 @@ module plic_top;
 
     bind plic plic_sva #(.SOURCES(SOURCES), .PRIO_W(PRIO_W), .OFF_W(OFF_W)) PlicSva (.*);
 
+    // Generates the clock.
     initial
     begin
         clk = 0;
@@ -46,6 +41,7 @@ module plic_top;
         end
     end
 
+    // Sets the interface handle and runs the PLIC test.
     initial
     begin
         uvm_config_db #(virtual plic_interface)::set(null, "", "INTF", intf);

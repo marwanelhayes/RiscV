@@ -1,0 +1,7 @@
+/include/ "riscv_soc.dts"
+
+&cpu0 {
+	riscv,isa = "rv64ima_zicsr_zifencei_zicntr_sstc";
+	riscv,isa-base = "rv64i";
+	mmu-type = "riscv,sv39";
+};

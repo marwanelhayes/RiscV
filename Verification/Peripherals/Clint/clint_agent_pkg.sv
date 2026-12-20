@@ -1,10 +1,4 @@
-// =============================================================================
-// clint_agent_pkg.sv
-// -----------------------------------------------------------------------------
-// CLINT agent: driver and sequencer when active, monitor always.
-//
-// All behaviour is inherited from tb_base_pkg::base_agent.
-// =============================================================================
+// Used by clint_env_pkg.
 package clint_agent_pkg;
 
     import uvm_pkg::*;
@@ -15,13 +9,12 @@ package clint_agent_pkg;
     import clint_config_pkg::*;
     import clint_item_pkg::*;
 
-    // =========================================================================
-    // clint_agent: CLINT driver, sequencer and monitor
-    // =========================================================================
+    // Used by clint_env as the agent.
     class clint_agent extends base_agent #(clint_item, clint_driver, clint_monitor, clint_config);
 
         `uvm_component_utils(clint_agent)
 
+        // Constructs the agent component.
         function new (string name = "clint_agent", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

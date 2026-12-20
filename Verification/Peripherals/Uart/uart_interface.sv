@@ -1,27 +1,13 @@
-// =============================================================================
-// uart_interface.sv
-// -----------------------------------------------------------------------------
-// UART verification interface: APB4 master side plus the console pins.
-// mck = driver, pck = monitor.
-//
-// drv2intf plays one item: a transfer is a setup cycle (PSel, PEnable low)
-// then an access cycle (PEnable high, AMBA APB IHI 0024); RxByte / RxValid are
-// applied in the access cycle. K_RX / K_IDLE are one idle cycle. The bus is
-// released right after the access cycle, so a stalled sequence never repeats
-// an access. A K_RAL item (RAL byte view, 1-byte bus) is steered into byte lane
-// PAddr%4 like the AXI to APB bridge does, and its read data is steered back
-// to bit 0 for the adapter.
-// =============================================================================
 import shared_pkg::*;
 import uart_item_pkg::*;
 
+// Instantiated in uart_top as intf.
 interface uart_interface
 (
     input bit clk
 );
     localparam CLK = (CLK_PERIOD/5.0);
 
-    // ─── DUT input signals ──────────────────────────────────────────────────
     logic             rst;
     logic             PSel;
     logic             PEnable;
@@ -32,7 +18,6 @@ interface uart_interface
     logic [7:0]       RxByte;
     logic             RxValid;
 
-    // ─── DUT output signals ─────────────────────────────────────────────────
     logic [31:0]      PRData;
     logic             PReady;
     logic             PSlvErr;
@@ -40,7 +25,6 @@ interface uart_interface
     logic             TxValid;
     logic             Irq;
 
-    // ─── DUT state taps (coverage, driven by uart_top) ──────────────────────
     logic [CNT_W-1:0] RxCount;
     logic             Dlab;
     logic             ThrePending;
@@ -60,6 +44,7 @@ interface uart_interface
         input RxCount, Dlab, ThrePending, Ier, FifoEn;
     endclocking:pck
 
+    // Drives all APB master inputs and the reset to their idle values.
     task initialize ();
         rst <= 1'b0;
         PSel <= 1'b0;
@@ -74,6 +59,7 @@ interface uart_interface
         rst <= 1'b1;
     endtask:initialize
 
+    // Drives one APB transfer from a UART item on the master clock.
     task drv2intf (uart_item drv);
         logic [31:0] wdata;
         logic [3:0]  strb;
@@ -93,7 +79,6 @@ interface uart_interface
                 strb = 4'b0000;
             end
         end
-        // setup cycle (or the only cycle of an idle item)
         mck.rst <= drv.rst;
         mck.PSel <= drv.is_transfer();
         mck.PEnable <= 1'b0;
@@ -106,7 +91,6 @@ interface uart_interface
         @(mck);
         if(drv.is_transfer())
         begin
-            // access cycle
             mck.PEnable <= 1'b1;
             mck.RxValid <= drv.RxValid;
             @(mck);
@@ -114,12 +98,12 @@ interface uart_interface
             drv.PReady = mck.PReady;
             drv.PSlvErr = mck.PSlvErr;
         end
-        // release the bus (the next item overrides this when it follows at once)
         mck.PSel <= 1'b0;
         mck.PEnable <= 1'b0;
         mck.RxValid <= 1'b0;
     endtask:drv2intf
 
+    // Samples one APB cycle into a UART item on the monitor clock.
     task intf2mon (uart_item mon);
         @(pck);
         mon.rst = pck.rst;

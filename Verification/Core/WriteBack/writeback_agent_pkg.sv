@@ -1,10 +1,4 @@
-// =============================================================================
-// writeback_agent_pkg.sv
-// -----------------------------------------------------------------------------
-// Write-back stage agent: driver and sequencer when active, monitor always.
-//
-// All behaviour is inherited from tb_base_pkg::base_agent.
-// =============================================================================
+// Used by writeback_env_pkg.
 package writeback_agent_pkg;
 
     import uvm_pkg::*;
@@ -15,13 +9,12 @@ package writeback_agent_pkg;
     import writeback_config_pkg::*;
     import writeback_item_pkg::*;
 
-    // =========================================================================
-    // writeback_agent: Write-back stage driver, sequencer and monitor
-    // =========================================================================
+    // Used by writeback_env_pkg.
     class writeback_agent extends base_agent #(writeback_item, writeback_driver, writeback_monitor, writeback_config);
 
         `uvm_component_utils(writeback_agent)
 
+        // Constructs the writeback_agent object and passes its name and parent to the base class.
         function new (string name = "writeback_agent", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

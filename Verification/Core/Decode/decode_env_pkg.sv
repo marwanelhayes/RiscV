@@ -1,14 +1,4 @@
-// =============================================================================
-// decode_env_pkg.sv
-// -----------------------------------------------------------------------------
-// Decode stage environment.
-//
-// Agent, coverage subscriber, predictor and scoreboard come from
-// tb_base_pkg::base_env (monitor -> subscriber, predictor, scoreboard).
-//
-// Adds the GPR/FPR register model (RAL) shared by the predictor and the reg
-// checker, which compares the model with the DUT register files by backdoor.
-// =============================================================================
+// Used by decode_test_pkg and risc_test_pkg.
 package decode_env_pkg;
 
     import uvm_pkg::*;
@@ -22,13 +12,12 @@ package decode_env_pkg;
     import decode_reg_block_pkg::*;
     import decode_reg_checker_pkg::*;
 
-    // =========================================================================
-    // decode_env: Decode stage agent, coverage, predictor and scoreboard
-    // =========================================================================
+    // Used by decode_test_pkg and risc_test_pkg.
     class decode_env extends base_env #(decode_config, decode_agent, decode_scoreboard, decode_subscriber, decode_predictor);
 
         `uvm_component_utils(decode_env)
 
+        // Constructs the decode_env component with its name and parent.
         function new (string name = "decode_env", uvm_component parent = null);
             super.new(name,parent);
         endfunction:new
@@ -36,6 +25,7 @@ package decode_env_pkg;
         decode_reg_block   reg_block;
         decode_reg_checker reg_checker;
 
+        // Creates the register block and the register checker, and publishes the register block.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             reg_block = decode_reg_block::type_id::create("decode_reg_block");

@@ -1,10 +1,4 @@
-// =============================================================================
-// mem_driver_pkg.sv
-// -----------------------------------------------------------------------------
-// Memory stage driver: applies each mem_item to the DUT through mem_interface.
-//
-// All behaviour is inherited from tb_base_pkg::base_driver.
-// =============================================================================
+// Used by mem_agent_pkg.
 package mem_driver_pkg;
 
     import uvm_pkg::*;
@@ -12,13 +6,12 @@ package mem_driver_pkg;
     import tb_base_pkg::*;
     import mem_item_pkg::*;
 
-    // =========================================================================
-    // mem_driver: drive Memory stage stimulus through the virtual interface
-    // =========================================================================
+    // Used by mem_agent as the driver type.
     class mem_driver extends base_driver #(mem_item, virtual mem_interface);
 
         `uvm_component_utils(mem_driver)
 
+        // Constructs the memory driver with the given name and parent.
         function new (string name = "mem_driver", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

@@ -1,19 +1,4 @@
-// =============================================================================
-// tlb_predictor_pkg.sv
-// -----------------------------------------------------------------------------
-// Reference model (predictor) for the TLB, written from the card, not the RTL.
-//
-// The model is an ENTRIES-deep array with its own round-robin pointer (the
-// card's replacement policy), so hit/miss and the hit result are exact after
-// any number of refills. Lookup, translation and the permission check follow
-// Priv §12.3 / vm_ref_pkg. ASID/G hit rule, superpage PA and the SFENCE.VMA flush follow
-// Priv §12.3.2 step 10 and §12.2.1; VAFault follows §12.4. Only when two valid entries match one address
-// (software skipped an SFENCE) is the RTL's choice unspecified: any matching
-// entry's result is accepted there, a miss or a hit with another result is not.
-//
-// The DUT is sequential: expected values come from the state before this
-// cycle's refill/flush, which is then applied (emit before update).
-// =============================================================================
+// Used by tlb_env_pkg.
 package tlb_predictor_pkg;
 
     import uvm_pkg::*;
@@ -33,10 +18,12 @@ package tlb_predictor_pkg;
         bit [5:0]            flags;
     } page_t;
 
+    // Used by tlb_env_pkg.
     class tlb_predictor extends base_predictor #(tlb_item);
 
         `uvm_component_utils(tlb_predictor)
 
+        // Constructs the tlb_predictor object and passes its name and parent to the base class.
         function new (string name = "tlb_predictor", uvm_component parent = null);
             super.new(name,parent);
         endfunction:new
@@ -45,21 +32,23 @@ package tlb_predictor_pkg;
 
         page_t pages [TLB_ENTRIES];
         bit    valid [TLB_ENTRIES];
-        int    ptr;             // next slot to replace
+        int    ptr;
 
+        // Creates the expected-item object and the output port.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             exp = tlb_item::type_id::create("exp");
             clear();
         endfunction:build_phase
 
+        // Invalidates all entries and resets the replacement pointer.
         function void clear ();
             foreach (valid[i])
                 valid[i] = 0;
             ptr = 0;
         endfunction:clear
 
-        // Low level*MMU_IDX_W VPN bits: the part a superpage passes through (Priv §12.3.2 step 10)
+        // Returns the low VPN bits that a page of the given level passes through.
         function bit [MMU_VPN_W-1:0] low_bits (bit [2:0] level);
             bit [MMU_VPN_W-1:0] m;
             m = '0;
@@ -68,19 +57,22 @@ package tlb_predictor_pkg;
             return m;
         endfunction:low_bits
 
+        // Returns true when the page VPN matches the given VPN above the page level.
         function bit vpn_covers (page_t p, bit [MMU_VPN_W-1:0] v);
             return ((p.vpn ^ v) & ~low_bits(p.level)) == '0;
         endfunction:vpn_covers
 
+        // Returns the VPN field of a virtual address.
         function bit [MMU_VPN_W-1:0] vpn_of (bit [FINAL_DATA_WIDTH-1:0] va);
             return va[MMU_VPN_W+11:12];
         endfunction:vpn_of
 
-        // hit: Valid, ASID matches or Global, VPN matches below the entry's level
+        // Returns true when page p hits for the VA and ASID of item t.
         function bit covers (page_t p, tlb_item t);
             return (p.is_global || p.asid == t.SatpAsid) && vpn_covers(p, vpn_of(t.VAddr));
         endfunction:covers
 
+        // Returns the physical address of VA through page p.
         function bit [MMU_PA_W-1:0] translate (page_t p, bit [FINAL_DATA_WIDTH-1:0] va);
             bit [MMU_PPN_W-1:0] ppn;
             bit [MMU_VPN_W-1:0] v;
@@ -91,11 +83,12 @@ package tlb_predictor_pkg;
             return {ppn, va[11:0]};
         endfunction:translate
 
+        // Returns true when the page flags raise a page fault for item t.
         function bit fault (page_t p, tlb_item t);
             return pte_check(p.flags[5:0], t.IsFetch, t.IsStore, t.Mode, t.Sum, t.Mxr);
         endfunction:fault
 
-        // Priv §12.4: VA[63:va_bits-1] must all equal bit va_bits-1; only RV64 can break it
+        // Returns true when the upper VA bits are not a sign extension.
         function bit non_canonical (tlb_item t);
             int top;
             if (FINAL_DATA_WIDTH == 32 || t.SatpMode == Bare)
@@ -107,6 +100,7 @@ package tlb_predictor_pkg;
             return 0;
         endfunction:non_canonical
 
+        // Predicts the lookup result of one item from the modelled entries.
         virtual function void predict (tlb_item t);
             page_t cand [$];
             bit    accepted;
@@ -124,7 +118,7 @@ package tlb_predictor_pkg;
                 exp.PAddr     = translate(cand[0], t.VAddr);
                 exp.PageFault = fault(cand[0], t);
             end
-            if (cand.size() > 1)        // ambiguous: any matching entry's result is legal
+            if (cand.size() > 1)
             begin
                 accepted = 0;
                 foreach (cand[i])
@@ -138,9 +132,7 @@ package tlb_predictor_pkg;
             end
         endfunction:predict
 
-        // SFENCE.VMA (Priv §12.2.1): per entry, VA part and ASID part must both select it;
-        // an ASID-specific flush never removes a global entry. A flush drops a coincident
-        // refill (and does not advance the pointer).
+        // Updates the modelled entries from the reset, flush and refill inputs.
         virtual function void update (tlb_item t);
             if (!t.rst)
                 clear();
@@ -164,12 +156,13 @@ package tlb_predictor_pkg;
             end
         endfunction:update
 
+        // Computes the expected outputs for one observed item and sends them to the scoreboard.
         virtual function void write (tlb_item t);
             exp.copy_inputs(t);
             exp.VAFault = non_canonical(t);
             if (!t.rst)
             begin
-                exp.TLBHit    = 0;      // async reset already cleared every Valid
+                exp.TLBHit    = 0;
                 exp.PAddr     = '0;
                 exp.PageFault = 0;
             end

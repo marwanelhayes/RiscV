@@ -1,14 +1,4 @@
-// =============================================================================
-// fetch_item_pkg.sv
-// -----------------------------------------------------------------------------
-// Fetch stage sequence item package for UVM verification.
-//
-// Stimulus: PCF is halfword aligned (Unpriv §27.1, IALIGN = 16). The driver
-// follows the pipeline contract: after a redirect (FlushD) or when Seq = 0 the
-// PC is the item's PcKind target, else it is the sequential PC (PCPlus4F).
-// Targets sit in the program, anywhere, at a halfword inside a grain
-// (straddle start), or just below a line or page boundary (fetch_code_pkg).
-// =============================================================================
+// Used by fetch_seq_pkg, fetch_predictor_pkg, fetch_scoreboard_pkg, fetch_agent_pkg, fetch_driver_pkg, fetch_interface, fetch_subscriber_pkg and fetch_monitor_pkg.
 package fetch_item_pkg;
 
     import uvm_pkg::*;
@@ -18,11 +8,13 @@ package fetch_item_pkg;
 
     typedef enum bit [2:0] {K_ANY, K_IMAGE, K_WORD, K_LINE, K_PAGE} pc_kind_t;
 
+    // Used by fetch_seq_pkg, fetch_predictor_pkg, fetch_scoreboard_pkg, fetch_agent_pkg, fetch_driver_pkg, fetch_interface, fetch_subscriber_pkg and fetch_monitor_pkg.
     class fetch_item extends uvm_sequence_item;
 
         
         `uvm_object_utils(fetch_item)
 
+        // Constructs the fetch_item object with its name.
         function new (string name = "fetch_item");
             super.new(name);
         endfunction: new
@@ -34,34 +26,33 @@ package fetch_item_pkg;
         rand logic [FINAL_DATA_WIDTH-1:0]   PCF;
         rand logic                          StallD;
         rand logic                          FlushD;
-        rand vm_mode_t                      SatpMode;   // Sv32 on RV32; Sv39 / Sv48 / Sv57 on RV64
+        rand vm_mode_t                      SatpMode;
         rand logic [MMU_ASID_W-1:0]         SatpAsid;
         rand logic                          MStatusSUM;
         rand logic                          MStatusMXR;
-        rand logic                          TLBFlush;   // SFENCE.VMA or satp MODE change (one-cycle pulse)
-        rand logic                          TLBFlushAnyVA;      // rs1 value == 0
-        rand logic                          TLBFlushAnyAsid;    // rs2 value == 0
+        rand logic                          TLBFlush;
+        rand logic                          TLBFlushAnyVA;
+        rand logic                          TLBFlushAnyAsid;
         rand logic [MMU_VPN_W-1:0]          TLBFlushVPN;
         rand logic [MMU_ASID_W-1:0]         TLBFlushAsid;
-        rand bit [1:0]                      VaKind;     // 0: in RAM, 1: random, 2: canonical anywhere, 3: one bit off canonical
-        rand bit                            FlushNear;  // flush VPN = the fetched page
-        rand pc_kind_t                      PcKind;     // target class of a redirect
-        rand bit                            Seq;        // 1: sequential PC unless a redirect just happened
-        rand bit [4:0]                      Slot;       // boundary index of K_LINE / K_PAGE targets
-        rand bit [1:0]                      Back;       // target = boundary - 2 * (Back + 1)
-        logic                               StallBit;   // observed stall request
-        logic                               FlushBit;   // observed flush request
+        rand bit [1:0]                      VaKind;
+        rand bit                            FlushNear;
+        rand pc_kind_t                      PcKind;
+        rand bit                            Seq;
+        rand bit [4:0]                      Slot;
+        rand bit [1:0]                      Back;
+        logic                               StallBit;
+        logic                               FlushBit;
 
-        // Walker answer (driven by the fetch_top walker stand-in, observed)
         logic                               RefillI;
         logic [MMU_VPN_W-1:0]               RefillVPN;
         logic [MMU_PPN_W-1:0]               RefillPPN;
         logic [2:0]                         RefillLevel;
-        logic [6:0]                         RefillFlags;     // {G, D, A, U, X, W, R}
+        logic [6:0]                         RefillFlags;
         logic [MMU_ASID_W-1:0]              RefillAsid;
         logic                               FaultI;
         logic                               FaultAccI;
-        logic                               FenceIM;         // tied low in fetch_top
+        logic                               FenceIM;
 
         logic [FINAL_DATA_WIDTH-1:0]        PCPlus4D;
         logic [INSTR_WIDTH-1:0]             InstructionD;
@@ -72,17 +63,16 @@ package fetch_item_pkg;
         logic                               CacheHitF;
         logic                               ITLBMissF;
         logic                               FaultClearI;
-        logic                               IsCompressedD;   // IF/ID instruction is 16 bits long
-        logic                               FetchExcHiD;     // its fetch fault hit the second parcel
-        logic [FINAL_DATA_WIDTH-1:0]        FetchVAddrF;     // address of this fetch access
-        logic                               CacheHitRawF;    // I-cache hit of this access (cache view, never driven)
-        logic [15:0]                        ParcelF;         // parcel read by this access (coverage only)
+        logic                               IsCompressedD;
+        logic                               FetchExcHiD;
+        logic [FINAL_DATA_WIDTH-1:0]        FetchVAddrF;
+        logic                               CacheHitRawF;
+        logic [15:0]                        ParcelF;
 
-        // Coverage view of the ITLB (tied by fetch_top, never compared)
         logic                               ITLBHit;
         logic                               ITLBVAFault;
         logic [2:0]                         HitLevel;
-        logic [2:0]                         HitClass;   // 0 none, 1 G page other ASID, 2 G page same ASID, 3 ASID match, 4 VPN only (ASID miss)
+        logic [2:0]                         HitClass;
 
 
 
@@ -97,21 +87,16 @@ package fetch_item_pkg;
                 PmpAddr[i] == ((i == 0) ? '1 : '0);
         }
 
-        //Insert random resets at random times
         constraint LowResetProb
         {
             rst dist {0:=5,1:=200};
         }
 
-        // Parcel aligned (Unpriv §27.1: IALIGN = 16)
         constraint ProgramCounter
         {
             PCF[0] == 1'b0;
         }
 
-        // Targets: anywhere (VaKinds), in the program, a straddle start (bit 1 set), just below a
-        // line boundary of the window or a page boundary of the RAM. Sequential flow dominates so
-        // that straddles are reached in straight-line code (buffer hit) and after redirects (miss).
         constraint PcKinds
         {
             PcKind dist {K_ANY:=3, K_IMAGE:=3, K_WORD:=2, K_LINE:=2, K_PAGE:=2};
@@ -126,8 +111,6 @@ package fetch_item_pkg;
             (PcKind == K_PAGE) -> (PCF == FINAL_DATA_WIDTH'(PAGE_BYTES * (int'(Slot) + 1) - 2 * (int'(Back) + 1)));
         }
 
-        // VaKind: in RAM (Bare: fetch ok; translated: the walker picks the PA), random 64-bit
-        // (non-canonical when translated), canonical anywhere, canonical with the top bit flipped
         constraint VaKinds
         {
             VaKind dist {0:=6, 1:=1, 2:=2, 3:=1};
@@ -147,8 +130,6 @@ package fetch_item_pkg;
             FlushD dist {0:=17,1:=3};
         }
 
-        // Sv32 on RV32; Sv39 / Sv48 / Sv57 on RV64 (Bare is common enough to keep its checks).
-        // SUM/MXR toggle freely, a flush is rare, ASIDs come from a pool of four
         constraint Mmu
         {
             if (FINAL_DATA_WIDTH == 32)
@@ -165,6 +146,7 @@ package fetch_item_pkg;
             !FlushNear -> (TLBFlushVPN inside {[0:31]});
         }
 
+        // Formats the item inputs and outputs as a printable string.
         virtual function string convert2str();
             return $sformatf("Inputs: rst = %0d | PCF = %0h | StallD = %0d | FlushD = %0d  
             Outputs: CacheHitF = %0d | PCPlus4D = %0h | InstructionD = %0h | PCPlus4F = %0h | FetchVAddrF = %0h | IsCompressedD = %0d | FetchExcHiD = %0d",
@@ -172,9 +154,7 @@ package fetch_item_pkg;
             CacheHitF,PCPlus4D,InstructionD,PCPlus4F,FetchVAddrF,IsCompressedD,FetchExcHiD);
         endfunction: convert2str
 
-        // ── UVM do_compare (Verification Methodology pattern) ────────────────
-        // Field-by-field equality check used by the scoreboard's
-        // expected.compare(actual) call.
+        // Compares this item with another fetch_item field by field for UVM comparison.
         virtual function bit do_compare(uvm_object rhs, uvm_comparer comparer);
             fetch_item other;
             bit ok;
@@ -223,6 +203,7 @@ package fetch_item_pkg;
             return ok;
         endfunction:do_compare
 
+        // Copies all fields from another fetch_item.
         virtual function void do_copy (uvm_object rhs);
             fetch_item other;
             if(!$cast(other, rhs))
@@ -283,6 +264,7 @@ package fetch_item_pkg;
             this.HitClass = other.HitClass;
         endfunction:do_copy
 
+        // Copies only the input fields from another fetch_item.
         virtual function void copy_inputs (uvm_object rhs);
             fetch_item other;
             if(!$cast(other, rhs))

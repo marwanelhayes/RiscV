@@ -1,32 +1,20 @@
-// =============================================================================
-// bus_interface.sv
-// -----------------------------------------------------------------------------
-// Bus verification interface. mck = driver (AXI master), pck = monitor.
-//
-// drv2intf runs ONE complete AXI transaction (AW + W together or in either
-// order for a write, AR for a read) and returns after the last R beat / the B
-// response, like the core, which issues one transaction at a time. An item with
-// rst = 0 pulses reset instead. intf2mon returns the next complete transaction
-// seen on the bus (or one reset cycle): request fields, every response and read
-// data beat, and every APB transfer observed on the device ports since the
-// previous transaction ended.
-//
-// APB transfers are sampled at the access cycle (PSEL, PENABLE and PREADY high).
-// =============================================================================
 import uvm_pkg::*;
 `include "uvm_macros.svh"
 import shared_pkg::*;
 import bus_item_pkg::*;
 
+// Instantiated in bus_top as intf.
 interface bus_interface
 (
-    input bit clk
+    input bit clk,
+    input bit PClk,
+    input bit CClk
 );
     localparam CLK = (CLK_PERIOD/5.0);
-    localparam int TIMEOUT = 20000;       // cycles one transaction may take before the driver gives up
+    localparam int TIMEOUT = 20000;
 
-    // ─── Driver -> decoder (AXI4 master) ──────────────────────────────────────
     logic rst;
+    logic                ProbeDone = 1'b0;
     logic [AW-1:0]       MAWAddr;
     logic [7:0]          MAWLen;
     logic [CACHE_AXI_SIZE-1:0] MAWSize;
@@ -44,7 +32,6 @@ interface bus_interface
     logic                MARValid;
     logic                MRReady;
 
-    // ─── Decoder -> driver ────────────────────────────────────────────────────
     logic                MAWReady;
     logic                MWReady;
     axi_resp_t           MBResp;
@@ -55,15 +42,25 @@ interface bus_interface
     logic                MRRLast;
     logic                MRRValid;
 
-    // ─── APB device ports (driven by bus_top): bit i = device i ───────────────
     logic [3:0]          PSel;
     logic                PEnable;
-    logic                PWrite;
+    logic                PWrite, PSplit;
     logic [25:0]         PAddr;
     logic [31:0]         PWData;
     logic [3:0]          PStrb;
     logic [3:0]          PReady;
     logic [31:0]         PRData [4];
+
+    logic                CPSel;
+    logic                CPEnable;
+    logic                CPWrite, CPSplit;
+    logic [15:0]         CPAddr;
+    logic [31:0]         CPWData;
+    logic [3:0]          CPStrb;
+    logic                CPReady;
+    logic [31:0]         CPRData;
+
+    bus_apb_t            apbq [$];
 
     clocking mck @(posedge clk);
         default input #1step output #CLK;
@@ -79,9 +76,55 @@ interface bus_interface
         input MAWAddr, MAWLen, MAWSize, MAWBurst, MAWValid, MWData, MWStrb, MWLast, MWValid, MBReady;
         input MARAddr, MARLen, MARSize, MARBurst, MARValid, MRReady;
         input MAWReady, MWReady, MBResp, MBValid, MARReady, MRRData, MRRResp, MRRLast, MRRValid;
-        input PSel, PEnable, PWrite, PAddr, PWData, PStrb, PReady, PRData;
+        input CPSel, CPEnable, CPWrite, CPSplit, CPAddr, CPWData, CPStrb, CPReady, CPRData;
     endclocking:pck
 
+    clocking apck @(posedge PClk);
+        default input #1step;
+        input PSel, PEnable, PWrite, PSplit, PAddr, PWData, PStrb, PReady, PRData;
+    endclocking:apck
+
+    clocking cpck @(posedge CClk);
+        default input #1step;
+        input CPSel, CPEnable, CPWrite, CPSplit, CPAddr, CPWData, CPStrb, CPReady, CPRData;
+    endclocking:cpck
+
+    // Collects the completed transfers of the APB buses on PClk into the APB queue.
+    always @(apck)
+    begin
+        for (int d = 0; d < 4; d++)
+        begin
+            if (apck.PSel[d] && apck.PEnable && apck.PReady[d])
+            begin
+                bus_apb_t x;
+                x.dev = 2'(d);
+                x.write = apck.PWrite;
+                x.split = apck.PSplit;
+                x.off = apck.PAddr;
+                x.data = apck.PWrite ? apck.PWData : apck.PRData[d];
+                x.strb = apck.PStrb;
+                apbq.push_back(x);
+            end
+        end
+    end
+
+    // Collects the completed transfers of the CLINT APB bus on CClk into the APB queue.
+    always @(cpck)
+    begin
+        if (cpck.CPSel && cpck.CPEnable && cpck.CPReady)
+        begin
+            bus_apb_t x;
+            x.dev = 2'd1;
+            x.write = cpck.CPWrite;
+            x.split = cpck.CPSplit;
+            x.off = cpck.CPAddr;
+            x.data = cpck.CPWrite ? cpck.CPWData : cpck.CPRData;
+            x.strb = cpck.CPStrb;
+            apbq.push_back(x);
+        end
+    end
+
+    // Drives all bus inputs idle, then releases the reset after five clock edges.
     task initialize ();
         rst <= 1'b0;
         MAWAddr <= '0;
@@ -102,10 +145,12 @@ interface bus_interface
         MRReady <= 1'b0;
         repeat(5) @(posedge clk);
         rst <= 1'b1;
-        repeat(2) @(mck);   // the first @(mck) can return in the time step of the last edge; the item starts after a full cycle
+        repeat(2) @(mck);
+        wait (ProbeDone);
+        @(mck);
     endtask:initialize
 
-    // ─── Driver ───────────────────────────────────────────────────────────────
+    // Drives one item onto the AXI bus as a reset pulse, an overlapped read and write, a write or a read.
     task drv2intf (bus_item drv);
         if (!drv.rst)
         begin
@@ -113,6 +158,10 @@ interface bus_interface
             mck.rst <= 1'b0;
             repeat(3) @(mck);
             mck.rst <= 1'b1;
+        end
+        else if (drv.ovl && drv.ovl_wr != null)
+        begin
+            drive_overlap(drv);
         end
         else if (drv.write)
         begin
@@ -124,9 +173,20 @@ interface bus_interface
         end
     endtask:drv2intf
 
+    // Presents the read of an item and its paired write in the same cycle.
+    task automatic drive_overlap (bus_item drv);
+        fork
+            drive_read(drv);
+            drive_write(drv.ovl_wr);
+        join
+    endtask:drive_overlap
+
+    // Drives the AR channel of an item and collects its R beats.
     task automatic drive_read (bus_item drv);
         bit rr;
         int unsigned cycles = 0;
+        if (drv.bready_early)
+            mck.MBReady <= 1'b1;
         repeat(drv.aw_delay) @(mck);
         mck.MARAddr <= drv.addr;
         mck.MARLen <= drv.len;
@@ -140,7 +200,6 @@ interface bus_interface
         end
         while (!mck.MARReady && cycles < TIMEOUT);
         mck.MARValid <= 1'b0;
-        // R beats: RREADY toggles at random; a beat is accepted when RVALID meets RREADY high
         rr = ($urandom_range(1, 100) <= drv.rready_pct);
         mck.MRReady <= rr;
         forever
@@ -158,9 +217,11 @@ interface bus_interface
             mck.MRReady <= rr;
         end
         mck.MRReady <= 1'b0;
+        if (drv.bready_early)
+            mck.MBReady <= 1'b0;
     endtask:drive_read
 
-    // AW and the W beats are driven independently; each starts after its own delay
+    // AW and the W beats are driven independently; each starts after its own delay.
     task automatic drive_write (bus_item drv);
         bit aw_v = 0;
         bit w_v = 0;
@@ -172,6 +233,11 @@ interface bus_interface
         int unsigned w_cnt = drv.w_delay;
         int unsigned b_cnt = drv.b_delay;
         int unsigned cycles = 0;
+        if (drv.bready_early)
+        begin
+            b_r = 1;
+            mck.MBReady <= 1'b1;
+        end
         forever
         begin
             if (!aw_done && !aw_v)
@@ -239,7 +305,7 @@ interface bus_interface
         mck.MBReady <= 1'b0;
     endtask:drive_write
 
-    // ─── Monitor ──────────────────────────────────────────────────────────────
+    // Samples one AXI access and its APB transfers into the monitor item.
     task automatic intf2mon (bus_item mon);
         bit done = 0;
         mon.clear_outputs();
@@ -250,20 +316,8 @@ interface bus_interface
             if (!pck.rst)
             begin
                 mon.rst = 1'b0;
+                apbq.delete();
                 return;
-            end
-            for (int d = 0; d < 4; d++)
-            begin
-                if (pck.PSel[d] && pck.PEnable && pck.PReady[d])
-                begin
-                    bus_apb_t x;
-                    x.dev = 2'(d);
-                    x.write = pck.PWrite;
-                    x.off = pck.PAddr;
-                    x.data = pck.PWrite ? pck.PWData : pck.PRData[d];
-                    x.strb = pck.PStrb;
-                    mon.apb.push_back(x);
-                end
             end
             if (pck.MARValid && pck.MARReady)
             begin
@@ -272,6 +326,8 @@ interface bus_interface
                 mon.len = pck.MARLen;
                 mon.size = pck.MARSize;
                 mon.burst = pck.MARBurst;
+                mon.bready_seen = pck.MBReady;
+                mon.ovl_seen = pck.MAWValid && pck.MWValid;
             end
             if (pck.MAWValid && pck.MAWReady)
             begin
@@ -280,6 +336,7 @@ interface bus_interface
                 mon.len = pck.MAWLen;
                 mon.size = pck.MAWSize;
                 mon.burst = pck.MAWBurst;
+                mon.bready_seen = pck.MBReady;
             end
             if (pck.MWValid && pck.MWReady)
             begin
@@ -299,6 +356,10 @@ interface bus_interface
                 mon.resp.push_back(pck.MBResp);
                 done = 1;
             end
+        end
+        while (apbq.size() != 0)
+        begin
+            mon.apb.push_back(apbq.pop_front());
         end
     endtask:intf2mon
 

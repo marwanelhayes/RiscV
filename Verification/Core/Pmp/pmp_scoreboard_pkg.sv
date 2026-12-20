@@ -1,11 +1,4 @@
-// =============================================================================
-// pmp_scoreboard_pkg.sv
-// -----------------------------------------------------------------------------
-// PMP scoreboard: in-order comparison of monitored and predicted items.
-// The reference model is pmp_predictor; pmp_item::do_compare picks the fields.
-//
-// All behaviour is inherited from tb_base_pkg::base_scoreboard.
-// =============================================================================
+// Used by pmp_env_pkg.
 package pmp_scoreboard_pkg;
 
     import uvm_pkg::*;
@@ -13,13 +6,12 @@ package pmp_scoreboard_pkg;
     import tb_base_pkg::*;
     import pmp_item_pkg::*;
 
-    // =========================================================================
-    // pmp_scoreboard: in-order comparator for the PMP
-    // =========================================================================
+    // Used by pmp_env_pkg.
     class pmp_scoreboard extends base_scoreboard #(pmp_item);
 
         `uvm_component_utils(pmp_scoreboard)
 
+        // Constructs the pmp_scoreboard object and passes its name and parent to the base class.
         function new (string name = "pmp_scoreboard", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

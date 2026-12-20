@@ -1,20 +1,4 @@
-// =============================================================================
-// booth_multiplier_seq.sv
-// -----------------------------------------------------------------------------
-// Iterative radix-2 Booth multiplier for the FPU significand product.
-//
-// Responsibilities:
-//   - Multiply two unsigned (FRAC_BITS+1)-bit significands into an exact
-//     2*(FRAC_BITS+1)-bit product
-//   - Spread the FRAC_BITS+2 Booth iterations over STAGES cycles
-//     (ITERS_PER_CYCLE = ceil((FRAC_BITS+2) / STAGES) iterations per cycle)
-//   - Provide busy/done handshake: start is taken while idle, done is high for
-//     one cycle and product holds until the next start
-//
-// Parameters:
-//   - FRAC_BITS: Fraction bits (23 for single, 52 for double)
-//   - STAGES: Number of cycles the iterations are spread over (default 4)
-// =============================================================================
+// Instantiated in flp_fma as MantMul.
 module booth_multiplier_seq
 #(
     parameter int FRAC_BITS = 23,
@@ -25,7 +9,6 @@ module booth_multiplier_seq
     input  logic start,
     input  logic [FRAC_BITS:0] mant_a,
     input  logic [FRAC_BITS:0] mant_b,
-    output logic busy,
     output logic done,
     output logic signed [((2*FRAC_BITS)+1):0] product
 );
@@ -43,6 +26,7 @@ module booth_multiplier_seq
     logic [ITER_BITS-1:0] iter_reg, iter_next;
     logic signed [((2*FRAC_BITS)+1):0] product_reg, product_next;
 
+    // Registers the multiplier busy and done flags, operands, accumulator, iteration count and product.
     always_ff @(posedge clk or negedge rst)
     begin
         if (!rst)
@@ -67,6 +51,7 @@ module booth_multiplier_seq
         end
     end
 
+    // Loads the operands on start and performs ITERS_PER_CYCLE radix-2 Booth iterations per cycle until the product is complete.
     always_comb
     begin: comb
         logic signed [((2*FRAC_BITS)+1):0] acc_work;
@@ -102,6 +87,7 @@ module booth_multiplier_seq
             begin
                 if (int'(iter_work) < TOTAL_ITERS)
                 begin
+                    // Adds or subtracts the shifted multiplicand according to the Booth bit pair.
                     case ({multiplier_used[iter_work+1], multiplier_used[iter_work]})
                         2'b01: acc_work = acc_work + (multiplicand_used <<< iter_work);
                         2'b10: acc_work = acc_work - (multiplicand_used <<< iter_work);
@@ -123,9 +109,9 @@ module booth_multiplier_seq
         end
     end: comb
 
+    // Drives the done flag and the product from their registers.
     always_comb
     begin
-        busy = busy_reg;
         done = done_reg;
         product = product_reg;
     end

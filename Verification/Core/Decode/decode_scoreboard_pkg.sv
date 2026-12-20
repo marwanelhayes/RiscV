@@ -1,11 +1,4 @@
-// =============================================================================
-// decode_scoreboard_pkg.sv
-// -----------------------------------------------------------------------------
-// Decode stage scoreboard: in-order comparison of monitored and predicted items.
-// The reference model is decode_predictor; decode_item::do_compare picks the fields.
-//
-// All behaviour is inherited from tb_base_pkg::base_scoreboard.
-// =============================================================================
+// Used by decode_env_pkg.
 package decode_scoreboard_pkg;
 
     import uvm_pkg::*;
@@ -13,13 +6,12 @@ package decode_scoreboard_pkg;
     import tb_base_pkg::*;
     import decode_item_pkg::*;
 
-    // =========================================================================
-    // decode_scoreboard: in-order comparator for the Decode stage
-    // =========================================================================
+    // Used by decode_env_pkg.
     class decode_scoreboard extends base_scoreboard #(decode_item);
 
         `uvm_component_utils(decode_scoreboard)
 
+        // Constructs the decode_scoreboard component with its name and parent.
         function new (string name = "decode_scoreboard", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

@@ -1,10 +1,4 @@
-// =============================================================================
-// pmp_subscriber_pkg.sv
-// -----------------------------------------------------------------------------
-// Cross each reachable match class with privilege, access, lock and winning
-// index. Access width in granules is crossed with the decision, and the middle
-// granule of a three-granule access with the winning entry (Priv §3.7.1.3).
-// =============================================================================
+// Used by pmp_env_pkg.
 package pmp_subscriber_pkg;
 
     import uvm_pkg::*;
@@ -12,6 +6,7 @@ package pmp_subscriber_pkg;
     import shared_pkg::*;
     import pmp_item_pkg::*;
 
+    // Used by pmp_env_pkg.
     class pmp_subscriber extends uvm_subscriber #(pmp_item);
 
         `uvm_component_utils(pmp_subscriber)
@@ -48,8 +43,6 @@ package pmp_subscriber_pkg;
             AllNAPOT_cg:    coverpoint napot_all;
         endgroup:ranges
 
-        // One to three granules per access against the decision; a three-granule
-        // access must deny when the middle granule is outside the winning entry.
         covergroup grains with function sample (bit [1:0] extra, bit allow, bit mid_outside);
             ExtraGrains_cg: coverpoint extra { bins one = {0}; bins two = {1}; bins three = {2}; }
             Allow_cg:       coverpoint allow { bins deny = {0}; bins allow = {1}; }
@@ -57,6 +50,7 @@ package pmp_subscriber_pkg;
             MidOutside_cg:  coverpoint mid_outside iff(extra == 2'd2) { bins in_entry = {0}; bins out_of_entry = {1}; }
         endgroup:grains
 
+        // Constructs the pmp_subscriber object and passes its name and parent to the base class.
         function new (string name = "pmp_subscriber", uvm_component parent = null);
             super.new(name, parent);
             full_match = new();
@@ -66,6 +60,7 @@ package pmp_subscriber_pkg;
             grains = new();
         endfunction:new
 
+        // Classifies the match kind of each observed item and samples coverage.
         virtual function void write (T t);
             bit [1:0] kind;
             bit equal_tor, reversed_tor, napot_all;

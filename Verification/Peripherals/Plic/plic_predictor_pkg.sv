@@ -1,27 +1,4 @@
-// =============================================================================
-// plic_predictor_pkg.sv
-// -----------------------------------------------------------------------------
-// PLIC reference model, written from the RISC-V PLIC specification (sections
-// cited below), never from the RTL. It steps once
-// per sampled bus cycle and emits the expected outputs of that cycle:
-//   - EIP[c] = some source pending, enabled for c and priority > threshold[c]
-//   - claim read: highest priority pending source enabled for c with priority
-//     > 0, lowest ID on a tie; threshold not applied (PLIC spec 6, 8, 9)
-//   - claim read in the access phase clears pending and sets in flight
-//   - complete write: clears in flight only if the ID is enabled for that
-//     context, else silently ignored (PLIC spec 7)
-//   - gateway: pending is set while the line is high and the source is not in
-//     flight (PLIC spec 5, level sensitive)
-//   - registers: priority (WARL, PRIO_W bits), pending (read-only), enable
-//     (bit 0 reserved), threshold, with APB4 byte strobes; any other offset
-//     reads 0 and ignores writes
-// Decoupling from the DUT: the model holds its own state and is advanced by
-// the monitored inputs only (rst low resets it).
-//
-// Coverage of the model's decisions (outcomes the stimulus alone cannot show):
-// model_cg (claim / complete outcome x context), gw_cg (gateway events),
-// eip_cg (which outputs are high). See Verification/COVERAGE_README.md.
-// =============================================================================
+// Used by plic_env_pkg.
 package plic_predictor_pkg;
 
     import uvm_pkg::*;
@@ -32,42 +9,37 @@ package plic_predictor_pkg;
 
     typedef enum
     {
-        EV_CLAIM_NONE,          // nothing claimable
-        EV_CLAIM_ID,            // a source returned
-        EV_CLAIM_TIE,           // returned source won a priority tie by lowest ID
-        EV_CLAIM_BELOW_THR,     // returned source, but EIP is low (priority <= threshold)
-        EV_CLAIM_PRIO0,         // 0 returned although a pending enabled source has priority 0
-        EV_CLAIM_DISABLED,      // 0 returned although a source is pending but not enabled here
-        EV_COMPLETE_RELEASED,   // enabled ID in flight: released
-        EV_COMPLETE_NOT_FLIGHT, // enabled ID not in flight: no change
-        EV_COMPLETE_NOT_ENABLED,// ID 1..N not enabled for the context: ignored
-        EV_COMPLETE_ZERO        // ID 0: ignored
+        EV_CLAIM_NONE,
+        EV_CLAIM_ID,
+        EV_CLAIM_TIE,
+        EV_CLAIM_BELOW_THR,
+        EV_CLAIM_PRIO0,
+        EV_CLAIM_DISABLED,
+        EV_COMPLETE_RELEASED,
+        EV_COMPLETE_NOT_FLIGHT,
+        EV_COMPLETE_NOT_ENABLED,
+        EV_COMPLETE_ZERO
     } model_ev_t;
 
     typedef enum { GW_BLOCKED, GW_SET, GW_REPEND } gw_ev_t;
 
-    // =========================================================================
-    // plic_predictor: PLIC state model and expected outputs
-    // =========================================================================
+    // Used by plic_env_pkg as the predictor parameter of plic_env.
     class plic_predictor extends base_predictor #(plic_item);
 
         `uvm_component_utils(plic_predictor)
 
-        // ─── Model state ─────────────────────────────────────────────────────
         bit [PLIC_SOURCES:1]  pending;
         bit [PLIC_SOURCES:1]  inflight;
-        bit [PLIC_SOURCES:1]  completed;        // completed since the last claim (coverage only)
+        bit [PLIC_SOURCES:1]  completed;
         bit [PLIC_SOURCES:1]  en [2];
         bit [PLIC_PRIO_W-1:0] thr [2];
         bit [PLIC_PRIO_W-1:0] prio [1:PLIC_SOURCES];
 
-        // ─── Coverage of the model's decisions ───────────────────────────────
         model_ev_t cov_ev;
         bit        cov_ctx;
         gw_ev_t    cov_gw;
         bit [1:0]  cov_eip;
 
-        // Why: each outcome of the spec rules, per context; every cross bin is reachable for both contexts
         covergroup model_cg;
             Ev_cg:  coverpoint cov_ev
             {
@@ -86,16 +58,15 @@ package plic_predictor_pkg;
             EvCtx_cx: cross Ev_cg, Ctx_cg;
         endgroup:model_cg
 
-        // Why: the three gateway behaviours (set, held back by in flight, re-pend after complete)
         covergroup gw_cg;
             Gw_cg: coverpoint cov_gw { bins blocked = {GW_BLOCKED}; bins set = {GW_SET}; bins repend = {GW_REPEND}; }
         endgroup:gw_cg
 
-        // Why: routing to the two outputs, M only, S only, both, none
         covergroup eip_cg;
             Eip_cg: coverpoint cov_eip { bins none = {2'b00}; bins m_only = {2'b01}; bins s_only = {2'b10}; bins both = {2'b11}; }
         endgroup:eip_cg
 
+        // Creates the predictor with its UVM name and parent and its coverage groups.
         function new (string name = "plic_predictor", uvm_component parent = null);
             super.new(name, parent);
             model_cg = new();
@@ -104,6 +75,7 @@ package plic_predictor_pkg;
             reset_model();
         endfunction:new
 
+        // Clears the pending, in-flight and completed state of the model.
         function void reset_model ();
             pending = '0;
             inflight = '0;
@@ -114,8 +86,7 @@ package plic_predictor_pkg;
                 prio[i] = '0;
         endfunction:reset_model
 
-        // ─── Spec rules ──────────────────────────────────────────────────────
-        // Claimable: pending, enabled for c, priority > 0. Winner: highest priority, then lowest ID
+        // Returns the ID of the highest-priority pending enabled source of a context, with a tie flag.
         function int claim_id (bit c, output bit tie);
             int best = 0;
             int winner = 0;
@@ -137,6 +108,7 @@ package plic_predictor_pkg;
             return winner;
         endfunction:claim_id
 
+        // Returns the external interrupt of a context, high when a pending enabled source is above its threshold.
         function bit eip (bit c);
             for (int i = 1; i <= PLIC_SOURCES; i++)
                 if (pending[i] && en[c][i] && prio[i] > thr[c])
@@ -144,6 +116,7 @@ package plic_predictor_pkg;
             return 1'b0;
         endfunction:eip
 
+        // Merges the enabled byte strobes of a write into the old register value.
         function bit [31:0] merge (bit [31:0] old_v, bit [31:0] new_v, bit [3:0] strb);
             for (int b = 0; b < 4; b++)
                 if (strb[b])
@@ -151,7 +124,7 @@ package plic_predictor_pkg;
             return old_v;
         endfunction:merge
 
-        // Register read value; offset decode from the register map of the PLIC spec
+        // Returns the register value at the given offset.
         function bit [31:0] read_reg (bit [PLIC_OFF_W-1:0] a);
             bit [PLIC_OFF_W-1:0] w = {a[PLIC_OFF_W-1:2], 2'b00};
             bit tie;
@@ -171,7 +144,7 @@ package plic_predictor_pkg;
             return 32'd0;
         endfunction:read_reg
 
-        // Sample the model's decision for the coverage groups
+        // Samples the model's claim decision for the coverage groups.
         function void sample_claim (bit c, int id, bit tie);
             cov_ctx = c;
             cov_ev = (id == 0) ? EV_CLAIM_NONE : EV_CLAIM_ID;
@@ -208,6 +181,7 @@ package plic_predictor_pkg;
                 end
         endfunction:sample_claim
 
+        // Updates the pending and in-flight state from each PLIC item.
         virtual function void write (T t);
             plic_item e;
             bit [PLIC_SOURCES:1] pend_n;
@@ -235,7 +209,6 @@ package plic_predictor_pkg;
                 cov_eip = {e.SExtIrq, e.MExtIrq};
                 eip_cg.sample();
 
-                // Gateway: set while the line is high and the source is not in flight
                 pend_n = pending | (t.IrqSources & ~inflight);
                 infl_n = inflight;
                 for (int i = 1; i <= PLIC_SOURCES; i++)
@@ -252,7 +225,6 @@ package plic_predictor_pkg;
                     end
                 end
 
-                // APB access phase only: side effects of claim and complete, register writes
                 if (t.PSel && t.PEnable)
                 begin
                     w = {t.PAddr[PLIC_OFF_W-1:2], 2'b00};

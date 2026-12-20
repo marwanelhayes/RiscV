@@ -1,10 +1,4 @@
-// =============================================================================
-// plic_agent_pkg.sv
-// -----------------------------------------------------------------------------
-// PLIC agent: driver and sequencer when active, monitor always.
-//
-// All behaviour is inherited from tb_base_pkg::base_agent.
-// =============================================================================
+// Used by plic_env_pkg.
 package plic_agent_pkg;
 
     import uvm_pkg::*;
@@ -15,13 +9,12 @@ package plic_agent_pkg;
     import plic_config_pkg::*;
     import plic_item_pkg::*;
 
-    // =========================================================================
-    // plic_agent: PLIC driver, sequencer and monitor
-    // =========================================================================
+    // Used by plic_env_pkg as the agent parameter of plic_env.
     class plic_agent extends base_agent #(plic_item, plic_driver, plic_monitor, plic_config);
 
         `uvm_component_utils(plic_agent)
 
+        // Creates the agent with its UVM name and parent.
         function new (string name = "plic_agent", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

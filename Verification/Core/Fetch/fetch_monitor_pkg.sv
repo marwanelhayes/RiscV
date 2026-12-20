@@ -1,10 +1,4 @@
-// =============================================================================
-// fetch_monitor_pkg.sv
-// -----------------------------------------------------------------------------
-// Fetch stage monitor: samples fetch_interface and publishes each fetch_item.
-//
-// All behaviour is inherited from tb_base_pkg::base_monitor.
-// =============================================================================
+// Used by fetch_agent_pkg.
 package fetch_monitor_pkg;
 
     import uvm_pkg::*;
@@ -12,13 +6,12 @@ package fetch_monitor_pkg;
     import tb_base_pkg::*;
     import fetch_item_pkg::*;
 
-    // =========================================================================
-    // fetch_monitor: sample the Fetch stage and publish a copy of each item
-    // =========================================================================
+    // Used by fetch_agent_pkg.
     class fetch_monitor extends base_monitor #(fetch_item, virtual fetch_interface);
 
         `uvm_component_utils(fetch_monitor)
 
+        // Constructs the fetch_monitor component with its name and parent.
         function new (string name = "fetch_monitor", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

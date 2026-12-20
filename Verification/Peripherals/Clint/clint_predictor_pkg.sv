@@ -1,26 +1,4 @@
-// =============================================================================
-// clint_predictor_pkg.sv
-// -----------------------------------------------------------------------------
-// Reference model (predictor) of the CLINT, written from RISC-V ACLINT v1.0
-// (MSWI, MTIMER), not from the RTL.
-//
-// Models:
-//   - msip @0x0000: bit 0 is the register, bits 31:1 read 0, MSoftIrq = msip
-//   - mtimecmp @0x4000 (lo) / 0x4004 (hi): reset all ones; MTimerIrq = (mtime >= mtimecmp), unsigned 64-bit
-//   - mtime @0xBFF8 (lo) / 0xBFFC (hi): reset 0, +1 every TIMEBASE_DIV clocks
-//   - APB4 byte strobes: only the strobed bytes of a write change
-//   - every other offset reads 0, writes are ignored; PReady = 1, PSlvErr = 0
-//
-// Choices the spec leaves open:
-//   - the tick divider counts clocks from reset release; the tick is the TIMEBASE_DIV-th clock
-//   - a write to mtime replaces the tick of that clock; a write elsewhere does not
-//   - PRData is checked in the access phase of a read
-//
-// DUT decoupling: one expected item per monitored clock. The expected outputs are
-// the state before the clock edge that ends the sampled cycle; the access of the
-// sampled cycle then updates the state. rst low resets the model (asynchronous
-// reset: the sampled outputs are the reset values).
-// =============================================================================
+// Used by clint_env_pkg.
 package clint_predictor_pkg;
 
     import uvm_pkg::*;
@@ -29,35 +7,44 @@ package clint_predictor_pkg;
     import shared_pkg::*;
     import clint_item_pkg::*;
 
+    // Used by clint_env as the reference model of the CLINT registers and timer.
     class clint_predictor extends base_predictor #(clint_item);
 
         `uvm_component_utils(clint_predictor)
 
+        // Constructs the predictor component.
         function new (string name = "clint_predictor", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new
 
-        int unsigned div;               // TIMEBASE_DIV of the DUT (from the top)
-        int unsigned clocks;            // clocks since the last tick
+        bit last_rtc;
+        bit [1:0] rises;
+        logic [31:0] snap, staged;
+        logic [3:0] strobes;
         bit          msip;
         logic [63:0] mtimecmp, mtime;
 
+        // Resets the model state at the build phase.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
-            if(!uvm_config_db #(int)::get(this, "", "TIMEBASE_DIV", div))
-                `uvm_fatal(get_type_name(), "TIMEBASE_DIV not set by the top")
             reset_state();
         endfunction:build_phase
 
+        // Resets the register, time and split-transfer model state.
         function void reset_state ();
-            clocks = 0;
+            last_rtc = 1;
+            rises = 0;
+            snap = 'x;
+            staged = 'x;
+            strobes = 'x;
             msip = 1'b0;
             mtimecmp = '1;
             mtime = '0;
         endfunction:reset_state
 
-        // Register read value at a word-aligned offset
+        // Returns the register value at a word-aligned offset.
         function logic [31:0] read_reg (logic [15:0] addr);
+            // Selects the register word of the address.
             case (addr)
                 16'h0000: return {31'b0, msip};
                 16'h4000: return mtimecmp[31:0];
@@ -68,6 +55,7 @@ package clint_predictor_pkg;
             endcase
         endfunction:read_reg
 
+        // Returns old_v with the bytes selected by strb replaced from new_v.
         function logic [31:0] merge (logic [31:0] old_v, logic [31:0] new_v, logic [3:0] strb);
             logic [31:0] r = old_v;
             for (int b = 0; b < 4; b++)
@@ -76,6 +64,7 @@ package clint_predictor_pkg;
             return r;
         endfunction:merge
 
+        // Predicts the CLINT outputs of the sampled item, publishes the expected item and then updates the model.
         virtual function void write (clint_item t);
             clint_item e = clint_item::type_id::create("exp");
             bit access, mtime_written;
@@ -93,17 +82,27 @@ package clint_predictor_pkg;
             begin
                 e.chk_rdata = 1;
                 e.PRData = read_reg(t.PAddr);
+                if (t.PSplit && t.PAddr == 16'hBFF8)
+                    snap = mtime[63:32];
+                if (t.PSplit && t.PAddr == 16'hBFFC)
+                    e.PRData = snap;
             end
             exp_port.write(e);
 
-            // State update at the clock edge that ends the sampled cycle
             if(!t.rst)
                 return;
-            tick = (clocks == div - 1);
-            clocks = tick ? 0 : clocks + 1;
+            tick = rises[1];
+            rises = {rises[0], t.rtc_i && !last_rtc};
+            last_rtc = t.rtc_i;
             mtime_written = 0;
-            if(access && t.PWrite)
+            if (access && t.PWrite && t.PSplit && t.PAddr inside {16'h4000,16'hBFF8})
             begin
+                staged = t.PWData;
+                strobes = t.PStrb;
+            end
+            else if(access && t.PWrite)
+            begin
+                // Updates the register model of a write by its address.
                 case (t.PAddr)
                     16'h0000:
                     begin
@@ -111,7 +110,12 @@ package clint_predictor_pkg;
                             msip = t.PWData[0];
                     end
                     16'h4000: mtimecmp[31:0] = merge(mtimecmp[31:0], t.PWData, t.PStrb);
-                    16'h4004: mtimecmp[63:32] = merge(mtimecmp[63:32], t.PWData, t.PStrb);
+                    16'h4004:
+                    begin
+                        if (t.PSplit)
+                            mtimecmp[31:0] = merge(mtimecmp[31:0], staged, strobes);
+                        mtimecmp[63:32] = merge(mtimecmp[63:32], t.PWData, t.PStrb);
+                    end
                     16'hBFF8:
                     begin
                         mtime[31:0] = merge(mtime[31:0], t.PWData, t.PStrb);
@@ -119,6 +123,8 @@ package clint_predictor_pkg;
                     end
                     16'hBFFC:
                     begin
+                        if (t.PSplit)
+                            mtime[31:0] = merge(mtime[31:0], staged, strobes);
                         mtime[63:32] = merge(mtime[63:32], t.PWData, t.PStrb);
                         mtime_written = 1;
                     end

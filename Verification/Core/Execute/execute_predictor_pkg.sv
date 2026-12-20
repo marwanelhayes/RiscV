@@ -1,44 +1,4 @@
-// =============================================================================
-// execute_predictor_pkg.sv
-// -----------------------------------------------------------------------------
-// Reference model (predictor) for the Execute stage, written from the ISA.
-//
-// Models, independently of the RTL:
-//   - the operand muxes as the forwarding contract defines them (code 0 = the
-//     register value, 1 = the WB result, 2 = the MEM result, where the MEM
-//     result is the value the MEM instruction will write: ALU result, link
-//     value or CSR read)
-//   - every ALU operation, the RV64 word operations and the M extension from
-//     the ISA definitions (incl. divide by zero and overflow)
-//   - branch conditions, JAL/branch targets and the JALR target (rs1+imm)&~1
-//   - the synchronous exceptions of the EX instruction and their mtval (a fetch
-//     access fault first), and the data access fault the memory stage reports for
-//     the M instruction (DataExcM, mtval = DataTvalM)
-//   - only LR/SC/AMO* check address alignment in EX: a misaligned one takes a
-//     load (LR) or store (SC, AMO*) access fault with mtval = address
-//     (Unpriv §13.2, §13.4); a plain misaligned load or store does not trap
-//     there (Unpriv §2.6)
-//   - the CSR file and trap/MRET behaviour, using the ISA golden model's CSR
-//     state and privilege rules (riscv_iss_pkg: M/S/U, ECALL 8/9/11, CSR
-//     privilege, mcounteren, MRET/WFI legality), so CSR semantics are
-//     defined in one place; time/timeh read MTime
-//   - the WFI wait: after a WFI retires, WfiStallE holds the next instruction
-//     until an enabled interrupt line is pending (mip & mie)
-//   - FP results with the exact FP reference (flp_ref_pkg): the four fused
-//     multiply-adds (rs3 through its own forwarding select), FCVT.L/LU, the
-//     integer result of FPUToReg operations (XLEN wide), FLW / FSW (address
-//     rs1 + imm, FSW data = the forwarded FPR rs2, zero-extended), the FP
-//     flags of the op in M (else 0), fflags accrual and mstatus.FS = Dirty on
-//     an FPR write or a non-zero flag set when M commits without a trap
-//     (Unpriv §20.2, Priv §3.1.6.7), FsOff and Frm from the model's CSR state
-//
-// DUT decoupling (emit-before-update):
-//   - The current EX item supplies the branch decision and any exception.
-//   - The shadow holds the instruction in M, including its exception and CSR
-//     operands. A flush loads a bubble and a stall preserves the shadow.
-//   - Trap decisions and CSR reads use that shadow and the sampled interrupt
-//     lines. CSR state changes after the comparison when M commits.
-// =============================================================================
+// Used by execute_env_pkg.
 package execute_predictor_pkg;
 
     import uvm_pkg::*;
@@ -49,6 +9,7 @@ package execute_predictor_pkg;
     import riscv_iss_pkg::*;
     import flp_ref_pkg::*;
 
+    // Used by execute_env_pkg.
     class execute_predictor extends base_predictor #(execute_item);
 
         `uvm_component_utils(execute_predictor)
@@ -57,24 +18,26 @@ package execute_predictor_pkg;
         localparam int LOG_XL = $clog2(FINAL_DATA_WIDTH);
         typedef logic [XL-1:0] x_t;
 
+        // Constructs the execute_predictor component with its name and parent.
         function new (string name = "execute_predictor", uvm_component parent = null);
             super.new(name,parent);
         endfunction:new
 
-        execute_item q;                 // EX/MEM shadow
+        execute_item q;
         bit          exc_m;
         int          code_m;
         x_t          tval_m, csr_in_m;
-        riscv_iss    csr;               // CSR state of the ISA model
-        logic [31:0] fres_issued;       // FP result of the instruction in EX (issue-cycle operands)
-        x_t          dres_issued;       // Divide result of the instruction in EX (issue-cycle operands)
-        bit          issued;            // Operand snapshot belongs to the held EX instruction
-        bit          hold_fa, hold_fb, hold_fc;  // WB operand would leave before delayed FP issue
-        x_t          ires_issued;       // Integer result of the FP op in EX (issue-cycle operands)
-        fflags_t     ff_issued;         // FP flags of the FP op in EX (issue-cycle operands)
-        logic [31:0] held_fp_wb;
-        bit          wfi_wait;          // WFI retired, waiting for an interrupt line
+        riscv_iss    csr;
+        logic [63:0] fres_issued;
+        x_t          dres_issued;
+        bit          issued;
+        bit          hold_fa, hold_fb, hold_fc;
+        x_t          ires_issued;
+        fflags_t     ff_issued;
+        logic [63:0] held_fp_wb;
+        bit          wfi_wait;
 
+        // Creates the expected execute item and the CSR model, then clears the pipeline.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             q   = execute_item::type_id::create("q");
@@ -82,6 +45,7 @@ package execute_predictor_pkg;
             bubble(q);
         endfunction:build_phase
 
+        // Clears the pipeline and the CSR model and resets the issue state on reset.
         virtual task reset_phase (uvm_phase phase);
             super.reset_phase(phase);
             bubble(q);
@@ -101,6 +65,7 @@ package execute_predictor_pkg;
             csr.mtime = '0;
         endtask:reset_phase
 
+        // Clears the valid, write and selector controls of e to form a bubble.
         function void bubble(execute_item e);
             e.ValidM = 0;
             e.RegWriteM = 0;
@@ -115,6 +80,7 @@ package execute_predictor_pkg;
             e.IsCompressedM = 0;
             e.RdFM = f0;
             e.FPUOutM = '0;
+            e.FpStoreDataM = '0;
             e.FPURegWriteM = 0;
             e.FpLoadM = 0;
             e.FpFlagsM = '0;
@@ -133,13 +99,15 @@ package execute_predictor_pkg;
             e.AmoOpM = AMO_ADD;
         endfunction:bubble
 
+        // Sign-extends a 32-bit value to the full XLEN width.
         function automatic x_t sext32(logic [31:0] v);
             return x_t'(signed'(v));
         endfunction:sext32
 
-        // ── ALU (ISA definitions) ───────────────────────────────────────────
+        // Computes the ALU result for operation op, sign-extending word results when word is set.
         function automatic x_t alu(alu_operation_t op, x_t a, x_t b, bit word);
             logic [2:0] f3;
+            // Maps each ALU operation to its funct3 encoding.
             case(op)
                 MUL: f3 = 0;
                 MULH: f3 = 1;
@@ -153,6 +121,7 @@ package execute_predictor_pkg;
             endcase
             if(word)
             begin
+                // Computes the word-width result for each ALU operation.
                 case(op)
                     ADD:  return sext32(32'(a + b));
                     SUB:  return sext32(32'(a - b));
@@ -164,6 +133,7 @@ package execute_predictor_pkg;
                     default: return '0;
                 endcase
             end
+            // Computes the full-width result for each ALU operation.
             case(op)
                 ADD:  return a + b;
                 SUB:  return a - b;
@@ -180,7 +150,9 @@ package execute_predictor_pkg;
             endcase
         endfunction:alu
 
+        // Returns whether the branch condition selected by f3 holds for operands a and b.
         function automatic bit branch_taken(logic [2:0] f3, x_t a, x_t b);
+            // Evaluates the branch condition for each funct3 value.
             case(f3)
                 3'b000: return a == b;
                 3'b001: return a != b;
@@ -192,20 +164,52 @@ package execute_predictor_pkg;
             endcase
         endfunction:branch_taken
 
+        // Returns the access size in bytes for a load or store funct3 value.
         function automatic int unsigned access_size(logic [2:0] f3);
             return 1 << f3[1:0];
         endfunction:access_size
 
-        // ── Reference model ─────────────────────────────────────────────────
+        // Computes the FP result and flags for operation op in format fmt on 64-bit FPR values.
+        function automatic void fp_compute(flp_t fmt, fpu_operation_t op, round_mode_t rm,
+                                           logic [63:0] a, logic [63:0] b, logic [63:0] c, logic [63:0] ia,
+                                           output fflags_t ff, output logic [63:0] res, output logic [63:0] ires);
+            logic [63:0] ua, ub, uc;
+            ua = a;
+            ub = b;
+            uc = c;
+            ff = '0;
+            res = '0;
+            ires = '0;
+            if((fmt == SINGLE) && (op != FCVT_S_D) && (op != FMV_X_S))
+            begin
+                ua = 64'(nan_unbox(a));
+                ub = 64'(nan_unbox(b));
+                uc = 64'(nan_unbox(c));
+            end
+            if(op == FMV_X_S)
+                ua = (fmt == SINGLE) ? 64'(a[31:0]) : a;
+            if(op == FCVT_D_S)
+                ua = 64'(nan_unbox(a));
+            if(op == FCVT_S_D)
+                res = fcvt_s_d(a, rm, ff);
+            else if(op == FCVT_D_S)
+                res = fcvt_d_s(ua, rm, ff);
+            else
+                flp_ref_compute_fmt(fmt, op, rm, ua, ub, uc, ia, ff, res, ires);
+            if(fmt == SINGLE)
+                res = nan_box(res[31:0]);
+        endfunction:fp_compute
+
+        // Emits the expected item for t and then updates the reference model.
         virtual function void write (execute_item t);
             execute_item exp;
-            logic [31:0] fc, fb_raw;
+            logic [63:0] fc, fb_raw;
             x_t ires_x;
             fflags_t ff_use;
             x_t csr_base, tvec, pce, res_m, srca, wdata, srcb, a_alu, result, target, addr, tval, csr_rv, wv, src;
-            logic [31:0] fa, fb, fres;
+            logic [63:0] fa, fb, fres;
             fflags_t ff;
-            logic [31:0] fp_res;
+            logic [63:0] fp_res;
             logic [63:0] ires;
             round_mode_t rm;
             logic [63:0] w64;
@@ -233,14 +237,15 @@ package execute_predictor_pkg;
                 csr.mtime = '0;
             end
 
-            // ── Operands (forwarding contract) ──────────────────────────────
             pce   = t.PCPlus4E - (t.IsCompressedE ? x_t'(2) : x_t'(4));
             res_m = (t.SelectorM == PCToReg) ? t.PCPlus4M : (t.SelectorM == CSRToReg) ? t.CsrOutM : t.ALUOutM;
+            // Selects the forwarded value for integer operand A.
             case(t.ForwardAE)
                 3'b001: srca = t.ResultW;
                 3'b010: srca = res_m;
                 default: srca = t.RD1E;
             endcase
+            // Selects the forwarded value for integer operand B.
             case(t.ForwardBE)
                 3'b001: wdata = t.ResultW;
                 3'b010: wdata = res_m;
@@ -249,7 +254,6 @@ package execute_predictor_pkg;
             srcb  = t.ALUSrcE ? t.SignImmE : wdata;
             a_alu = t.AuipcE ? pce : srca;
             result = alu(t.ALUControlE, a_alu, srcb, t.WordOpE);
-            // The divider can accept its operands once the older M instruction leaves.
             if(t.ALUControlE inside {DIV, DIVU, REM, REMU})
             begin
                 if(t.rst && t.ValidE && !q.ValidM && !issued)
@@ -261,23 +265,25 @@ package execute_predictor_pkg;
             end
             addr   = srca + t.SignImmE;
 
-            // ── FPU (operands through the FP forwarding contract) ───────────
+            // Selects the forwarded value for floating-point operand A.
             case(t.ForwardFloatingAE)
                 2'b01: fa = t.FPUOutW;
                 2'b10: fa = t.FPUOutM;
                 default: fa = t.RD1FE;
             endcase
+            // Selects the forwarded value for floating-point operand B.
             case(t.ForwardFloatingBE)
                 2'b01: fb = t.FPUOutW;
                 2'b10: fb = t.FPUOutM;
                 default: fb = t.RD2FE;
             endcase
+            // Selects the forwarded value for floating-point operand C.
             case(t.ForwardFloatingCE)
                 2'b01: fc = t.FPUOutW;
                 2'b10: fc = t.FPUOutM;
                 default: fc = t.RD3FE;
             endcase
-            fb_raw = fb;                                     // FSW stores the forwarded FPR rs2 (no held substitute)
+            fb_raw = fb;
             if(hold_fa)
                 fa = held_fp_wb;
             if(hold_fb)
@@ -285,10 +291,9 @@ package execute_predictor_pkg;
             if(hold_fc)
                 fc = held_fp_wb;
             rm = (t.RoundModeE == DYN) ? round_mode_t'(csr.frm) : t.RoundModeE;
-            // srca is the integer rs1 of FCVT.S.[W|WU|L|LU] and FMV.W.X
-            flp_ref_compute(t.FPUControlE, rm, fa, fb, fc, 64'(srca), ff, fp_res, ires);
+            fp_compute(t.FmtE, t.FPUControlE, rm, fa, fb, fc, 64'(srca), ff, fp_res, ires);
             fres = fp_res;
-            ires_x = x_t'(ires);                             // XLEN-extended integer result (Unpriv §20.7, §20.8)
+            ires_x = x_t'(ires);
             if(t.rst && t.ValidE && t.FPUValidE && !q.ValidM && !issued)
             begin
                 fres_issued = fres;
@@ -299,7 +304,6 @@ package execute_predictor_pkg;
             fres = fres_issued;
             ires_x = ires_issued;
             ff_use = ff_issued;
-            // An op the FPU never accepted (not an FP instruction) sees the cleared result register
             if(!t.FPUValidE && !t.FPUDoneE)
             begin
                 fres = '0;
@@ -310,46 +314,43 @@ package execute_predictor_pkg;
             if(t.MoveOperationE == FPUToReg)
                 result = ires_x;
 
-            // ── Control flow ────────────────────────────────────────────────
             target = t.JalrE ? ((srca + t.SignImmE) & ~x_t'(1)) : t.PCBranchE;
             taken  = (t.BranchE && branch_taken(t.funct3E, srca, srcb)) || t.JumpE;
 
-            // ── Synchronous exceptions (priority as in the Privileged spec) ─
             exc = 1;
             code = 0;
             tval = '0;
             if(t.FetchExcE)                                  
             begin 
                 code = int'(t.FetchExcCauseE); 
-                // Priv §3.1.16: the faulting portion of the instruction, mepc = its start
                 tval = t.FetchExcHiE ? (pce + x_t'(2)) : pce; 
-            end   // the fault travels as a NOP
+            end
             else if(t.IllegaleInstructionE)                  
                 code = 2;
             else if(t.EbreakE)                               
                 code = 3;
             else if(t.EcallE)                                
-                code = csr.ecall_code();    // 8 from U, 9 from S, 11 from M
-            // Only LR/SC/AMO* check address alignment in EX: a misaligned atomic cannot
-            // be emulated, so it takes an access fault (Unpriv §13.2, §13.4); a plain
-            // misaligned load or store is handled by the memory stage (Unpriv §2.6).
-            // A load (or LR) faults as a load; a store, SC or AMO* as a store/AMO.
+                code = csr.ecall_code();
             else if(t.AmoE && (t.funct3E inside {3'b010, 3'b011}) &&
                     ((addr & x_t'(access_size(t.funct3E) - 1)) != 0))
             begin
                 code = int'(t.MemWriteE ? StoreAccessFault : LoadAccessFault);
                 tval = addr;
             end
+            else if((XL == 32) && (t.FpLoadE || t.FpStoreE) && (t.funct3E == 3'b011) && (addr[1:0] != 2'b00))
+            begin
+                code = int'(t.FpStoreE ? StoreAddrMisaligned : LoadAddrMisaligned);
+                tval = addr;
+            end
             else
                 exc = 0;
 
-            // ── CSR read and existence ──────────────────────────────────────
             csr.dut_csr_rdata = '0;
             csr.time_sync();
             priv = csr.priv;
             csr_legal = csr.csr_read(q.CsrIndexE, csr_rv);
             csr.priv = 2'b11;
-            void'(csr.csr_read(q.CsrIndexE, csr_rv));        // raw CSR mux, independent of permission
+            void'(csr.csr_read(q.CsrIndexE, csr_rv));
             csr.priv = priv;
             // The read mux exposes these fields even when FS Off or XLEN makes the access illegal.
             case(q.CsrIndexE)
@@ -361,11 +362,9 @@ package execute_predictor_pkg;
                 default: ;
             endcase
             csr_unpred = (q.CsrIndexE inside {mcycle, cycle, mcycleh, cycleh});
-            // FS Off traps fcsr accesses here (csr_legal); an F opcode is flagged illegal by decode.
             csr_illegal = (q.CsrAccessE && !csr_legal) || csr.sys_illegal(q.MRetE, q.SRetE, q.WfiE) ||
                           (q.SFenceVmaE && ((csr.priv == 2'b00) || ((csr.priv == 2'b01) && csr.mstatus_tvm)));
 
-            // ── M-stage interrupt arbitration, trap and return ─────────────────
             irq_code = csr.irq_code(csr.irq_ext, csr.irq_tmr, csr.irq_sw, csr.irq_sext);
             irq  = (irq_code >= 0);
             wake = |(csr.mip_value() & csr.mie_value());
@@ -376,13 +375,12 @@ package execute_predictor_pkg;
             trap_code = irq ? irq_code : (csr_illegal ? 2 : (exc_m ? code_m : int'(t.DataExcCauseM)));
             to_s = csr.trap_to_s(irq, trap_code);
 
-            // satp (Priv 12.1.11): a write with an unsupported MODE changes no field; a write of a supported MODE
-            // that differs from the current one flushes both TLBs (an unchanged MODE does not)
             src = (q.CsrOperationE inside {csrrwi, csrrsi, csrrci}) ? x_t'(q.Rs1E) : csr_in_m;
             wr  = (q.CsrOperationE inside {csrrw, csrrwi}) || (q.Rs1E != zero);
             csr_base = csr_rv;
             if(q.CsrIndexE == mip)
-                csr_base[9] = csr.mip_seip_sw;   // RMW base: software SEIP, not the line
+                csr_base[9] = csr.mip_seip_sw;
+            // Selects the expected CSR result for each CSR operation.
             case(q.CsrOperationE)
                 csrrw, csrrwi: wv = src;
                 csrrs, csrrsi: wv = csr_base | src;
@@ -394,7 +392,6 @@ package execute_predictor_pkg;
             mode_change = commit && !trap_taken && q.CsrAccessE && wr && (q.CsrIndexE == satp) && mode_ok &&
                           (wr_mode != 4'(csr.satp_mode));
 
-            // ── Emit the current EX and M outputs before either stage advances ──
             exp = execute_item::type_id::create("exp");
             exp.copy(q);
             exp.PCSrcE       = t.ValidE && !t.StallE && taken && !exc;
@@ -404,11 +401,11 @@ package execute_predictor_pkg;
             exp.TrapPendingM = irq || exc_m;
             exp.SerializeM   = commit && !exp.TrapIsSet && (q.CsrAccessE || q.WfiE || q.SFenceVmaE);
             exp.TLBFlush     = commit && !trap_taken && (q.SFenceVmaE || mode_change);
-            exp.TLBFlushAnyVA   = !q.SFenceVmaE || (csr_in_m == '0);                       // rs1 value
-            exp.TLBFlushAnyAsid = !q.SFenceVmaE || (q.WriteDataM[MMU_ASID_W-1:0] == '0);   // rs2 value, ASID bits
+            exp.TLBFlushAnyVA   = !q.SFenceVmaE || (csr_in_m == '0);
+            exp.TLBFlushAnyAsid = !q.SFenceVmaE || (q.WriteDataM[MMU_ASID_W-1:0] == '0);
             exp.TLBFlushVPN  = csr_in_m[MMU_VPN_W+11:12];
             exp.TLBFlushAsid = q.WriteDataM[MMU_ASID_W-1:0];
-            exp.chk_flush_op = q.ValidM && q.SFenceVmaE;                                   // operands are only used by an SFENCE.VMA
+            exp.chk_flush_op = q.ValidM && q.SFenceVmaE;
             exp.SatpMode     = csr.satp_mode;
             exp.SatpAsid     = csr.satp_asid;
             exp.SatpPpn      = csr.satp_ppn;
@@ -432,7 +429,6 @@ package execute_predictor_pkg;
 
             if(t.rst)
             begin
-                // ── CSR state update at commit ──────────────────────────────
                 minstret_written = 0;
                 if(trap_taken)
                 begin
@@ -450,7 +446,6 @@ package execute_predictor_pkg;
                 end
                 if(commit && !trap_taken)
                 begin
-                    // Flags accrue (OR) and FS goes Dirty when the instruction wrote an FPR or raised a flag
                     csr.fflags = csr.fflags | 5'({q.FpFlagsM.NV, q.FpFlagsM.DZ, q.FpFlagsM.OF, q.FpFlagsM.UF, q.FpFlagsM.NX});
                     if(q.FPURegWriteM || (q.FpFlagsM != '0))
                         csr.mstatus_fs = 2'b11;
@@ -462,8 +457,6 @@ package execute_predictor_pkg;
                 else if(wake)
                     wfi_wait = 0;
 
-                // The delayed issue cycle follows a draining M stage. Retain either FP
-                // source that would disappear with the WB instruction at this edge.
                 hold_fa = q.ValidM && !t.StallM && !exp.TrapIsSet && !exp.SerializeM &&
                           t.ValidE && t.FPUValidE && !t.FPUDoneE && (t.ForwardFloatingAE == 2'b01);
                 hold_fb = q.ValidM && !t.StallM && !exp.TrapIsSet && !exp.SerializeM &&
@@ -474,14 +467,13 @@ package execute_predictor_pkg;
                 if(!t.StallE || exp.TrapIsSet || exp.SerializeM)
                     issued = 0;
 
-                // ── EX/MEM register for the next edge ───────────────────────────
                 if(!t.StallM)
                 begin
                     csr.irq_ext = t.ExternalInterrupt;
                     csr.irq_tmr = t.TimerInterrupt;
                     csr.irq_sw = t.SoftwareInterrupt;
                     csr.irq_sext = t.SExternalInterrupt;
-                    csr.mtime = t.MTime;      // latched with the lines (execute_stage MTimeM)
+                    csr.mtime = t.MTime;
                 end
                 if(t.FlushM)
                     bubble(q);
@@ -508,6 +500,7 @@ package execute_predictor_pkg;
                     q.IsCompressedM = t.IsCompressedE;
                     q.RdFM = t.RdFE;
                     q.FPUOutM = fres;
+                    q.FpStoreDataM = fb_raw;
                     q.FPURegWriteM = t.FPURegWriteE;
                     q.FpLoadM = t.FpLoadE;
                     q.FpFlagsM = ff_use;

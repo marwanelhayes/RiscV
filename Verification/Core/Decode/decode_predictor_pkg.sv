@@ -1,35 +1,4 @@
-// =============================================================================
-// decode_predictor_pkg.sv
-// -----------------------------------------------------------------------------
-// Reference model (predictor) for the Decode stage, written from the ISA.
-//
-// The instruction is decoded from the RISC-V opcode/funct tables (RV32I or
-// RV64I + M + the implemented F subset + Zicsr/SYSTEM), not from the RTL
-// decoders, so a wrong decode, immediate, branch target or legality decision
-// in the RTL shows up as a mismatch. The predictor also marks which ID/EX
-// fields the instruction makes meaningful (chk_* on the expected item); an
-// illegal instruction only has to be flagged illegal.
-//
-// F extension (Unpriv §20): FLW / FSW (funct3 = W only), the four fused
-// multiply-adds (fmt = S only), FCVT.L/LU (RV64 only). An rm-using operation
-// with a reserved static rm (101, 110) or a dynamic rm (111) while fcsr.frm is
-// 101-111 is illegal (§20.2). With mstatus.FS = Off every F opcode is illegal
-// (Priv §3.1.6.7). FpReadsD / Rs1FD..Rs3FD depend only on the opcode and fields.
-//
-// Contract with the hazard unit that is checked as well: Rs1D/Rs2D read as x0
-// when the instruction format has no rs1/rs2 field (LUI needs that for its
-// zero operand).
-//
-// DUT decoupling (emit-before-update):
-//   - *D outputs (Rs1D, Rs2D) are combinational on InstructionD.
-//   - *E outputs are registered in the ID/EX register: the shadow emitted now
-//     is the one computed on the previous call. FlushE loads a bubble, StallE
-//     holds the register.
-//
-// Register-file timing: the register files write on the falling edge, so the
-// value the ID/EX register latches at the next rising edge already contains
-// this cycle's write-back; the write is applied before the next-cycle compute.
-// =============================================================================
+// Used by decode_env_pkg.
 package decode_predictor_pkg;
 
     import uvm_pkg::*;
@@ -39,6 +8,7 @@ package decode_predictor_pkg;
     import decode_item_pkg::*;
     import decode_reg_block_pkg::*;
 
+    // Used by decode_env_pkg.
     class decode_predictor extends base_predictor #(decode_item);
 
         `uvm_component_utils(decode_predictor)
@@ -46,15 +16,17 @@ package decode_predictor_pkg;
         localparam bit IS_RV64 = (FINAL_DATA_WIDTH == 64);
         localparam int XL = FINAL_DATA_WIDTH;
 
+        // Constructs the decode_predictor component with its name and parent.
         function new (string name = "decode_predictor", uvm_component parent = null);
             super.new(name,parent);
         endfunction:new
 
-        decode_item q, exp_clone;            // q = ID/EX shadow (expected registered outputs)
+        decode_item q, exp_clone;
         decode_item shadow_input;
 
-        decode_reg_block reg_block;          // RAL mirror (integer + FP reg files)
+        decode_reg_block reg_block;
 
+        // Creates the expected-item buffer and fetches the register block from the config database.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             q = decode_item::type_id::create("q");
@@ -64,6 +36,7 @@ package decode_predictor_pkg;
             bubble(q);
         endfunction:build_phase
 
+        // Resets the register model and clears the expected-item pipeline on reset.
         virtual task reset_phase (uvm_phase phase);
             super.reset_phase(phase);
             reg_block.reset();
@@ -115,6 +88,7 @@ package decode_predictor_pkg;
             e.RD1FE = '0;
             e.RD2FE = '0;
             e.FPUControlE = NOOPERATION;
+            e.FmtE = SINGLE;
             e.RoundModeE = RNE;
             e.FPURegWriteE = 0;
             e.MoveOperationE = FPUToFPU;
@@ -123,7 +97,6 @@ package decode_predictor_pkg;
             e.RD3FE = '0;
             e.FpLoadE = 0;
             e.FpStoreE = 0;
-            // Only the side-effect controls (all zero) and ValidE matter
             e.chk_all = 1;
             e.chk_rs1 = 0;
             e.chk_rs2 = 0;
@@ -135,12 +108,14 @@ package decode_predictor_pkg;
             e.chk_csr = 0;
         endfunction:bubble
 
+        // Sign-extends the low bits of v to the full XLEN width.
         function automatic logic [XL-1:0] sext(logic [XL-1:0] v, int bits);
             logic [XL-1:0] m = XL'(1) << (bits - 1);
             v = v & ((XL'(1) << bits) - 1);
             return (v ^ m) - m;
         endfunction:sext
 
+        // Applies a register write-back to the predicted register values.
         function void apply_wb(decode_item t);
             if(t.RegWriteW && (t.RdW != zero))
                 void'(reg_block.gpr_rf.regs[int'(t.RdW)].predict(t.ResultW, .kind(UVM_PREDICT_WRITE)));
@@ -148,18 +123,19 @@ package decode_predictor_pkg;
                 void'(reg_block.fpr_rf.regs[int'(t.RdFW)].predict(t.FPUOutW, .kind(UVM_PREDICT_WRITE)));
         endfunction:apply_wb
 
-        // ── Rs1D / Rs2D contract: x0 when the format has no such field ──────
+        // Returns the rs1 register index for the instruction format, or x0 when it has no rs1 field.
         function automatic gpr_t rs1_of(logic [31:0] in);
             opcode_t op = opcode_t'(in[6:0]);
             return (op inside {LUI, AUIPC, JAL, MISC_MEM}) ? zero : gpr_t'(in[19:15]);
         endfunction:rs1_of
 
+        // Returns the rs2 register index for the instruction format, or x0 when it has no rs2 field.
         function automatic gpr_t rs2_of(logic [31:0] in);
             opcode_t op = opcode_t'(in[6:0]);
             return (op inside {R_TYPE, OP_32, S_TYPE, B_TYPE, AMO}) ? gpr_t'(in[24:20]) : zero;
         endfunction:rs2_of
 
-        // ── Decode one instruction from the ISA tables into e ───────────────
+        // Decodes one instruction from the ISA tables into e.
         function void decode(decode_item t, decode_item e);
             logic [31:0] in = t.InstructionD;
             logic [6:0]  f7 = in[31:25];
@@ -168,7 +144,7 @@ package decode_predictor_pkg;
             logic [XL-1:0] pc = t.PCPlus4D - (t.IsCompressedD ? XL'(2) : XL'(4));
             logic [XL-1:0] immI, immS, immB, immU, immJ;
             bit legal, wsh;
-            bit fp_insn = 0;                               // every F opcode: FS Off makes it illegal
+            bit fp_insn = 0;
 
             immI = sext(XL'(in[31:20]), 12);
             immS = sext(XL'({in[31:25], in[11:7]}), 12);
@@ -202,6 +178,7 @@ package decode_predictor_pkg;
             e.chk_alu = 1;
             legal = 0;
 
+            // Decodes the instruction by major opcode into its control signals.
             case(opcode_t'(in[6:0]))
                 R_TYPE, OP_32: begin
                     wsh = (opcode_t'(in[6:0]) == OP_32);
@@ -212,6 +189,7 @@ package decode_predictor_pkg;
                     if(f7 == 7'b000_0000)
                     begin
                         legal = !wsh || (f3 inside {3'b000, 3'b001, 3'b101});
+                        // Selects the ALU control for each funct3 value of the register-register operations.
                         case(f3)
                             3'b000: e.ALUControlE = ADD;
                             3'b001: e.ALUControlE = SLL;
@@ -231,6 +209,7 @@ package decode_predictor_pkg;
                     else if(f7 == 7'b000_0001)
                     begin
                         legal = !wsh || (f3 inside {3'b000, 3'b100, 3'b101, 3'b110, 3'b111});
+                        // Selects the multiply and divide control for each funct3 value of the M-extension operations.
                         case(f3)
                             3'b000: e.ALUControlE = MUL;
                             3'b001: e.ALUControlE = MULH;
@@ -253,6 +232,7 @@ package decode_predictor_pkg;
                     e.chk_rs1 = 1;
                     e.chk_imm = 1;
                     e.SignImmE = immI;
+                    // Selects the ALU control for each funct3 value of the immediate operations.
                     case(f3)
                         3'b000: begin
                                     legal = 1;
@@ -362,14 +342,12 @@ package decode_predictor_pkg;
                     e.AuipcE = (opcode_t'(in[6:0]) == AUIPC);
                     e.chk_rs1 = 1;
                     e.chk_imm = 1;
-                    e.chk_tgt = 1;   // LUI: operand A must read x0
+                    e.chk_tgt = 1;
                     e.SignImmE = immU;
                     e.PCBranchE = pc + immU;
                     legal = 1;
                 end
-                AMO: begin                                  // Zalrsc / Zaamo
-                    // address = rs1 (no offset), data = rs2, result via the load path;
-                    // LR only reads, SC only writes, AMO* read and write
+                AMO: begin
                     e.AmoE = 1;
                     e.AmoOpE = amo_op_t'(in[31:27]);
                     e.RegWriteE = 1;
@@ -389,7 +367,7 @@ package decode_predictor_pkg;
                 end
                 MISC_MEM: begin
                     e.chk_alu = 0;
-                    legal = f3 inside {3'b000, 3'b001};             // FENCE, FENCE.I
+                    legal = f3 inside {3'b000, 3'b001};
                 end
                 CSR: begin
                     e.chk_alu = 0;
@@ -398,9 +376,10 @@ package decode_predictor_pkg;
                         if(in[31:25] == 7'b0001001 && in[11:7] == '0)
                         begin
                             legal = 1;
-                            e.SFenceVmaE = 1;                       // rs1/rs2 ignored, privilege is a CSR-file rule
+                            e.SFenceVmaE = 1;
                         end
                         else if(in[19:7] == '0)
+                            // Decodes the SYSTEM instruction selected by the 12-bit immediate field.
                             case(in[31:20])
                                 12'h000: begin
                                              legal = 1;
@@ -421,7 +400,7 @@ package decode_predictor_pkg;
                                 12'h105: begin
                                              legal = 1;
                                              e.WfiE = 1;
-                                         end   // WFI: retires, then EX waits
+                                         end
                             endcase
                     end
                     else if(f3 != 3'b100)
@@ -431,11 +410,10 @@ package decode_predictor_pkg;
                         e.SelectorE = CSRToReg;
                         e.chk_rs1 = 1;
                         e.chk_csr = 1;
-                        // A write to the read-only space (csr[11:10] == 2'b11) is illegal
                         legal = !((in[31:30] == 2'b11) && ((f3[1:0] == 2'b01) || (in[19:15] != 0)));
                     end
                 end
-                LOAD_FP: begin                              // FLW: f[rd] = mem[rs1 + immI] (§20.5)
+                LOAD_FP: begin
                     fp_insn = 1;
                     e.FPURegWriteE = 1;
                     e.MemReadE = 1;
@@ -447,9 +425,9 @@ package decode_predictor_pkg;
                     e.chk_rs1 = 1;
                     e.chk_imm = 1;
                     e.SignImmE = immI;
-                    legal = (f3 == 3'b010);
+                    legal = (f3 == 3'b010) || (f3 == 3'b011);
                 end
-                STORE_FP: begin                             // FSW: mem[rs1 + immS] = f[rs2] (§20.5)
+                STORE_FP: begin
                     fp_insn = 1;
                     e.MemWriteE = 1;
                     e.FpStoreE = 1;
@@ -459,21 +437,23 @@ package decode_predictor_pkg;
                     e.chk_rs1 = 1;
                     e.chk_imm = 1;
                     e.SignImmE = immS;
-                    legal = (f3 == 3'b010);
+                    legal = (f3 == 3'b010) || (f3 == 3'b011);
                 end
-                FMADD, FMSUB, FNMSUB, FNMADD: begin         // fmt = S only (§20.6)
+                FMADD, FMSUB, FNMSUB, FNMADD: begin
                     fp_insn = 1;
                     e.chk_alu = 0;
                     e.chk_fp = 1;
                     e.chk_fp3 = 1;
                     e.FPURegWriteE = 1;
+                    // Maps each floating-point opcode to its FPU control.
                     case(opcode_t'(in[6:0]))
                         FMADD:   e.FPUControlE = FMADD_S;
                         FMSUB:   e.FPUControlE = FMSUB_S;
                         FNMSUB:  e.FPUControlE = FNMSUB_S;
                         default: e.FPUControlE = FNMADD_S;
                     endcase
-                    e.FPUValidE = (in[26:25] == 2'b00) && !rm_reserved(f3, t.Frm);
+                    e.FmtE = (in[26:25] == 2'b01) ? DOUBLE : SINGLE;
+                    e.FPUValidE = !in[26] && !rm_reserved(f3, t.Frm);
                     legal = e.FPUValidE;
                 end
                 FLOATING_PT: begin
@@ -491,142 +471,160 @@ package decode_predictor_pkg;
                 legal = 0;
             e.IllegaleInstructionE = !legal;
             if(!legal)
-                e.chk_all = 0;                              // only the illegal flag matters
+                e.chk_all = 0;
         endfunction:decode
 
         // OP-FP (single): returns 1 for a legal encoding
-        // rm field of an rm-using operation: reserved static 101 / 110, or dynamic 111 under a reserved frm (§20.2)
         function automatic bit rm_reserved(logic [2:0] rm, logic [2:0] frm);
             return (rm inside {3'b101, 3'b110}) || ((rm == 3'b111) && (frm inside {3'b101, 3'b110, 3'b111}));
         endfunction:rm_reserved
 
+        // Decodes a floating-point instruction into its FPU control, format and register controls.
         function bit fp_decode(logic [31:0] in, decode_item e, logic [2:0] frm);
-            logic [6:0] f7 = in[31:25];
+            logic [4:0] f5 = in[31:27];
+            logic [1:0] fmt = in[26:25];
             logic [2:0] f3 = in[14:12];
             logic [4:0] rs2f = in[24:20];
             bit uses_rm = 0;
+            bit dbl = (fmt == 2'b01);
             e.FPUControlE = NOOPERATION;
-            case(f7)
-                7'b000_0000: begin
-                                 e.FPUControlE = FADD_S;
-                                 e.FPURegWriteE = 1;
-                                 uses_rm = 1;
-                             end
-                7'b000_0100: begin
-                                 e.FPUControlE = FSUB_S;
-                                 e.FPURegWriteE = 1;
-                                 uses_rm = 1;
-                             end
-                7'b000_1000: begin
-                                 e.FPUControlE = FMUL_S;
-                                 e.FPURegWriteE = 1;
-                                 uses_rm = 1;
-                             end
-                7'b000_1100: begin
-                                 e.FPUControlE = FDIV_S;
-                                 e.FPURegWriteE = 1;
-                                 uses_rm = 1;
-                             end
-                7'b010_1100: if(rs2f == 0)
+            e.FmtE = dbl ? DOUBLE : SINGLE;
+            if(fmt[1])
+                return 0;
+            // Decodes the floating-point operation selected by the funct5 field.
+            case(f5)
+                5'b01000: begin
+                              if((!dbl && (rs2f == 5'd1)) || (dbl && (rs2f == 5'd0)))
+                              begin
+                                  e.FPUControlE = dbl ? FCVT_D_S : FCVT_S_D;
+                                  e.FPURegWriteE = 1;
+                                  uses_rm = 1;
+                              end
+                          end
+                5'b00000: begin
+                              e.FPUControlE = FADD_S;
+                              e.FPURegWriteE = 1;
+                              uses_rm = 1;
+                          end
+                5'b00001: begin
+                              e.FPUControlE = FSUB_S;
+                              e.FPURegWriteE = 1;
+                              uses_rm = 1;
+                          end
+                5'b00010: begin
+                              e.FPUControlE = FMUL_S;
+                              e.FPURegWriteE = 1;
+                              uses_rm = 1;
+                          end
+                5'b00011: begin
+                              e.FPUControlE = FDIV_S;
+                              e.FPURegWriteE = 1;
+                              uses_rm = 1;
+                          end
+                5'b01011: if(rs2f == 0)
                 begin
                     e.FPUControlE = FSQRT_S;
                     e.FPURegWriteE = 1;
                     uses_rm = 1;
                 end
-                7'b001_0000: case(f3)
-                                 3'b000: begin
-                                             e.FPUControlE = FSGNJ_S;
-                                             e.FPURegWriteE = 1;
-                                         end
-                                 3'b001: begin
-                                             e.FPUControlE = FSGNJN_S;
-                                             e.FPURegWriteE = 1;
-                                         end
-                                 3'b010: begin
-                                             e.FPUControlE = FSGNJX_S;
-                                             e.FPURegWriteE = 1;
-                                         end
-                             endcase
-                7'b001_0100: case(f3)
-                                 3'b000: begin
-                                             e.FPUControlE = FMIN_S;
-                                             e.FPURegWriteE = 1;
-                                         end
-                                 3'b001: begin
-                                             e.FPUControlE = FMAX_S;
-                                             e.FPURegWriteE = 1;
-                                         end
-                             endcase
-                7'b110_0000: if((rs2f inside {0, 1}) || (IS_RV64 && (rs2f inside {2, 3})))
-                             begin
-                                 case(rs2f)
-                                     0: e.FPUControlE = FCVT_W_S;
-                                     1: e.FPUControlE = FCVT_WU_S;
-                                     2: e.FPUControlE = FCVT_L_S;
-                                     default: e.FPUControlE = FCVT_LU_S;
-                                 endcase
-                                 e.RegWriteE = 1;
-                                 e.MoveOperationE = FPUToReg;
-                                 uses_rm = 1;
-                             end
-                7'b111_0000: if(rs2f == 0)
-                                 case(f3)
-                                     3'b000: begin
-                                                 e.FPUControlE = FMV_X_S;
-                                                 e.RegWriteE = 1;
-                                                 e.MoveOperationE = FPUToReg;
-                                             end
-                                     3'b001: begin
-                                                 e.FPUControlE = FCLASS_S;
-                                                 e.RegWriteE = 1;
-                                                 e.MoveOperationE = FPUToReg;
-                                             end
-                                 endcase
-                7'b101_0000: case(f3)                     // compares write the integer rd
-                                 3'b010: begin
-                                             e.FPUControlE = FEQ_S;
-                                             e.RegWriteE = 1;
-                                             e.MoveOperationE = FPUToReg;
-                                         end
-                                 3'b001: begin
-                                             e.FPUControlE = FLT_S;
-                                             e.RegWriteE = 1;
-                                             e.MoveOperationE = FPUToReg;
-                                         end
-                                 3'b000: begin
-                                             e.FPUControlE = FLE_S;
-                                             e.RegWriteE = 1;
-                                             e.MoveOperationE = FPUToReg;
-                                         end
-                             endcase
-                7'b110_1000: if((rs2f inside {0, 1}) || (IS_RV64 && (rs2f inside {2, 3})))
-                             begin
-                                 case(rs2f)
-                                     0: e.FPUControlE = FCVT_S_W;
-                                     1: e.FPUControlE = FCVT_S_WU;
-                                     2: e.FPUControlE = FCVT_S_L;
-                                     default: e.FPUControlE = FCVT_S_LU;
-                                 endcase
-                                 e.FPURegWriteE = 1;
-                                 e.MoveOperationE = RegToFPU;
-                                 uses_rm = 1;
-                             end
-                7'b111_1000: if((rs2f == 0) && (f3 == 3'b000))
-                             begin
-                                 e.FPUControlE = FMV_S_X;
-                                 e.FPURegWriteE = 1;
-                                 e.MoveOperationE = RegToFPU;
-                             end
+                5'b00100: case(f3)
+                              3'b000: begin
+                                          e.FPUControlE = FSGNJ_S;
+                                          e.FPURegWriteE = 1;
+                                      end
+                              3'b001: begin
+                                          e.FPUControlE = FSGNJN_S;
+                                          e.FPURegWriteE = 1;
+                                      end
+                              3'b010: begin
+                                          e.FPUControlE = FSGNJX_S;
+                                          e.FPURegWriteE = 1;
+                                      end
+                          endcase
+                5'b00101: case(f3)
+                              3'b000: begin
+                                          e.FPUControlE = FMIN_S;
+                                          e.FPURegWriteE = 1;
+                                      end
+                              3'b001: begin
+                                          e.FPUControlE = FMAX_S;
+                                          e.FPURegWriteE = 1;
+                                      end
+                          endcase
+                5'b11000: if((rs2f inside {0, 1}) || (IS_RV64 && (rs2f inside {2, 3})))
+                          begin
+                              // Selects the floating-point to integer conversion from the rs2 field.
+                              case(rs2f)
+                                  0: e.FPUControlE = FCVT_W_S;
+                                  1: e.FPUControlE = FCVT_WU_S;
+                                  2: e.FPUControlE = FCVT_L_S;
+                                  default: e.FPUControlE = FCVT_LU_S;
+                              endcase
+                              e.RegWriteE = 1;
+                              e.MoveOperationE = FPUToReg;
+                              uses_rm = 1;
+                          end
+                5'b11100: if(rs2f == 0)
+                              // Selects the floating-point move or compare operation by the funct3 field.
+                              case(f3)
+                                  3'b000: if(!dbl || IS_RV64)
+                                          begin
+                                              e.FPUControlE = FMV_X_S;
+                                              e.RegWriteE = 1;
+                                              e.MoveOperationE = FPUToReg;
+                                          end
+                                  3'b001: begin
+                                              e.FPUControlE = FCLASS_S;
+                                              e.RegWriteE = 1;
+                                              e.MoveOperationE = FPUToReg;
+                                          end
+                              endcase
+                5'b10100: case(f3)
+                              3'b010: begin
+                                          e.FPUControlE = FEQ_S;
+                                          e.RegWriteE = 1;
+                                          e.MoveOperationE = FPUToReg;
+                                      end
+                              3'b001: begin
+                                          e.FPUControlE = FLT_S;
+                                          e.RegWriteE = 1;
+                                          e.MoveOperationE = FPUToReg;
+                                      end
+                              3'b000: begin
+                                          e.FPUControlE = FLE_S;
+                                          e.RegWriteE = 1;
+                                          e.MoveOperationE = FPUToReg;
+                                      end
+                          endcase
+                5'b11010: if((rs2f inside {0, 1}) || (IS_RV64 && (rs2f inside {2, 3})))
+                          begin
+                              // Selects the integer to floating-point conversion from the rs2 field.
+                              case(rs2f)
+                                  0: e.FPUControlE = FCVT_S_W;
+                                  1: e.FPUControlE = FCVT_S_WU;
+                                  2: e.FPUControlE = FCVT_S_L;
+                                  default: e.FPUControlE = FCVT_S_LU;
+                              endcase
+                              e.FPURegWriteE = 1;
+                              e.MoveOperationE = RegToFPU;
+                              uses_rm = 1;
+                          end
+                5'b11110: if((rs2f == 0) && (f3 == 3'b000) && (!dbl || IS_RV64))
+                          begin
+                              e.FPUControlE = FMV_S_X;
+                              e.FPURegWriteE = 1;
+                              e.MoveOperationE = RegToFPU;
+                          end
             endcase
             if(e.FPUControlE == NOOPERATION)
                 return 0;
             if(uses_rm && rm_reserved(f3, frm))
-                return 0;                                   // reserved rounding mode
+                return 0;
             e.FPUValidE = 1;
             return 1;
         endfunction:fp_decode
 
-        // ── Emit-before-update reference model ───────────────────────────────
+        // Emits the expected item for t and then updates the reference model.
         virtual function void write (decode_item t);
             decode_item exp;
             if(!t.rst)
@@ -635,7 +633,6 @@ package decode_predictor_pkg;
                 reg_block.reset();
             end
 
-            // Emit: combinational *D outputs now, registered *E from the shadow
             exp = decode_item::type_id::create("exp");
             exp.copy(q);
             exp.Rs1D = rs1_of(t.InstructionD);
@@ -648,13 +645,11 @@ package decode_predictor_pkg;
                 exp.copy_inputs(shadow_input);
             exp_port.write(exp);
 
-            // Update the shadow for the next rising edge
             if(t.rst)
             begin
                 apply_wb(t);
                 if(t.FlushE)
                 begin
-                    // A flush clears FetchExcE only; the cause register holds (decode_stage.sv:278-280)
                     exc_cause_t held_cause = q.FetchExcCauseE;
                     bubble(q);
                     q.FetchExcCauseE = held_cause;
@@ -663,8 +658,6 @@ package decode_predictor_pkg;
                     decode(t, q);
                 else
                 begin
-                    // Held in EX (e.g. behind WFI): the operands follow write-back,
-                    // so they stay right once the producer has left WB
                     if(t.RegWriteW && (t.RdW != zero) && (t.RdW == q.Rs1E))
                         q.RD1E = t.ResultW;
                     if(t.RegWriteW && (t.RdW != zero) && (t.RdW == q.Rs2E))

@@ -1,10 +1,4 @@
-// =============================================================================
-// uart_top.sv
-// -----------------------------------------------------------------------------
-// Stand-alone UART unit testbench: uart_16550 behind the APB master of
-// uart_interface, with the bound assertions, the DUT state taps for coverage and
-// the register-model backdoor root (uart_top.DUT).
-// =============================================================================
+// Used by the UART simulation as the top module.
 module uart_top;
 
     import uvm_pkg::*;
@@ -12,7 +6,7 @@ module uart_top;
     import shared_pkg::*;
     import uart_test_pkg::*;
 
-    localparam int UART_OFF_W = 8;      // 256 B window
+    localparam int UART_OFF_W = 8;
 
     bit clk;
 
@@ -38,16 +32,15 @@ module uart_top;
         .Irq(intf.Irq)
     );
 
-    // State taps for the coverage subscriber
     assign intf.RxCount     = DUT.RxCount;
     assign intf.Dlab        = DUT.Dlab;
     assign intf.ThrePending = DUT.ThrePending;
     assign intf.Ier         = DUT.Ier;
     assign intf.FifoEn      = DUT.FifoEn;
 
-    // Timing assertions (Verification/Peripherals/Uart/uart_sva.sv)
     bind uart_16550 uart_sva #(.OFF_W(OFF_W), .RX_DEPTH(RX_DEPTH)) UartSva (.*);
 
+    // Generates the clock.
     initial
     begin
         clk = 0;
@@ -57,6 +50,7 @@ module uart_top;
         end
     end
 
+    // Sets the interface handle and runs the UART test.
     initial
     begin
         uvm_config_db #(virtual uart_interface)::set(null, "", "INTF", intf);

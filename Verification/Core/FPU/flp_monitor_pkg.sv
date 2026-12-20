@@ -1,16 +1,4 @@
-// =============================================================================
-// flp_monitor_pkg.sv
-// -----------------------------------------------------------------------------
-// FPU monitor: pairs each operation with its result.
-//
-// The FPU is multi-cycle, so the operands (valid) and the result (rising edge
-// of done) are seen in different cycles. Operands are queued when valid is
-// seen; the oldest queued operation gets the outputs on each done edge and is
-// published. A reset item is published at once and clears the queue.
-//
-// Port, sampling item and vif come from tb_base_pkg::base_monitor; run_phase
-// is replaced by the decoupled valid/done pairing above.
-// =============================================================================
+// Used by flp_agent_pkg.
 package flp_monitor_pkg;
 
     import uvm_pkg::*;
@@ -18,22 +6,22 @@ package flp_monitor_pkg;
     import tb_base_pkg::*;
     import flp_item_pkg::*;
 
-    // =========================================================================
-    // flp_monitor: publish one item per completed FPU operation
-    // =========================================================================
+    // Used by flp_agent_pkg.
     class flp_monitor extends base_monitor #(flp_item, virtual flp_interface);
 
         `uvm_component_utils(flp_monitor)
 
+        // Constructs the flp_monitor component with its name and parent.
         function new (string name = "flp_monitor", uvm_component parent = null);
             super.new(name,parent);
         endfunction:new
 
         flp_item decoupled_item, decoupled_item_clone;
         flp_item monitor_queue[$];
-        bit done_prev;      // done is held high while the consumer stalls (hold)
-        int held_cycles;    // cycles done was high with hold before the result was taken
+        bit done_prev;
+        int held_cycles;
 
+        // Samples the interface every cycle, queues valid operations and publishes completed ones.
         virtual task run_phase (uvm_phase phase);
             forever
             begin:monitoring
@@ -58,7 +46,6 @@ package flp_monitor_pkg;
                     end
                     if(mon_item.done && mon_item.hold)
                         held_cycles++;
-                    // One completion per operation: the cycle the consumer takes the result (done and not hold)
                     if(vif.checkifdone(mon_item) && !done_prev)
                     begin
                         if(monitor_queue.size() == 0)

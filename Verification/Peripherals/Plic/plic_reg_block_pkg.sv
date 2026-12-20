@@ -1,23 +1,4 @@
-// =============================================================================
-// plic_reg_block_pkg.sv
-// -----------------------------------------------------------------------------
-// UVM RAL model of the PLIC register map (offsets from the device base). Accessed frontdoor through apb_reg_adapter_pkg; the stored
-// registers also carry a backdoor path into the DUT for uvm_reg_access_seq.
-//
-// Registers (32 bits, every bit outside the named field is a read-only 0 field):
-//   priority[id]  0x000004 + 4*(id-1)             field prio   [PRIO_W-1:0] RW
-//   pending       0x001000                        field bits   [31:1]       RO, volatile
-//   enable[c]     0x002000 + 0x80*c               field bits   [31:1]       RW
-//   threshold[c]  0x200000 + 0x1000*c             field value  [PRIO_W-1:0] RW
-//   claim[c]      0x200004 + 0x1000*c             field id     [31:0]       RW, volatile
-//
-// Excluded from the RAL built-in sequences (registers that are volatile by spec are excluded
-// from bit-bash and reset compare): pending (set by
-// the gateways) and claim/complete (a read has a side effect, a write is not a
-// stored value). They are also left out of uvm_reg_access_seq: that sequence
-// needs a backdoor path and claim/complete has no storage. Their frontdoor
-// behaviour is checked every cycle by the scoreboard.
-// =============================================================================
+// Used by plic_env_pkg.
 package plic_reg_block_pkg;
 
     import uvm_pkg::*;
@@ -25,22 +6,19 @@ package plic_reg_block_pkg;
     import shared_pkg::*;
     import plic_item_pkg::*;
 
-    // =========================================================================
-    // plic_reg: one 32-bit register with one named field and a backdoor slice
-    // =========================================================================
+    // Used by plic_reg_block in this package as its register type.
     class plic_reg extends uvm_reg;
 
         `uvm_object_utils(plic_reg)
 
         bit [PLIC_OFF_W-1:0] offset = '0;
 
+        // Creates the register with its name, a 32-bit width and no coverage.
         function new (string name = "plic_reg");
             super.new(name, 32, UVM_NO_COVERAGE);
         endfunction:new
 
-        // uvm_reg_access_seq writes through the backdoor; a deposit into the flops is a state change
-        // with no APB write, which the pin-level predictor and SVA cannot follow. The backdoor write
-        // is an APB write issued directly on the interface instead (same as the CLINT env).
+        // Deposits a backdoor write into the flops as a state change.
         virtual task backdoor_write (uvm_reg_item rw);
             virtual plic_interface vif;
             plic_item it = plic_item::type_id::create("bd_item");
@@ -57,7 +35,7 @@ package plic_reg_block_pkg;
             rw.status = UVM_IS_OK;
         endtask:backdoor_write
 
-        // The named field, the backdoor signal (if any) and the read-only zero rest of the word
+        // Adds a named field of the register with its backdoor signal.
         function void add_named (string fname, int lsb, int size, string access, bit volatile_f, string hdl);
             uvm_reg_field f = uvm_reg_field::type_id::create(fname);
             f.configure(this, size, lsb, access, volatile_f, 0, 1, 0, 0);
@@ -77,9 +55,7 @@ package plic_reg_block_pkg;
 
     endclass:plic_reg
 
-    // =========================================================================
-    // plic_reg_block: the PLIC register map
-    // =========================================================================
+    // Used by plic_env_pkg as the register model.
     class plic_reg_block extends uvm_reg_block;
 
         `uvm_object_utils(plic_reg_block)
@@ -90,11 +66,12 @@ package plic_reg_block_pkg;
         plic_reg threshold [2];
         plic_reg claim [2];
 
+        // Creates the register block with its name and no coverage.
         function new (string name = "plic_reg_block");
             super.new(name, UVM_NO_COVERAGE);
         endfunction:new
 
-        // Exclusions from the built-in sequences (see the header)
+        // Excludes a register from the built-in sequences.
         function void exclude (plic_reg r, bit access_too);
             uvm_resource_db #(bit)::set({"REG::", r.get_full_name()}, "NO_REG_HW_RESET_TEST", 1);
             uvm_resource_db #(bit)::set({"REG::", r.get_full_name()}, "NO_REG_BIT_BASH_TEST", 1);
@@ -102,6 +79,7 @@ package plic_reg_block_pkg;
                 uvm_resource_db #(bit)::set({"REG::", r.get_full_name()}, "NO_REG_ACCESS_TEST", 1);
         endfunction:exclude
 
+        // Creates a named register at the given offset and adds it to the default map.
         function plic_reg make (string name, bit [25:0] offset, string rights);
             plic_reg r = plic_reg::type_id::create(name);
             r.configure(this, null, "");
@@ -110,6 +88,7 @@ package plic_reg_block_pkg;
             return r;
         endfunction:make
 
+        // Builds the default map with the priority, enable, threshold and claim registers.
         virtual function void build ();
             configure(null, "");
             default_map = create_map("default_map", 0, 4, UVM_LITTLE_ENDIAN, 1);

@@ -1,10 +1,4 @@
-// =============================================================================
-// csr_driver_pkg.sv
-// -----------------------------------------------------------------------------
-// CSR file driver: applies each csr_item to the DUT through csr_interface.
-//
-// All behaviour is inherited from tb_base_pkg::base_driver.
-// =============================================================================
+// Used by csr_agent_pkg.
 package csr_driver_pkg;
 
     import uvm_pkg::*;
@@ -12,13 +6,12 @@ package csr_driver_pkg;
     import tb_base_pkg::*;
     import csr_item_pkg::*;
 
-    // =========================================================================
-    // csr_driver: drive CSR file stimulus through the virtual interface
-    // =========================================================================
+    // Used by csr_agent as the driver type.
     class csr_driver extends base_driver #(csr_item, virtual csr_interface);
 
         `uvm_component_utils(csr_driver)
 
+        // Constructs the CSR driver with the given name and parent.
         function new (string name = "csr_driver", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

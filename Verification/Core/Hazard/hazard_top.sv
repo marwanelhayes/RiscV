@@ -1,8 +1,4 @@
-// =============================================================================
-// hazard_top.sv
-// -----------------------------------------------------------------------------
-// Hazard unit top-level testbench module for UVM verification.
-// =============================================================================
+// Used by the simulator as the top-level testbench.
 module hazard_top;
 
     import uvm_pkg::*;
@@ -71,9 +67,9 @@ module hazard_top;
     .ForwardFloatingCE(intf.ForwardFloatingCE)
     );
 
-    // Timing assertions (Verification/Core/<unit>/<unit>_sva.sv)
     bind hazard_unit hazard_sva HazardSva (.*);
 
+    // Generates the clock.
     initial 
     begin
         clk = 0;
@@ -83,6 +79,7 @@ module hazard_top;
         end
     end
 
+    // Selects the test named by +UVM_TESTNAME and starts it.
     initial
     begin
         string test_name;

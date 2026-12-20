@@ -1,11 +1,4 @@
-// =============================================================================
-// plic_monitor_pkg.sv
-// -----------------------------------------------------------------------------
-// PLIC monitor: samples plic_interface every clock and publishes each cycle as
-// a plic_item.
-//
-// All behaviour is inherited from tb_base_pkg::base_monitor.
-// =============================================================================
+// Used by plic_agent_pkg.
 package plic_monitor_pkg;
 
     import uvm_pkg::*;
@@ -13,13 +6,12 @@ package plic_monitor_pkg;
     import tb_base_pkg::*;
     import plic_item_pkg::*;
 
-    // =========================================================================
-    // plic_monitor: sample the PLIC bus and publish a copy of each cycle
-    // =========================================================================
+    // Used by plic_agent_pkg as the monitor parameter of plic_agent.
     class plic_monitor extends base_monitor #(plic_item, virtual plic_interface);
 
         `uvm_component_utils(plic_monitor)
 
+        // Creates the monitor with its UVM name and parent.
         function new (string name = "plic_monitor", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

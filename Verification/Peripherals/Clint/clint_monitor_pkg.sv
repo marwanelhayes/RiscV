@@ -1,10 +1,4 @@
-// =============================================================================
-// clint_monitor_pkg.sv
-// -----------------------------------------------------------------------------
-// CLINT monitor: samples clint_interface every clock and publishes each clint_item.
-//
-// All behaviour is inherited from tb_base_pkg::base_monitor.
-// =============================================================================
+// Used by clint_agent_pkg.
 package clint_monitor_pkg;
 
     import uvm_pkg::*;
@@ -12,13 +6,12 @@ package clint_monitor_pkg;
     import tb_base_pkg::*;
     import clint_item_pkg::*;
 
-    // =========================================================================
-    // clint_monitor: sample the CLINT port and publish a copy of each item
-    // =========================================================================
+    // Used by clint_agent as the monitor.
     class clint_monitor extends base_monitor #(clint_item, virtual clint_interface);
 
         `uvm_component_utils(clint_monitor)
 
+        // Constructs the monitor component.
         function new (string name = "clint_monitor", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

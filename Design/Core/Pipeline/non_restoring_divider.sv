@@ -1,56 +1,39 @@
-// =============================================================================
-// non_restoring_divider.sv
-// -----------------------------------------------------------------------------
-// Iterative non-restoring divider for the integer DIV/DIVU/REM/REMU (+W) ops.
-//
-// Responsibilities:
-//   - Latch the operands on start (when idle), as magnitudes for a signed op
-//   - Retire two quotient bits per cycle: WIDTH/2 busy cycles, then done
-//   - Restore the remainder and apply the result signs on the outputs
-//   - Keep done and the result while hold is high (the consumer is stalled)
-//
-// Divide by zero (quotient all ones, remainder = dividend) and signed
-// overflow (quotient = dividend, remainder 0) fall out of the iteration.
-// =============================================================================
+// Instantiated in execute_stage as DIVIDER.
 module non_restoring_divider
 #(
     parameter int WIDTH = 32
 )
 (
-    // ─── Clock and reset ───────────────────────────────────────────────────────
     input  logic clk,
     input  logic rst,
 
-    // ─── Handshake ────────────────────────────────────────────────────────────
-    input  logic start,                    // Divide waiting in EX (taken when idle)
-    input  logic hold,                     // Consumer stalled: keep done and the result
-    output logic done,                     // Result valid until the consumer advances
+    input  logic start,
+    input  logic hold,
+    output logic done,
 
-    // ─── Operands ─────────────────────────────────────────────────────────────
-    input  logic sign,                     // Signed division
+    input  logic sign,
     input  logic [WIDTH-1:0] dividend,
     input  logic [WIDTH-1:0] divisor,
 
-    // ─── Results ──────────────────────────────────────────────────────────────
     output logic [WIDTH-1:0] quotient,
     output logic [WIDTH-1:0] remainder
 );
 
-    localparam int STEPS = WIDTH / 2;   // Cycles of two quotient bits each
+    localparam int STEPS = WIDTH / 2;
+    localparam int COUNT_W = $clog2(STEPS+1);
 
-    // ─── Internal registers – iteration state ─────────────────────────────────
-    logic signed [WIDTH:0] A;              // Partial remainder
-    logic [WIDTH-1:0] Q;                   // Dividend bits, then quotient bits
-    logic [WIDTH-1:0] M;                   // Divisor magnitude
-    logic [$clog2(STEPS+1)-1:0] Count;     // Busy cycles left
+    logic signed [WIDTH:0] A;
+    logic [WIDTH-1:0] Q;
+    logic [WIDTH-1:0] M;
+    logic [COUNT_W-1:0] Count;
     logic busy;
-    logic NegQ, NegR;                      // Negate quotient / remainder
+    logic NegQ, NegR;
 
-    // ─── Internal wires ───────────────────────────────────────────────────────
-    logic signed [WIDTH:0] ANext, R;
+    logic signed [WIDTH:0] ANext;
+    logic [WIDTH-1:0] R;
     logic [WIDTH-1:0] QNext;
 
-    // Two non-restoring steps
+    // Performs two non-restoring division steps per cycle.
     always_comb
     begin
         ANext = A;
@@ -65,6 +48,7 @@ module non_restoring_divider
         end
     end
 
+    // Registers the divider remainder, quotient, divisor, iteration count, busy and done flags.
     always_ff @(posedge clk or negedge rst)
     begin
         if(!rst)
@@ -92,7 +76,7 @@ module non_restoring_divider
         else if(done)
         begin
             if(!hold)
-                done <= 1'b0;              // Result consumed
+                done <= 1'b0;
         end
         else if(start)
         begin
@@ -107,26 +91,26 @@ module non_restoring_divider
                 M <= divisor;
             NegQ <= sign && (dividend[WIDTH-1] ^ divisor[WIDTH-1]) && (divisor != '0);
             NegR <= sign && dividend[WIDTH-1];
-            Count <= STEPS;
+            Count <= COUNT_W'(STEPS);
             busy <= 1'b1;
         end
     end
 
-    // ─── Results ──────────────────────────────────────────────────────────────
+    // Corrects the final remainder and applies the signs to the quotient and remainder.
     always_comb
     begin
         if(A[WIDTH])
-            R = A + {1'b0, M};                // Final restoration
+            R = WIDTH'(A + {1'b0, M});
         else
-            R = A;
+            R = WIDTH'(A);
         if(NegQ)
             quotient = -Q;
         else
             quotient = Q;
         if(NegR)
-            remainder = -R[WIDTH-1:0];
+            remainder = -R;
         else
-            remainder = R[WIDTH-1:0];
+            remainder = R;
     end
 
 endmodule

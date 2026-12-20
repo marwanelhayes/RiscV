@@ -1,14 +1,4 @@
-// =============================================================================
-// plic_subscriber_pkg.sv
-// -----------------------------------------------------------------------------
-// PLIC functional coverage of the stimulus: one covergroup sampled on every
-// monitored cycle while out of reset (APB access phase for the register
-// classes), plus one sample per high source line. The register class is
-// decoded here from the register map of the PLIC spec, not from the RTL.
-// Outcome coverage (what the model decided) lives in plic_predictor_pkg.
-//
-// See Verification/COVERAGE_README.md for the bins and their rationale.
-// =============================================================================
+// Used by plic_env_pkg.
 package plic_subscriber_pkg;
 
     import uvm_pkg::*;
@@ -25,9 +15,7 @@ package plic_subscriber_pkg;
         R_UNMAPPED_RD, R_UNMAPPED_WR
     } reg_class_t;
 
-    // =========================================================================
-    // plic_subscriber: stimulus coverage
-    // =========================================================================
+    // Used by plic_env_pkg as the subscriber parameter of plic_env.
     class plic_subscriber extends uvm_subscriber #(plic_item);
 
         `uvm_component_utils(plic_subscriber)
@@ -36,6 +24,7 @@ package plic_subscriber_pkg;
         reg_class_t cls;
         int         line_id;
 
+        // Classifies a register access by its offset and direction.
         function reg_class_t classify (bit [PLIC_OFF_W-1:0] a, bit wr);
             bit [PLIC_OFF_W-1:0] w = {a[PLIC_OFF_W-1:2], 2'b00};
             if (w >= 26'h4 && w <= 26'h7C)
@@ -57,13 +46,10 @@ package plic_subscriber_pkg;
             return wr ? R_UNMAPPED_WR : R_UNMAPPED_RD;
         endfunction:classify
 
-        // ── Functional coverage model ────────────────────────────────────────
         covergroup cvr_grp();
 
-            // Why: reset must be seen both ways; everything else is sampled out of reset
             Rst_cg: coverpoint sub_item.rst { bins in_reset = {0}; bins normal = {1}; }
 
-            // Why: every register of the map, read and write, and the gaps (read 0, write ignored)
             Reg_cg: coverpoint cls iff (sub_item.rst && sub_item.PSel && sub_item.PEnable)
             {
                 bins prio_wr = {R_PRIO_WR};       bins prio_rd = {R_PRIO_RD};
@@ -77,7 +63,6 @@ package plic_subscriber_pkg;
                 bins unmapped_rd = {R_UNMAPPED_RD}; bins unmapped_wr = {R_UNMAPPED_WR};
             }
 
-            // Why: first, last and an inner source, to catch an off-by-one in the priority address decode
             PrioSrc_cg: coverpoint sub_item.PAddr[6:2] iff (sub_item.rst && sub_item.PSel && sub_item.PEnable && (cls == R_PRIO_WR || cls == R_PRIO_RD))
             {
                 bins first = {1};
@@ -85,7 +70,6 @@ package plic_subscriber_pkg;
                 bins last  = {PLIC_SOURCES};
             }
 
-            // Why: every priority value (3 bits) and threshold value is written, including 0 (never) and the maximum
             PrioVal_cg: coverpoint sub_item.PWData[PLIC_PRIO_W-1:0] iff (sub_item.rst && sub_item.PSel && sub_item.PEnable && sub_item.PStrb[0] && (cls == R_PRIO_WR))
             {
                 bins val[] = {[0:2**PLIC_PRIO_W-1]};
@@ -95,7 +79,6 @@ package plic_subscriber_pkg;
                 bins val[] = {[0:2**PLIC_PRIO_W-1]};
             }
 
-            // Why: full-word and partial byte strobes on writes (APB4 PSTRB)
             Strb_cg: coverpoint sub_item.PStrb iff (sub_item.rst && sub_item.PSel && sub_item.PEnable && sub_item.PWrite)
             {
                 bins none    = {4'h0};
@@ -103,7 +86,6 @@ package plic_subscriber_pkg;
                 bins full    = {4'hF};
             }
 
-            // Why: complete data: 0, a valid source ID, or the top ID
             CompleteId_cg: coverpoint sub_item.PWData[4:0] iff (sub_item.rst && sub_item.PSel && sub_item.PEnable && (cls inside {R_COMPLETE_M, R_COMPLETE_S}))
             {
                 bins zero  = {0};
@@ -111,7 +93,6 @@ package plic_subscriber_pkg;
                 bins top   = {PLIC_SOURCES};
             }
 
-            // Why: no line, one line, several lines high
             Lines_cg: coverpoint $countones(sub_item.IrqSources) iff (sub_item.rst)
             {
                 bins none = {0};
@@ -119,7 +100,6 @@ package plic_subscriber_pkg;
                 bins many = {[2:PLIC_SOURCES]};
             }
 
-            // Why: APB phase: setup (PSel only), access, idle are all sampled
             Phase_cg: coverpoint {sub_item.PSel, sub_item.PEnable} iff (sub_item.rst)
             {
                 bins idle   = {2'b00};
@@ -129,17 +109,18 @@ package plic_subscriber_pkg;
 
         endgroup:cvr_grp
 
-        // Why: every source line is raised at least once (one bin per source)
         covergroup line_cg();
             Line_cg: coverpoint line_id { bins src[] = {[1:PLIC_SOURCES]}; }
         endgroup:line_cg
 
+        // Creates the subscriber with its UVM name and parent and its coverage groups.
         function new (string name = "plic_subscriber", uvm_component parent = null);
             super.new(name, parent);
             cvr_grp = new();
             line_cg = new();
         endfunction:new
 
+        // Classifies each PLIC item and samples the coverage groups.
         virtual function void write (T t);
             sub_item = t;
             cls = classify(t.PAddr, t.PWrite);

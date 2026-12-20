@@ -1,10 +1,4 @@
-// =============================================================================
-// decode_agent_pkg.sv
-// -----------------------------------------------------------------------------
-// Decode stage agent: driver and sequencer when active, monitor always.
-//
-// All behaviour is inherited from tb_base_pkg::base_agent.
-// =============================================================================
+// Used by decode_env_pkg.
 package decode_agent_pkg;
 
     import uvm_pkg::*;
@@ -15,13 +9,12 @@ package decode_agent_pkg;
     import decode_config_pkg::*;
     import decode_item_pkg::*;
 
-    // =========================================================================
-    // decode_agent: Decode stage driver, sequencer and monitor
-    // =========================================================================
+    // Used by decode_env_pkg.
     class decode_agent extends base_agent #(decode_item, decode_driver, decode_monitor, decode_config);
 
         `uvm_component_utils(decode_agent)
 
+        // Constructs the decode_agent component with its name and parent.
         function new (string name = "decode_agent", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new

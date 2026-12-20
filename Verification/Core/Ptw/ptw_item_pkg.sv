@@ -1,19 +1,4 @@
-// =============================================================================
-// ptw_item_pkg.sv
-// -----------------------------------------------------------------------------
-// PTW sequence item: one walk scenario (a page-table image for the instruction
-// side and one for the data side, which of them request, satp mode / ASID, PTE
-// read fault injection, response latency) plus the observed result of one
-// completed walk.
-//
-// Stimulus side index: [0] = instruction (ITLB), [1] = data (DTLB).
-// Each side has one PTE per table level (index = level, 0 = leaf table). The
-// level a walk is meant to end at (EndLvl) is chosen first: every level above
-// it is a pointer, the end level gets any kind, so every mode x level x outcome
-// is hit often. A PTE is built from a kind, so every structural rule of Priv
-// §12.3.2 and the §12.4.1 reserved/N/PBMT bits are hit. RV32 walks Sv32 only,
-// RV64 walks Sv39 / Sv48 / Sv57 with 64-bit PTEs. Page tables never collide.
-// =============================================================================
+// Used by ptw_agent_pkg and ptw_driver_pkg and ptw_interface and ptw_monitor_pkg and ptw_predictor_pkg and ptw_scoreboard_pkg and ptw_seq_pkg and ptw_subscriber_pkg.
 package ptw_item_pkg;
 
     import uvm_pkg::*;
@@ -25,7 +10,6 @@ package ptw_item_pkg;
 
     typedef enum {K_REFILL, K_PAGE, K_ACC} walk_kind_e;
 
-    // Why the walk ends, derived from the kinds the image was built from
     typedef enum {O_REFILL, O_INV, O_R0W1, O_PTR0, O_ADU, O_MIS, O_RES_N, O_RES_PBMT, O_RES_RSV, O_ACC} outcome_e;
 
     typedef logic [FINAL_DATA_WIDTH-1:0]                    pte_t;
@@ -34,9 +18,9 @@ package ptw_item_pkg;
     typedef pte_t                                           pte_mem_t [pte_idx_t];
     typedef bit                                             pa_set_t  [pa_t];
 
-    // One case of the coverage: {mode, outcome, level, side}; mode index 0..3 = Sv32, Sv39, Sv48, Sv57
     localparam int CASE_KEYS = 4 * 10 * 5 * 2;
 
+    // Checks that a case key names a legal combination of mode, side, level and outcome.
     function automatic bit case_ok (int unsigned key);
         int unsigned side = key % 2;
         int unsigned lvl  = (key / 2) % 5;
@@ -46,48 +30,48 @@ package ptw_item_pkg;
         if (side > 1)
             return 0;
         if ((FINAL_DATA_WIDTH == 32) != (mi == 0))
-            return 0;                                           // Sv32 only on RV32, Sv39/48/57 only on RV64
+            return 0;
         if (lvl >= levels)
             return 0;
         if (oc == O_MIS && lvl == 0)
-            return 0;                                           // a 4 KiB leaf cannot be misaligned
+            return 0;
         if (oc == O_PTR0 && lvl != 0)
-            return 0;                                           // pointer-at-level-0 is a level 0 event
+            return 0;
         if ((oc == O_RES_N || oc == O_RES_PBMT || oc == O_RES_RSV) && FINAL_DATA_WIDTH == 32)
-            return 0;                                           // no N/PBMT/reserved bits in a 32-bit PTE
+            return 0;
         return 1;
     endfunction: case_ok
 
+    // Used by ptw_agent_pkg and ptw_driver_pkg and ptw_interface and ptw_monitor_pkg and ptw_predictor_pkg and ptw_scoreboard_pkg and ptw_seq_pkg and ptw_subscriber_pkg.
     class ptw_item extends uvm_sequence_item;
 
         `uvm_object_utils(ptw_item)
 
+        // Constructs the ptw_item object and passes its name to the base class.
         function new (string name = "ptw_item");
             super.new(name);
         endfunction: new
 
         localparam int RV64 = (FINAL_DATA_WIDTH == 64) ? 1 : 0;
 
-        // ── Stimulus ─────────────────────────────────────────────────────────
         rand bit ReqI, ReqD;
         rand vm_mode_t SatpMode;
         rand logic [MMU_ASID_W-1:0] SatpAsid;
         rand logic [MMU_PPN_W-1:0] SatpPpn;
-        rand vm_mode_t LateMode;                // satp seen by the walker after the walk has started (single request only)
+        rand vm_mode_t LateMode;
         rand logic [MMU_ASID_W-1:0] LateAsid;
         rand logic [MMU_PPN_W-1:0] LatePpn;
         rand logic [FINAL_DATA_WIDTH-1:0] VAddr [2];
-        rand int unsigned EndLvl [2];           // level the walk is meant to end at
-        rand pte_kind_e K [2][5];               // PTE kind per level
-        rand logic [63:0] Rnd [2][5];           // random bits the PTEs are built from
-        rand bit Acc [2][5];                    // PTE read at this level fails PMA/PMP
-        rand int unsigned Lat;                  // maximum PTE read latency
-        rand int unsigned Hold;                 // cycles a walk fault is held before it is cleared
+        rand int unsigned EndLvl [2];
+        rand pte_kind_e K [2][5];
+        rand logic [63:0] Rnd [2][5];
+        rand bit Acc [2][5];
+        rand int unsigned Lat;
+        rand int unsigned Hold;
         logic [63:0] Pte [2][5];
 
-        // ── Observed result of one completed walk ────────────────────────────
-        bit Second;                             // second walk of an item with both sides requesting
-        bit Side;                               // walk served side: 0 instruction, 1 data
+        bit Second;
+        bit Side;
         walk_kind_e Kind;
         logic [MMU_VPN_W-1:0] RefillVPN;
         logic [MMU_PPN_W-1:0] RefillPPN;
@@ -95,7 +79,6 @@ package ptw_item_pkg;
         logic [6:0] RefillFlags;
         logic [MMU_ASID_W-1:0] RefillAsid;
 
-        // ── Derived from the stimulus by derive() for the served side ────────
         outcome_e Outcome;
         int unsigned OutLvl;
 
@@ -161,19 +144,20 @@ package ptw_item_pkg;
             Hold inside {[0:3]};
         }
 
+        // Returns true when the PTE kind is a pointer.
         function bit is_ptr (pte_kind_e k);
             return (k == PK_PTR) || (k == PK_PTR_ADU);
         endfunction: is_ptr
 
-        // Mask of the low PPN bits that a leaf at this level must keep zero
+        // Returns the mask of PPN bits that must stay zero for a leaf at level l.
         function logic [63:0] super_mask (int l);
             return (64'd1 << (l * MMU_IDX_W)) - 64'd1;
         endfunction: super_mask
 
+        // Builds a PTE of kind k from the random bits, forcing the bits that kind requires.
         function logic [63:0] make_pte (pte_kind_e k, logic [63:0] r, int l);
             logic [63:0] p = r;
             bit leaf = (k == PK_LEAF) || (k == PK_LEAF_MIS) || (k == PK_RES_N) || (k == PK_RES_PBMT) || (k == PK_RES_RSV);
-            // N, PBMT and reserved bits (bit 63:54) are zero unless the kind sets them
             p[63:MMU_PPN_W+10] = '0;
             if (leaf)
             begin
@@ -226,14 +210,13 @@ package ptw_item_pkg;
             return p;
         endfunction: make_pte
 
-        // VPN[l] of the address of side s
+        // Returns the VPN field for level l of the address of side s.
         function logic [MMU_IDX_W-1:0] vpn_seg (int s, int l);
             logic [MMU_VPN_W-1:0] vpn = VAddr[s][MMU_VPN_W+11:12];
             return MMU_IDX_W'(vpn >> (l * MMU_IDX_W));
         endfunction: vpn_seg
 
-        // The side's tables must not alias one another or the root: the walks start at the same
-        // root, so the top-level index differs, and every pointer gets a table of its own.
+        // Keeps the two sides' tables and root from aliasing after randomization.
         function void post_randomize ();
             int levels = vm_levels(SatpMode);
             int bits   = vm_va_bits(SatpMode);
@@ -242,7 +225,6 @@ package ptw_item_pkg;
 
             if (vpn_seg(0, levels - 1) == vpn_seg(1, levels - 1))
                 VAddr[1][bits - MMU_IDX_W] = !VAddr[1][bits - MMU_IDX_W];
-            // Canonical addresses: bits above the mode's VA width copy its top bit (Priv §12.4)
             for (int s = 0; s < 2; s++)
             begin
                 for (int i = bits; i < FINAL_DATA_WIDTH; i++)
@@ -271,11 +253,12 @@ package ptw_item_pkg;
             end
         endfunction: post_randomize
 
+        // Returns true when side s has a request.
         function bit requested (int s);
             return (s == 0) ? ReqI : ReqD;
         endfunction: requested
 
-        // Memory image (PTE index -> PTE) and PTE byte addresses whose read faults
+        // Builds the memory image of the requested walks as PTE and fault maps.
         function void fill_image (ref pte_mem_t mem, ref pa_set_t fault);
             pa_t addr;
             logic [MMU_PPN_W-1:0] base;
@@ -300,7 +283,7 @@ package ptw_item_pkg;
             end
         endfunction: fill_image
 
-        // Outcome and level the walk of side s ends at, from the kinds the image was built from
+        // Derives the outcome and end level of the walk on the item side from the PTE kinds.
         function void derive ();
             int s = Side;
             Outcome = O_REFILL;
@@ -313,6 +296,7 @@ package ptw_item_pkg;
                     Outcome = O_ACC;
                     return;
                 end
+                // Maps the PTE kind at each level to the walk outcome.
                 case (K[s][l])
                     PK_INVALID:  Outcome = O_INV;
                     PK_R0W1:     Outcome = O_R0W1;
@@ -334,18 +318,20 @@ package ptw_item_pkg;
             end
         endfunction: derive
 
+        // Returns the case key that identifies the mode, outcome, level and side of the walk.
         function int unsigned case_key ();
             int unsigned mi = (SatpMode == Sv32) ? 0 : (SatpMode == Sv39) ? 1 : (SatpMode == Sv48) ? 2 : 3;
             return (((mi * 10 + int'(Outcome)) * 5 + OutLvl) * 2) + int'(Side);
         endfunction: case_key
 
+        // Formats the item fields as text.
         virtual function string convert2str();
             return $sformatf("ReqI=%0d ReqD=%0d Mode=%s Asid=%0h Satp=%0h VAI=%0h VAD=%0h EndLvl=%0d/%0d Lat=%0d Hold=%0d | Second=%0d Side=%0d Kind=%s VPN=%0h PPN=%0h Level=%0d Flags=%0h RAsid=%0h",
                 ReqI, ReqD, SatpMode.name(), SatpAsid, SatpPpn, VAddr[0], VAddr[1], EndLvl[0], EndLvl[1], Lat, Hold,
                 Second, Side, Kind.name(), RefillVPN, RefillPPN, RefillLevel, RefillFlags, RefillAsid);
         endfunction: convert2str
 
-        // The completed walk: served side, outcome and, for a refill, the entry
+        // Compares the item fields with another item and returns true when they match.
         virtual function bit do_compare(uvm_object rhs, uvm_comparer comparer);
             ptw_item other;
             bit ok;
@@ -368,6 +354,7 @@ package ptw_item_pkg;
             return ok;
         endfunction:do_compare
 
+        // Copies all item fields from another item.
         virtual function void do_copy (uvm_object rhs);
             ptw_item other;
 

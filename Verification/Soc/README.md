@@ -7,9 +7,38 @@ QEMU-virt map, lock-stepped against the ISS and Spike.
   UART TX writer (`uart.log` in the sim directory), UART RX injection from `+UART_RX=<file>`, `commit_checker`
   bound with `MAP = VIRT_MAP` and the MMIO feed, `AXI_Assertions` on the core port and every decoder target port,
   `APB_Assertions` on every device port, `axi_arbiter_sva`.
+- `rcc_sva.sv`, `rcc_top.sv`: SVA bench of `Design/Soc/rcc.sv` (no UVM env, `rcc_top` in `Scripts/regress.sh`): four RCCs
+  (`PCLK_DIV` = 1, 2, 3, 8) under random reset pulses off the clock edges; asserts and covers on the reset release latency,
+  `PClk` period and duty; a cover with no hit is a UVM error.
 - `soc_interface.sv`, `soc_test_pkg.sv`: reset, end of test, `.expect` compare.
 - `tests/`: `<name>.S` (+ optional `<name>.expect`, `<name>.rx`), `soc_test.h`, `link_soc.ld`.
 - Build: `python3 Program/build_tests.py --xlen <32|64> --soc [DIR] --out <dir>`; run: `Scripts/regress.sh -S`.
+
+## System runs (boot_soc.sh)
+
+`Scripts/boot_soc.sh <questa|verilator> <image.bin> [--xlen 32] [--rx FILE] [--done STR] [--expect FILE]... [--cosim]
+[--max-cycles N] [--out DIR] [--seed N]` runs a raw image loaded at 0x8000_0000 (OpenSBI + kernel, a test payload) on
+the whole SoC: `build_tests.py --image` writes `DIR/prog` (`binary1.txt`, `program_info.txt`, `image.hex`), the simulator
+runs with the plusargs below, `Program/check_expect.py` matches `DIR/uart.log` against the `--expect` files, and the last
+line is `BOOT_SOC PASS|FAIL <mode> cycles=<n> minstret=<n> wall=<s>s` (exit 0 only on PASS). All plusargs are off by
+default: without `+IMAGE` the bench behaves as for the directed suite.
+
+| Plusarg | Meaning |
+|---|---|
+| `+IMAGE=<file>` | system run; `<file>` = one XLEN-bit little-endian word per line ($readmemh), word 0 at 0x8000_0000, up to 64 MiB |
+| `+UART_LOG=<file>` | TX bytes (default `uart.log`), flushed at every newline |
+| `+UART_RX=<file>` | with `+IMAGE`: the file's bytes raw, one per `+UART_RX_GAP` clocks (default 20000), starting once TX has printed `+UART_RX_AFTER` (default `# `). Without `+IMAGE`: the directed-test `<delay> <hex byte>` format above |
+| `+UART_DONE=<str>` | the run ends as a PASS candidate when TX ends with `<str>` (no finisher write is then required of the ISS) |
+| `+MAX_CYCLES=<n>` | timeout in clocks after reset release (default 500000): a FAIL |
+| `+NO_COSIM` | `commit_checker` off (no ISS, no Spike, no check); without it the lock-step runs as in the directed suite (Spike with `+SPIKE` and `-sv_lib`) |
+
+Heartbeat every 2^24 clocks: `[hb] cycle <n> minstret <n> pc <hex> priv <n>` (`Minstret`, `PCM`, `PrivMode` of the core).
+The run ends on the finisher write (PASS iff `SimPass`), on `+UART_DONE` (PASS) or on `+MAX_CYCLES` (FAIL) and prints
+`SOC RESULT PASS|FAIL reason=<finisher|uart_done|max_cycles> cycles=<n> minstret=<n>`; PASS also needs 0 UVM errors.
+
+Memory: with `+IMAGE`, `axi_sparse_ram` holds the whole DRAM (64 MiB) as one dense array of bus words filled by
+`$readmemh`; the sparse byte tree (one node per byte) is used only outside that window and by the directed tests. The ISS
+loads `binary1.txt` keeping only nonzero bytes. The ISS, Spike and the DRAM model all see the same image.
 
 ## Test contract
 
