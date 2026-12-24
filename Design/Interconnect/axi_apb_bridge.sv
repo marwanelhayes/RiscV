@@ -198,7 +198,7 @@ module axi_apb_bridge
         if (TakeRd)
         begin
             AccUseHi = WIDE && (MARSize == AXI_SIZE'(3) || ARWordSel);
-            AccUseLo = !WIDE || (MARSize == AXI_SIZE'(3) || !ARWordSel);
+            AccUseLo = !WIDE || !ARWordSel;
         end
         else
         begin

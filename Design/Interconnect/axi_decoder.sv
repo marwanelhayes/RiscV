@@ -181,13 +181,13 @@ module axi_decoder
     logic    WrSelOk;
     logic    RdBusy;
     logic    WrBusy;
-    logic    ErrWDone;
+    logic    WDone;
     logic [7:0] ErrRCnt;
     logic    ArHs;
     logic    AwHs;
     logic    RHs;
     logic    BHs;
-    logic    ErrWHs;
+    logic    WLastHs;
 
     logic [NTGT-1:0]                 ArValidT;
     logic [NTGT-1:0]                 AwValidT;
@@ -304,7 +304,7 @@ module axi_decoder
             WrSel = WrTgt;
         else
             WrSel = AwSel;
-        WrSelOk = WrBusy || MAWValid;
+        WrSelOk = (WrBusy || MAWValid) && !WDone;
     end
 
     // Routes the read address to the selected target or accepts it for the error responder.
@@ -385,7 +385,7 @@ module axi_decoder
         if (WrSelOk)
         begin
             if (WrSel == TgtErr)
-                MWReady = !ErrWDone;
+                MWReady = 1'b1;
             for (int t = 0; t < NTGT; t++)
             begin
                 if (WrSel == target_t'(3'(t)))
@@ -408,7 +408,7 @@ module axi_decoder
             if (WrTgt == TgtErr)
             begin
                 MBResp  = AXI_DECERR;
-                MBValid = ErrWDone;
+                MBValid = WDone;
             end
             for (int t = 0; t < NTGT; t++)
             begin
@@ -429,17 +429,17 @@ module axi_decoder
         AwHs   = MAWValid && MAWReady;
         RHs    = MRRValid && MRReady;
         BHs    = MBValid && MBReady;
-        ErrWHs = MWValid && MWReady && (WrSel == TgtErr);
+        WLastHs = MWValid && MWReady && MWLast;
     end
 
-    // Registers the read and write busy flags and the error write done flag.
+    // Registers the read and write busy flags and the write data done flag.
     always_ff @(posedge clk or negedge rst)
     begin
         if (!rst)
         begin
-            RdBusy   <= 1'b0;
-            WrBusy   <= 1'b0;
-            ErrWDone <= 1'b0;
+            RdBusy <= 1'b0;
+            WrBusy <= 1'b0;
+            WDone  <= 1'b0;
         end
         else
         begin
@@ -453,10 +453,10 @@ module axi_decoder
             else if (BHs)
                 WrBusy <= 1'b0;
 
-            if (ErrWHs && MWLast)
-                ErrWDone <= 1'b1;
+            if (WLastHs)
+                WDone <= 1'b1;
             else if (BHs)
-                ErrWDone <= 1'b0;
+                WDone <= 1'b0;
         end
     end
 

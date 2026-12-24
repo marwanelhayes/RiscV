@@ -55,6 +55,7 @@ module riscv_soc
     output logic [7:0]               DramAWLen,
     output logic [AXI_SIZE-1:0]     DramAWSize,
     output axi_burst_t               DramAWBurst,
+    output logic [2:0]               DramAWProt,
     output logic                     DramAWValid,
     input  logic                     DramAWReady,
     output logic [DATA_WIDTH-1:0]    DramWData,
@@ -69,6 +70,7 @@ module riscv_soc
     output logic [7:0]               DramARLen,
     output logic [AXI_SIZE-1:0]     DramARSize,
     output axi_burst_t               DramARBurst,
+    output logic [2:0]               DramARProt,
     output logic                     DramARValid,
     input  logic                     DramARReady,
     output logic                     DramRReady,
@@ -681,6 +683,13 @@ module riscv_soc
             SExtIrqMeta <= SExtIrqP;
             SExtIrq     <= SExtIrqMeta;
         end
+    end
+
+    // Marks every DRAM access as an unprivileged, secure data access.
+    always_comb
+    begin
+        DramAWProt = 3'b000;
+        DramARProt = 3'b000;
     end
 
     logic unused_bits;

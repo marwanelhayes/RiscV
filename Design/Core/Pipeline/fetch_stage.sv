@@ -105,6 +105,10 @@ module fetch_stage
     logic [DATA_WIDTH-1:0] CacheWordF;
     logic [INSTR_W-1:0] InstructionF;
     logic CacheHitRawF;
+    logic CacheBusErrF;
+    logic FetchHoldF;
+    logic BusErrHeldF;
+    logic BusErrF;
     logic FetchReadF;
     logic PcUpperF;
     logic BufValidF;
@@ -227,14 +231,28 @@ module fetch_stage
         .Writable(FetchPmaWritable),
         .AmoOk(FetchPmaAmoOk)
     );
-    // Derives the fetch page-fault and access-fault exception from the ITLB, PMP and PMA results.
+    // Derives the fetch page-fault and access-fault exception from the ITLB, PMP, PMA and cache refill results.
     always_comb
     begin
         unused_fetch_pma = ^{FetchPmaExists, FetchPmaCacheable, FetchPmaWritable, FetchPmaAmoOk};
         FetchPageF = (TranslateF && ITLBVAFault) || (TranslateF && ITLBHit && ITLBPageFault) || (FaultI && !FaultAccI);
-        FetchExcF  = FetchPageF ||
+        BusErrF    = CacheBusErrF || BusErrHeldF;
+        FetchExcF  = FetchPageF || BusErrF ||
                      (FaultI && FaultAccI) ||
                      ((!TranslateF || ITLBHit) && (!FetchPmpAllow || !FetchPmaExecutable));
+    end
+
+    // Holds a refill bus error of the fetched instruction until the fetch advances.
+    always_ff @(posedge clk or negedge rst)
+    begin
+        if (!rst)
+        begin
+            BusErrHeldF <= 1'b0;
+        end
+        else
+        begin
+            BusErrHeldF <= BusErrF && StallD && !FlushD;
+        end
     end
 
     // Assembles the 16-bit or 32-bit instruction, its compressed expansion and the next sequential PC.
@@ -244,6 +262,7 @@ module fetch_stage
         CompressedF = !HiFetchF && FetchReadF && CacheHitRawF && (OpF != 2'b11);
         SplitF      = PcUpperF && !HiFetchF && FetchReadF && CacheHitRawF && (OpF == 2'b11);
         CacheHitF   = CacheHitRawF && !SplitF;
+        FetchHoldF  = FetchReadF && CacheHitF && StallD && !FlushD;
         BufFillF    = FetchReadF && CacheHitRawF && (!StallD || SplitF);
         if (HiFetchF)
         begin
@@ -317,6 +336,8 @@ module fetch_stage
         .CPUInvalidateDone(CPUInvalidateDone),
         .CPUReadData(CacheWordF),
         .CacheHit(CacheHitRawF),
+        .CPUHold(FetchHoldF),
+        .CPUBusError(CacheBusErrF),
         .MAWAddr(MAWAddr),
         .MAWLen(MAWLen),
         .MAWSize(MAWSize),

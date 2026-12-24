@@ -31,7 +31,7 @@ module uart_16550
     localparam int                CNT_W     = $clog2(RX_DEPTH) + 1;
     localparam logic [CNT_W-1:0]  FULL      = CNT_W'(RX_DEPTH);
 
-    localparam logic [7:0]        MSR_VALUE = 8'hB0;
+    localparam logic [3:0]        MSR_LINES = 4'hB;
 
     // Ties the APB ready high and the slave error low.
     always_comb
@@ -43,7 +43,9 @@ module uart_16550
     logic [3:0]         Ier;
     logic               FifoEn;
     logic [7:0]         Lcr;
-    logic [7:0]         Mcr;
+    logic [5:0]         Mcr;
+    logic [3:0]         MsrLast;
+    logic [3:0]         MsrDelta;
     logic [7:0]         Scr;
     logic [7:0]         Dll;
     logic [7:0]         Dlm;
@@ -52,18 +54,25 @@ module uart_16550
     logic [PTR_W-1:0]   RdPtr;
     logic [PTR_W-1:0]   WrPtr;
     logic [7:0]         RxMem [RX_DEPTH];
+    logic               Oe;
 
     logic Dlab;
     logic IerErbfi;
     logic IerEtbei;
+    logic IerElsi;
+    logic IerEdssi;
+    logic Loop;
     logic Dr;
 
-    // Decodes the divisor latch access bit, the interrupt enables and the data-ready flag from the registers.
+    // Decodes the divisor latch access bit, the interrupt enables, the loopback bit and the data-ready flag from the registers.
     always_comb
     begin
         Dlab     = Lcr[7];
         IerErbfi = Ier[0];
         IerEtbei = Ier[1];
+        IerElsi  = Ier[2];
+        IerEdssi = Ier[3];
+        Loop     = Mcr[4];
         Dr       = (RxCount != '0);
     end
 
@@ -116,29 +125,50 @@ module uart_16550
     logic [7:0] Msr;
     logic       RxIntr;
     logic       ThreIntr;
+    logic       RlsIntr;
+    logic       MsIntr;
+    logic [3:0] MsrLines;
+    logic [3:0] MsrChange;
+
+    // Selects the modem status lines, looped from the modem control outputs in loopback, and finds their changes.
+    always_comb
+    begin
+        if (Loop)
+            MsrLines = {Mcr[3], Mcr[2], Mcr[0], Mcr[1]};
+        else
+            MsrLines = MSR_LINES;
+        MsrChange    = MsrLines ^ MsrLast;
+        MsrChange[2] = MsrLast[2] && !MsrLines[2];
+    end
 
     logic [3:0] IirId;
 
-    // Derives the receive and transmit interrupts, the interrupt identification, the line status and the modem status.
+    // Derives the line status, receive, transmit and modem status interrupts, the interrupt identification, the line status and the modem status.
     always_comb
     begin
         RxIntr   = IerErbfi && Dr;
         ThreIntr = IerEtbei && ThrePending;
-        Irq      = RxIntr || ThreIntr;
+        RlsIntr  = IerElsi && Oe;
+        MsIntr   = IerEdssi && (MsrDelta != '0);
+        Irq      = RlsIntr || RxIntr || ThreIntr || MsIntr;
 
         if (Dr)
             RbrData = RxMem[RdPtr];
         else
             RbrData = 8'h00;
-        if (RxIntr)
+        if (RlsIntr)
+            IirId = 4'h6;
+        else if (RxIntr)
             IirId = 4'h4;
         else if (ThreIntr)
             IirId = 4'h2;
+        else if (MsIntr)
+            IirId = 4'h0;
         else
             IirId = 4'h1;
         Iir = {FifoEn, FifoEn, 2'b00, IirId};
-        Lsr = {1'b0, 1'b1, 1'b1, 4'b0000, Dr};
-        Msr = MSR_VALUE;
+        Lsr = {1'b0, 1'b1, 1'b1, 3'b000, Oe, Dr};
+        Msr = {MsrLines, MsrDelta};
     end
 
     logic [7:0][7:0] RegRd;
@@ -158,7 +188,7 @@ module uart_16550
         end
         RegRd[2] = Iir;
         RegRd[3] = Lcr;
-        RegRd[4] = Mcr;
+        RegRd[4] = {2'b00, Mcr};
         RegRd[5] = Lsr;
         RegRd[6] = Msr;
         RegRd[7] = Scr;
@@ -172,22 +202,54 @@ module uart_16550
         end
     end
 
-    logic RdAccess;
-    logic RxPop;
-    logic RxPush;
-    logic ThrWrite;
-    logic IerWrite;
-    logic ClrThre;
+    logic             RdAccess;
+    logic             RxPop;
+    logic             RxClear;
+    logic             InValid;
+    logic [7:0]       InByte;
+    logic [CNT_W-1:0] Limit;
+    logic             RxFull;
+    logic             RxPush;
+    logic             RxOverrun;
+    logic             LsrRead;
+    logic             MsrRead;
+    logic             ThrWrite;
+    logic             IerWrite;
+    logic             ClrThre;
 
-    // Decodes the read and write accesses into receive pop, receive push, transmit write and interrupt enable write strobes.
+    // Decodes the read and write accesses into pop, clear, status read, transmit write, interrupt enable write and interrupt clear strobes.
     always_comb
     begin
         RdAccess = Access && !PWrite && InWin;
         RxPop    = RdAccess && (RegSel == 3'd0) && !Dlab && Dr;
-        RxPush   = RxValid && (RxCount != FULL);
+        RxClear  = WrEn[2] && ((NewFifoEn != FifoEn) || (NewFifoEn && WrByte[2][1]));
+        LsrRead  = RdAccess && (RegSel == 3'd5);
+        MsrRead  = RdAccess && (RegSel == 3'd6);
         ThrWrite = WrEn[0] && !Dlab;
         IerWrite = WrEn[1] && !Dlab;
-        ClrThre  = RdAccess && (RegSel == 3'd2) && !RxIntr && ThreIntr;
+        ClrThre  = RdAccess && (RegSel == 3'd2) && !RlsIntr && !RxIntr && ThreIntr;
+    end
+
+    // Takes the received byte from the line or, in loopback, from the transmit write, and decides push and overrun.
+    always_comb
+    begin
+        if (Loop)
+        begin
+            InValid = ThrWrite;
+            InByte  = WrByte[0];
+        end
+        else
+        begin
+            InValid = RxValid;
+            InByte  = RxByte;
+        end
+        if (FifoEn)
+            Limit = FULL;
+        else
+            Limit = CNT_W'(1);
+        RxFull    = (RxCount == Limit);
+        RxPush    = InValid && (!RxFull || RxPop || RxClear);
+        RxOverrun = InValid && RxFull && !RxPop && !RxClear;
     end
 
     // Returns the receive FIFO pointer incremented with wrap at RX_DEPTH.
@@ -198,7 +260,7 @@ module uart_16550
             return Ptr + 1'b1;
     endfunction
 
-    // Registers the control state: divisor, line control, interrupt enables, FIFO pointers, counts and the transmit flags.
+    // Registers the control state: divisor, line control, interrupt enables, FIFO pointers, counts, the overrun flag and the transmit flags.
     always_ff @(posedge clk or negedge rst)
     begin
         if (!rst)
@@ -207,18 +269,30 @@ module uart_16550
             FifoEn      <= 1'b0;
             Lcr         <= '0;
             Mcr         <= '0;
+            MsrLast     <= MSR_LINES;
+            MsrDelta    <= '0;
             Scr         <= '0;
             Dll         <= '0;
             Dlm         <= '0;
             ThrePending <= 1'b0;
             TxValid     <= 1'b0;
             RxCount     <= '0;
+            Oe          <= 1'b0;
             RdPtr       <= '0;
             WrPtr       <= '0;
         end
         else
         begin
-            TxValid <= ThrWrite;
+            TxValid <= ThrWrite && !Loop;
+            MsrLast <= MsrLines;
+            if (MsrRead)
+            begin
+                MsrDelta <= MsrChange;
+            end
+            else
+            begin
+                MsrDelta <= MsrDelta | MsrChange;
+            end
             if (IerWrite)
             begin
                 Ier <= NewIer;
@@ -241,7 +315,7 @@ module uart_16550
             end
             if (WrEn[4])
             begin
-                Mcr <= WrByte[0];
+                Mcr <= WrByte[0][5:0];
             end
             if (WrEn[7])
             begin
@@ -255,7 +329,19 @@ module uart_16550
             begin
                 ThrePending <= 1'b0;
             end
-            if (RxPush && !RxPop)
+            if (RxOverrun)
+            begin
+                Oe <= 1'b1;
+            end
+            else if (LsrRead)
+            begin
+                Oe <= 1'b0;
+            end
+            if (RxClear)
+            begin
+                RxCount <= CNT_W'(RxPush);
+            end
+            else if (RxPush && !RxPop)
             begin
                 RxCount <= RxCount + 1'b1;
             end
@@ -267,19 +353,27 @@ module uart_16550
             begin
                 WrPtr <= next_ptr(WrPtr);
             end
-            if (RxPop)
+            if (RxClear)
+            begin
+                RdPtr <= WrPtr;
+            end
+            else if (RxPop)
             begin
                 RdPtr <= next_ptr(RdPtr);
             end
         end
     end
 
-    // Writes a received byte into the receive FIFO memory without reset, read only behind RxCount.
+    // Writes a received byte into the receive memory, over the unread byte on a single-register overrun; no reset, read only behind RxCount.
     always_ff @(posedge clk)
     begin
         if (RxPush)
         begin
-            RxMem[WrPtr] <= RxByte;
+            RxMem[WrPtr] <= InByte;
+        end
+        else if (RxOverrun && !FifoEn)
+        begin
+            RxMem[RdPtr] <= InByte;
         end
     end
 
@@ -297,7 +391,7 @@ module uart_16550
     // Consumes the write bytes that the register file ignores.
     always_comb
     begin
-        unused_bits = ^{WrEn[6:5], WrByte[2][7:1]};
+        unused_bits = ^{WrEn[6:5], WrByte[2][7:2]};
     end
 
 endmodule

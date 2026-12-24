@@ -23,6 +23,8 @@ module cache
     input  logic                  CPUReadEn,
     output logic [DATA_WIDTH-1:0] CPUReadData,
     output logic                  CacheHit,
+    input  logic                  CPUHold,
+    output logic                  CPUBusError,
 
     input  logic                  CPUFlushAll,
     input  logic                  CPUInvalidateAll,
@@ -131,6 +133,8 @@ module cache
     logic read_through_hit;
     logic refill_error_reg;
     logic refill_error;
+    logic beat_error;
+    logic bus_error;
 
     logic flush_pending, flush_requested, invalidate_pending, invalidate_requested;
     logic maintenance_active;
@@ -529,7 +533,21 @@ module cache
             rt_data_reg <= MRRData;
     end
 
-    // Registers the AXI master channels, the beat counter and the refill status.
+    // Flags a refill beat with an error response and reports a bus error when the requested word fails, or when the line of a pending store fails.
+    always_comb
+    begin
+        beat_error = (state == AXI_RD_DATA) && MRRValid && MRReady && (MRRResp != AXI_OKAY);
+        if(pending_write)
+        begin
+            bus_error = (state == AXI_RD_DATA) && MRRValid && MRReady && MRRLast && (beat_error || refill_error_reg);
+        end
+        else
+        begin
+            bus_error = beat_error && (counter_reg == CpuWordOffset_reg);
+        end
+    end
+
+    // Registers the AXI master channels, the beat counter and the refill status, and keeps a read-through word while the CPU holds it.
     always_ff @(posedge clk or negedge rst)
     begin
         if(!rst)
@@ -553,6 +571,7 @@ module cache
             counter_reg <= '0;
             read_through_hit_reg <= 1'b0;
             refill_error_reg <= 1'b0;
+            CPUBusError <= 1'b0;
         end
         else
         begin
@@ -573,8 +592,9 @@ module cache
             MARValid <= MARValid_next;
             MRReady <= 1'b1;
             counter_reg <= counter;
-            read_through_hit_reg <= read_through_hit;
+            read_through_hit_reg <= read_through_hit || (read_through_hit_reg && CPUHold);
             refill_error_reg <= refill_error;
+            CPUBusError <= bus_error;
         end
     end
 
@@ -771,6 +791,8 @@ module cache
                         end:set_associative_read
                     end
                 endcase
+                if(beat_error)
+                    valid[CpuIdx_reg][fill_way] = 1'b0;
             end
         end:gen_read_only_cache
 
@@ -1215,6 +1237,8 @@ module cache
                         end:set_associative_read_loop
                     end
                 endcase
+                if(beat_error)
+                    valid[CpuIdx_reg][fill_way] = 1'b0;
                 if(flush_advance && flush_last)
                     next_state = AXI_IDLE;
             end

@@ -1,4 +1,4 @@
-// Instantiated in flp_fma as SumLzc and in flp_div as InputALZC and InputBLZC.
+// Instantiated in flp_fma as SumLzc.
 module lzc_wr #(
     parameter int WIDTH = 24
 )(

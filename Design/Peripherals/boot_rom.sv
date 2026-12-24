@@ -54,6 +54,8 @@ module boot_rom
     logic [AXI_SIZE-1:0]     RSize;
     axi_burst_t              RBurst;
     logic [ROM_LOG2-1:0] RAddrNext;
+    logic [ROM_LOG2-1:0] RAddrStep;
+    logic [ROM_LOG2-1:0] WrapMask;
     logic [WORD_IDX_W-1:0]   RWordIdx;
     logic [1:0]              RByteOff;
     logic [WORD_IDX_W-1:0]   BeatWord;
@@ -77,10 +79,14 @@ module boot_rom
         RWordIdx = RAddr[ROM_LOG2-1:2];
         RByteOff = RAddr[1:0];
         BeatWord = RWordIdx & ~WORD_IDX_W'(WORDS_PER_BEAT - 1);
+        RAddrStep = RAddr + (ROM_LOG2'(1) << RSize);
+        WrapMask = (ROM_LOG2'(RLen) << RSize) | ((ROM_LOG2'(1) << RSize) - ROM_LOG2'(1));
         if (RBurst == FIXED)
             RAddrNext = RAddr;
+        else if (RBurst == WRAP)
+            RAddrNext = (RAddr & ~WrapMask) | (RAddrStep & WrapMask);
         else
-            RAddrNext = RAddr + (ROM_LOG2'(1) << RSize);
+            RAddrNext = RAddrStep;
     end
 
     // Reads each word of the data beat from the program.

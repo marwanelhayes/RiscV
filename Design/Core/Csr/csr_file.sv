@@ -73,7 +73,6 @@ module csr_file
                                                  | (DATA_WIDTH'(1) << `MISA_F)
                                                  | (DATA_WIDTH'(1) << `MISA_S)
                                                  | (DATA_WIDTH'(1) << `MISA_U);
-    localparam logic [DATA_WIDTH-1:0] MVENDORID_VALUE = DATA_WIDTH'(32'h48_41_4E_4F);
     localparam logic [DATA_WIDTH-1:0] SSTATUS_MASK = DATA_WIDTH'(IS_RV64 ? 64'h8000_0002_000C_6122
                                                                         : 64'h0000_0000_800C_6122);
 
@@ -360,10 +359,11 @@ module csr_file
             tdata2,
             tdata3,
             tinfo:      CsrOut = '0;
-            mvendorid:  CsrOut = MVENDORID_VALUE;
+            mvendorid,
             marchid,
             mimpid,
-            mhartid:    CsrOut = '0;
+            mhartid,
+            mconfigptr: CsrOut = '0;
             mstatush:   CsrExists = !IS_RV64;
             mcycleh,
             cycleh:     begin

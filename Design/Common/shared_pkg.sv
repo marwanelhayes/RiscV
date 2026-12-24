@@ -170,7 +170,8 @@ package shared_pkg;
         mvendorid   = 12'hF11 ,
         marchid     = 12'hF12 ,
         mimpid      = 12'hF13 ,
-        mhartid     = 12'hF14
+        mhartid     = 12'hF14 ,
+        mconfigptr  = 12'hF15
     } csr_index_t;
 
     typedef enum logic [1:0]
@@ -351,16 +352,6 @@ package shared_pkg;
         ROUND_DIV = 3'b100,
         DONE_DIV  = 3'b101
     } flp_div_state_t;
-
-    typedef enum logic [2:0]
-    {
-        SQRT_INIT    = 3'b000,
-        SQRT_IDLE    = 3'b001,
-        SQRT_NORM    = 3'b010,
-        SQRT_ITER    = 3'b011,
-        SQRT_ROUND   = 3'b100,
-        SQRT_DONE    = 3'b111
-    } flp_sqrt_state_t;
 
     typedef enum logic [2:0] {
         AXI_IDLE    = 3'b000,

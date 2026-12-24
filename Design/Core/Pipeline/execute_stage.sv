@@ -562,20 +562,6 @@ module execute_stage
                 default:        ExcCauseE = EcallM;
             endcase
         end
-        else if(IdExE.AmoE)
-        begin
-            if(IdExE.MemWriteE)
-                ExcCauseE = StoreAccessFault;
-            else
-                ExcCauseE = LoadAccessFault;
-            ExcTvalE = AddressE;
-            // Detects a misaligned AMO address from the access size.
-            case(load_store_t'(IdExE.funct3E))
-                W:       ExcValidE = |AddressE[1:0];
-                D:       ExcValidE = |AddressE[2:0];
-                default: ExcValidE = 1'b0;
-            endcase
-        end
         else if(IS_RV32 && (IdExE.FpLoadE || IdExE.FpStoreE) && (load_store_t'(IdExE.funct3E) == D))
         begin
             if(IdExE.FpStoreE)

@@ -126,7 +126,10 @@ module memory_stage
     logic [PAGE_OFF_W-1:0] PageOffM;
     logic MisalignedM;
     logic CrossWordM;
-    logic CrossPageM;
+    logic PastPageM;
+    logic AtomicMisalignedM;
+    logic AddrReadyM;
+    logic AccFaultM;
     logic [DATA_WIDTH-1:0] HiVAddrM;
     logic [DATA_WIDTH-1:0] MemVAddrM;
     mis_state_t MisState;
@@ -161,6 +164,10 @@ module memory_stage
     logic ScOkM;
     logic CacheReadEnM, CacheWriteEnM;
     logic CacheHitC;
+    logic CacheBusErrC;
+    logic LoadHoldM;
+    logic BusErrHeldM;
+    logic BusErrM;
     logic [DATA_WIDTH-1:0] CacheDataC;
     logic UncachedM;
     logic UcReq, UcBusy, UcDone, UcErr;
@@ -326,34 +333,54 @@ module memory_stage
         unused_exmem = ^{ExMemM.IsCompressedM, ExMemM.FpFlagsM};
     end
 
-    // Derives the PTW address fault, the data page fault and the data access fault from the DTLB, PMP, PMA and uncached results.
+    // Derives the PTW address fault, the data page fault, the data access fault and the misaligned atomic cause from the DTLB, PMP, PMA, cache refill and uncached results.
     always_comb
     begin
         unused_data_pma = DataPmaExecutable;
-        PtwAddrFault  = !DataPmpAllow || !DataPmaCacheable;
+        PtwAddrFault  = !DataPmpAllow || !DataPmaCacheable || CacheBusErrC;
         DataPmaFaultM = !DataPmaExists || (ExMemM.MemWriteM && !DataPmaWritable) || (ExMemM.AmoM && !DataPmaAmoOk) ||
                         (MisalignedM && !DataPmaCacheable);
+        AddrReadyM    = !TranslateM || DTLBHit;
+        AccFaultM     = (FaultD && FaultAccD) || (AddrReadyM && (!DataPmpAllow || DataPmaFaultM));
 
         DataPageM     = MemAccM && ((TranslateM && DTLBVAFault) || (TranslateM && DTLBHit && DTLBPageFault) ||
                                     (FaultD && !FaultAccD));
-        DataExcM      = DataPageM || (UcDone && UcErr) ||
-                        (MemAccM && ((FaultD && FaultAccD) ||
-                                     ((!TranslateM || DTLBHit) && (!DataPmpAllow || DataPmaFaultM))));
+        BusErrM       = (CacheBusErrC && !PTWBusy) || BusErrHeldM;
+        DataExcM      = DataPageM || (UcDone && UcErr) || BusErrM ||
+                        (MemAccM && (AccFaultM || (AddrReadyM && ExMemM.AmoM && MisalignedM)));
+        AtomicMisalignedM = ExMemM.AmoM && MisalignedM && (DataPageM || (PastPageM && !AccFaultM));
         if (ExMemM.MemWriteM)
         begin
-            if (DataPageM)
+            if (AtomicMisalignedM)
+                DataExcCauseM = StoreAddrMisaligned;
+            else if (DataPageM)
                 DataExcCauseM = StorePageFault;
             else
                 DataExcCauseM = StoreAccessFault;
         end
         else
         begin
-            if (DataPageM)
+            if (AtomicMisalignedM)
+                DataExcCauseM = LoadAddrMisaligned;
+            else if (DataPageM)
                 DataExcCauseM = LoadPageFault;
             else
                 DataExcCauseM = LoadAccessFault;
         end
         AccessOkM     = AccessM && !DataExcM && !DTLBMissM;
+    end
+
+    // Holds a refill bus error of the instruction in MEM until MEM advances.
+    always_ff @(posedge clk or negedge rst)
+    begin
+        if (!rst)
+        begin
+            BusErrHeldM <= 1'b0;
+        end
+        else
+        begin
+            BusErrHeldM <= BusErrM && StallW;
+        end
     end
 
     // Marks an access uncached when its PMA region is not cacheable and requests the uncached port when the cache AXI channels are idle.
@@ -493,7 +520,7 @@ module memory_stage
         PageOffM    = ExMemM.ALUOutM[PAGE_OFF_W-1:0];
         MisalignedM = ((ExMemM.ALUOutM[2:0] & 3'(SizeM - 4'd1)) != 3'd0) || (SizeM > 4'(DATA_BYTES));
         CrossWordM  = MemAccM && !ExMemM.AmoM &&((5'(ByteOffsetM) + 5'(SizeM)) > 5'(DATA_BYTES));
-        CrossPageM  = CrossWordM && ((13'(PageOffM) + 13'(SizeM)) > 13'(1 << PAGE_OFF_W));
+        PastPageM   = (13'(PageOffM) + 13'(SizeM)) > 13'(1 << PAGE_OFF_W);
         HiVAddrM    = {ExMemM.ALUOutM[DATA_WIDTH-1:BYTE_OFF_W] + 1'b1, BYTE_OFF_W'(0)};
         if (MisState == MisHi)
         begin
@@ -505,7 +532,7 @@ module memory_stage
         begin
             MemVAddrM  = ExMemM.ALUOutM;
             DataTvalM  = ExMemM.ALUOutM;
-            if (CrossPageM)
+            if (PastPageM)
             begin
                 PartBytesM = 4'(13'(1 << PAGE_OFF_W) - 13'(PageOffM));
             end
@@ -561,7 +588,7 @@ module memory_stage
         end
     end
 
-    // Decodes LR, SC and read-modify-write AMO access and enables the cache read and write.
+    // Decodes LR, SC and read-modify-write AMO access and enables the cache read, write and read hold.
     always_comb
     begin
         IsLrM = AccessOkM && ExMemM.AmoM && (ExMemM.AmoOpM == AMO_LR);
@@ -583,6 +610,7 @@ module memory_stage
             CacheHitM = UcDone;
         else
             CacheHitM = CacheHitC && !(IsRmwM && !AmoWritePhase && !AtomicDone) && !MisHoldM;
+        LoadHoldM = CacheReadEnM && CacheHitM && StallW && !PTWBusy;
 
         if (IsRmwM)
             StoreSrcM = AmoNewM;
@@ -626,6 +654,7 @@ module memory_stage
             else if (!StallW)
             begin
                 AtomicDone <= 1'b0;
+                AmoWritePhase <= 1'b0;
             end
 
             if (IsLrM && CacheHitC)
@@ -672,6 +701,8 @@ module memory_stage
         .CPUInvalidateDone(),
         .CPUReadData(CacheDataC),
         .CacheHit(CacheHitC),
+        .CPUHold(LoadHoldM),
+        .CPUBusError(CacheBusErrC),
         .MAWAddr(CAWAddr),
         .MAWLen(CAWLen),
         .MAWSize(CAWSize),
