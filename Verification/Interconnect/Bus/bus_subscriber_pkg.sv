@@ -8,7 +8,7 @@ package bus_subscriber_pkg;
     import bus_predictor_pkg::*;
 
     typedef enum {SK_NONE, SK_SINGLE_LO, SK_SINGLE_HI, SK_DOUBLE} split_kind_t;
-    typedef enum {BK_SINGLE, BK_INCR, BK_FIXED} burst_kind_t;
+    typedef enum {BK_SINGLE, BK_INCR, BK_FIXED, BK_WRAP} burst_kind_t;
 
     // Used by bus_env.
     class bus_subscriber extends uvm_subscriber #(bus_item);
@@ -59,7 +59,11 @@ package bus_subscriber_pkg;
                 bins single = {BK_SINGLE};
                 bins incr = {BK_INCR};
                 bins fixed = {BK_FIXED};
+                bins wrap = {BK_WRAP};
             }
+
+            WrapLen_cg: coverpoint sub_item.len iff(sub_item.rst && sub_item.burst == WRAP) { bins len[] = {1, 3, 7, 15}; }
+            WrapLen_x_Size_cx: cross WrapLen_cg, Size_cg;
 
             Len_cg: coverpoint sub_item.len iff(sub_item.rst)
             {
@@ -69,6 +73,7 @@ package bus_subscriber_pkg;
                 bins l5_8 = {[4:7]};
                 bins l9_16 = {[8:15]};
                 bins l17_64 = {[16:63]};
+                bins l65_256 = {[64:255]};
             }
 
             Hole_cg: coverpoint smp_hole iff(sub_item.rst && (smp_region == R_HOLE || smp_region == R_IO_GAP))
@@ -148,7 +153,10 @@ package bus_subscriber_pkg;
 
             Region_x_Rw_cx: cross Region_cg, Rw_cg;
             Region_x_Size_cx: cross Region_cg, Size_cg;
-            Region_x_Burst_cx: cross Region_cg, Burst_cg;
+            Region_x_Burst_cx: cross Region_cg, Burst_cg
+            {
+                ignore_bins wrap_outside_rom = binsof(Burst_cg.wrap) && !binsof(Region_cg.rom);
+            }
             Hole_x_Rw_cx: cross Hole_cg, Rw_cg;
             Split_x_Rw_cx: cross Split_cg, Rw_cg;
 
@@ -178,8 +186,12 @@ package bus_subscriber_pkg;
             smp_resp = (t.resp.size() != 0) ? t.resp[0] : AXI_OKAY;
             if (t.len == 0)
                 smp_burst = BK_SINGLE;
+            else if (t.burst == FIXED)
+                smp_burst = BK_FIXED;
+            else if (t.burst == WRAP)
+                smp_burst = BK_WRAP;
             else
-                smp_burst = (t.burst == FIXED) ? BK_FIXED : BK_INCR;
+                smp_burst = BK_INCR;
             smp_dev = (smp_region inside {R_FINISHER, R_CLINT, R_PLIC, R_UART}) && t.len == 0;
             smp_rdev = smp_dev && !t.write;
             smp_ldev = smp_region inside {R_FINISHER, R_CLINT, R_PLIC, R_UART};

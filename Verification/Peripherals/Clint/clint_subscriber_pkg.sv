@@ -15,6 +15,10 @@ package clint_subscriber_pkg;
         logic [63:0] prev_mtime;
         bit          prev_valid;
         bit          wrap;
+        logic [15:0] prev_addr;
+        int unsigned since_access = 2;
+        int unsigned rtc_period;
+        bit          prev_rtc = 1;
 
         covergroup cvr_grp();
 
@@ -103,15 +107,63 @@ package clint_subscriber_pkg;
 
         endgroup:cvr_grp
 
-        // Constructs the subscriber and its covergroup.
+        covergroup pair_cg();
+
+            Prev_cg: coverpoint prev_addr
+            {
+                bins msip    = {16'h0000};
+                bins cmp_lo  = {16'h4000};
+                bins cmp_hi  = {16'h4004};
+                bins time_lo = {16'hBFF8};
+                bins time_hi = {16'hBFFC};
+            }
+            Next_cg: coverpoint sub_item.PAddr
+            {
+                bins msip    = {16'h0000};
+                bins cmp_lo  = {16'h4000};
+                bins cmp_hi  = {16'h4004};
+                bins time_lo = {16'hBFF8};
+                bins time_hi = {16'hBFFC};
+            }
+            Pair_cx: cross Prev_cg, Next_cg;
+
+        endgroup:pair_cg
+
+        covergroup rtc_cg();
+
+            RtcRatio_cg: coverpoint rtc_period { bins ratio[] = {4, 5, 100}; }
+
+        endgroup:rtc_cg
+
+        // Constructs the subscriber and its covergroups.
         function new (string name = "clint_subscriber", uvm_component parent = null);
             super.new(name, parent);
             cvr_grp = new();
+            pair_cg = new();
+            rtc_cg = new();
         endfunction
 
-        // Samples the coverage of the item and tracks the previous time for the low-word wrap.
+        // Samples the coverage of the item and tracks the previous time, access and rtc_i edge.
         virtual function void write (T t);
             sub_item = t;
+            rtc_period++;
+            if (t.rtc_i && !prev_rtc)
+            begin
+                rtc_cg.sample();
+                rtc_period = 0;
+            end
+            prev_rtc = t.rtc_i;
+            if (t.rst && t.PSel && t.PEnable)
+            begin
+                if (since_access == 1)
+                    pair_cg.sample();
+                prev_addr = t.PAddr;
+                since_access = 0;
+            end
+            else
+            begin
+                since_access = t.rst ? since_access + 1 : 2;
+            end
             wrap = prev_valid && t.rst && prev_mtime[31:0] == 32'hFFFF_FFFF && t.MTime[31:0] == 32'h0 &&
                    t.MTime[63:32] == prev_mtime[63:32] + 32'd1;
             cvr_grp.sample();

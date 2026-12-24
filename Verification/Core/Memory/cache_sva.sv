@@ -38,6 +38,12 @@ module cache_sva #(
     input logic                 MRRValid,
     input logic                 MRReady,
     input logic                 MRRLast,
+    input axi_resp_t            MRRResp,
+    input logic                 CPUHold,
+    input logic [ADDR_WIDTH-1:0] CPUAddr,
+    input logic [ADDR_WIDTH-1:0] miss_line_addr,
+    input logic [OFF_W-1:0]     CpuOffset_reg,
+    input logic                 CPUBusError,
     input logic                 read_through_hit,
     input logic                 read_through_hit_reg,
     input logic                 MBValid,
@@ -78,17 +84,39 @@ module cache_sva #(
                                  (tags_reg[s][i] == tags_reg[s][j])))
                         else uvm_report_error("SVA_CACHE", $sformatf("duplicate valid tag in set %0d (ways %0d,%0d)", s, i, j));
 
-    // Defines the property that CacheHit matches the hit array on an idle access.
+    logic refill_failed;
+    // Remembers that a beat of the last refill had an error response.
+    always @(posedge clk or negedge rst)
+        if(!rst)
+            refill_failed <= 1'b0;
+        else if(state == AXI_RD_ADDR)
+            refill_failed <= 1'b0;
+        else if((state == AXI_RD_DATA) && MRRValid && MRReady && (MRRResp != AXI_OKAY))
+            refill_failed <= 1'b1;
+
+    // Defines the property that CacheHit matches the hit array on an idle access, except for the good word of a failed refill.
     property p_idle_hit_matches_tags;
         @(posedge clk) disable iff(!rst)
             ((CPUReadEn || CPUWriteEn) && (state == AXI_IDLE) && !maintenance_active) |->
-                (CacheHit == (|hit_array));
+                (CacheHit == ((|hit_array) || (read_through_hit_reg && refill_failed)));
     endproperty
-    // Checks that an idle access reports CacheHit exactly when a way hits.
+    // Checks that an idle access reports CacheHit exactly when a way hits or the good word of a failed refill is valid.
     a_idle_hit_matches_tags: assert property(p_idle_hit_matches_tags)
         else uvm_report_error("SVA_CACHE", "CacheHit does not match hit_array");
     // Covers an idle access where the hit property holds.
     a_idle_hit_matches_tags_cover: cover property (p_idle_hit_matches_tags);
+
+    // Defines the property that a delivered word stays delivered while the CPU holds it.
+    property p_held_hit;
+        @(posedge clk) disable iff(!rst)
+            (CPUHold && CacheHit) |=> (CacheHit || maintenance_active);
+    endproperty
+    // Checks that a stalled CPU does not lose a delivered word.
+    a_held_hit: assert property(p_held_hit)
+        else uvm_report_error("SVA_CACHE", "a stalled read lost its delivered word");
+    // Covers a word that stays delivered after its refill failed on another beat.
+    a_held_hit_cover: cover property (@(posedge clk) disable iff(!rst)
+        CPUHold && CacheHit && (state == AXI_IDLE) && !(|hit_array));
 
     generate
         if(WAY > 1)
@@ -191,11 +219,27 @@ module cache_sva #(
         else uvm_report_error("SVA_CACHE", "hit reported while busy outside the read-through pulse");
     // Covers a busy-state hit that is a read-through hit.
     a_busy_hit_is_rt_cover: cover property ((CPUReadEn || CPUWriteEn) && CacheHit && (state != AXI_IDLE) |-> read_through_hit_reg);
-    // Checks that the read-through hit pulse lasts one cycle.
-    a_rt_pulse: assert property (read_through_hit_reg |=> !read_through_hit_reg)
-        else uvm_report_error("SVA_CACHE", "read-through hit longer than one cycle");
+    // Checks that the read-through hit follows a good requested beat for one cycle, or longer only while the CPU holds the word.
+    a_rt_pulse: assert property (1'b1 |=> read_through_hit_reg == ($past(read_through_hit) || ($past(read_through_hit_reg) && $past(CPUHold))))
+        else uvm_report_error("SVA_CACHE", "read-through hit is lost, or lasts longer than the CPU holds it");
     // Covers a read-through pulse that ends after one cycle.
     a_rt_pulse_cover: cover property (read_through_hit_reg |=> !read_through_hit_reg);
+    // Checks that a refill delivers one word only.
+    a_rt_once: assert property (read_through_hit_reg |-> !read_through_hit)
+        else uvm_report_error("SVA_CACHE", "a refill delivered a second word");
+    // Covers a delivered word while the rest of its line still arrives.
+    a_rt_once_cover: cover property (read_through_hit_reg && MRRValid && MRReady && !read_through_hit);
+    // Checks that the read-through word is seen only by the read that missed.
+    a_rt_request: assert property (read_through_hit_reg && (CPUReadEn || CPUWriteEn) |->
+                                   CPUReadEn && !CPUWriteEn && (CPUAddr == (miss_line_addr | ADDR_WIDTH'(CpuOffset_reg))))
+        else uvm_report_error("SVA_CACHE", "a read-through word reached a different request");
+    // Covers a held word followed by a different request.
+    a_rt_request_cover: cover property (read_through_hit_reg && CPUHold ##1 read_through_hit_reg && !CPUHold ##1 CPUReadEn && (CPUAddr != $past(CPUAddr)));
+    // Checks that the held word does not change.
+    a_rt_held_data: assert property (read_through_hit_reg && CPUHold && !(|hit_array && (state == AXI_IDLE)) |=> $stable(CPUReadData))
+        else uvm_report_error("SVA_CACHE", "the held read-through word changed");
+    // Covers a held read-through word.
+    a_rt_held_data_cover: cover property (read_through_hit_reg && CPUHold);
     // Checks that a read-through hit returns the arriving beat on the next cycle.
     a_rt_data: assert property (read_through_hit && CPUReadEn && !CPUWriteEn |=> read_through_hit_reg && CPUReadData == $past(MRRData))
         else uvm_report_error("SVA_CACHE", "read-through did not return the arriving beat the next cycle");
@@ -206,6 +250,17 @@ module cache_sva #(
         else uvm_report_error("SVA_CACHE", "last refill beat did not return the FSM to IDLE");
     // Covers a refill that ends on its last beat.
     a_refill_ends_cover: cover property ((state == AXI_RD_DATA) && MRRValid && MRReady && MRRLast |=> state == AXI_IDLE);
+    // Checks that a refill beat with an error response invalidates the replaced line.
+    a_error_invalidates: assert property ((state == AXI_RD_DATA) && MRRValid && MRReady && (MRRResp != AXI_OKAY) |=>
+                                          !valid_reg[$past(CpuIdx_reg)][$past(fill_way)])
+        else uvm_report_error("SVA_CACHE", "line still valid after a refill beat with an error response");
+    // Covers a refill beat with an error response.
+    a_error_invalidates_cover: cover property ((state == AXI_RD_DATA) && MRRValid && MRReady && (MRRResp != AXI_OKAY));
+    // Checks that a bus error follows an error response, lasts one cycle and never comes with read-through data.
+    a_bus_error: assert property (CPUBusError |-> $past(state == AXI_RD_DATA) && !$past(CPUBusError) && !read_through_hit_reg)
+        else uvm_report_error("SVA_CACHE", "bus error outside a refill, repeated or together with read-through data");
+    // Covers a bus error.
+    a_bus_error_cover: cover property (CPUBusError);
     // Checks that every refill burst starts on a line-aligned address.
     a_line_aligned: assert property ($rose(MARValid) |-> MARAddr[OFF_W-1:0] == '0)
         else uvm_report_error("SVA_CACHE", "refill burst address not line aligned");
@@ -220,6 +275,8 @@ module cache_sva #(
     // Checks that no hit is reported during maintenance.
     a_maintenance_stalls: assert property (maintenance_active |-> !CacheHit)
         else uvm_report_error("SVA_CACHE", "cache hit reported during maintenance");
+    // Covers cache maintenance with no hit reported.
+    a_maintenance_stalls_cover: cover property (maintenance_active && !CacheHit);
 
     // Checks on reset that no line is dirty after a flush and no line is valid after an invalidate.
     always @(posedge clk)
@@ -236,12 +293,22 @@ module cache_sva #(
                         else uvm_report_error("SVA_CACHE", $sformatf("valid line after invalidate (set %0d, way %0d)", s, w));
             end
 
-    // Checks that a write-back gets an OKAY or EXOKAY response, and reports a bus error otherwise.
+    int unsigned berr_pct = 0;
+    // Reads the share of write responses that this run turns into errors.
+    initial
+        void'($value$plusargs("AXI_BRESP_ERR_PCT=%d", berr_pct));
+
+    // Checks that a write-back gets an OKAY or EXOKAY response unless the run injects write-response errors.
     a_wb_okay: assert property ((state == AXI_WR_RESP) && MBValid && MBReady |->
-                                (MBResp inside {AXI_OKAY, AXI_EXOKAY}))
-        else uvm_report_error("SVA_CACHE_BERR", $sformatf("%s write-back of set %0d way %0d got BRESP %0d",
-                              $sampled(flushing) ? "flush" : "eviction", $sampled(CpuIdx_reg),
-                              $sampled(fill_way), $sampled(MBResp)));
+                                (MBResp inside {AXI_OKAY, AXI_EXOKAY}) || berr_pct != 0)
+        else uvm_report_error("SVA_CACHE", $sformatf("write-back got BRESP %0d with no injected error", $sampled(MBResp)));
+    // Reports a bus error for each failed write-back, injected or not.
+    always @(posedge clk)
+        if (rst === 1'b1 && (state == AXI_WR_RESP) && MBValid && MBReady && !(MBResp inside {AXI_OKAY, AXI_EXOKAY}))
+            uvm_report_error("SVA_CACHE_BERR", $sformatf("%s write-back of set %0d way %0d got BRESP %0d",
+                             flushing ? "flush" : "eviction", CpuIdx_reg, fill_way, MBResp));
+    // Covers a write-back accepted with an OKAY response.
+    a_wb_okay_cover: cover property ((state == AXI_WR_RESP) && MBValid && MBReady && MBResp == AXI_OKAY);
 
     int unsigned stall_cycles = 0;
     // Counts consecutive cycles without a hit and checks that the cache does not hang.

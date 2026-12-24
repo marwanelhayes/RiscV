@@ -1,4 +1,4 @@
-// Used by csr_test_pkg and execute_env_pkg.
+// Used by csr_block_env_pkg and execute_env_pkg.
 package csr_env_pkg;
 
     import uvm_pkg::*;
@@ -22,19 +22,21 @@ package csr_env_pkg;
             super.new(name,parent);
         endfunction:new
 
-        csr_reg_block   reg_block;
+        csr_reg_block   csr_regs;
         csr_reg_checker reg_checker;
 
         // Builds the CSR register model and, when active, the register checker.
         virtual function void build_phase (uvm_phase phase);
+            if(uvm_config_db #(csr_config)::get(this, "", "CONFG", configuration))
+                uvm_config_db #(bit)::set(this, "predictor", "ACTIVE", configuration.enable == UVM_ACTIVE);
             super.build_phase(phase);
-            reg_block = csr_reg_block::type_id::create("csr_reg_block");
-            reg_block.build();
-            reg_block.lock_model();
-            uvm_config_db #(csr_reg_block)::set(this,"predictor","REG_BLOCK",reg_block);
+            csr_regs = csr_reg_block::type_id::create("csr_regs");
+            csr_regs.build();
+            csr_regs.lock_model();
+            uvm_config_db #(csr_reg_block)::set(this,"predictor","REG_BLOCK",csr_regs);
             if(configuration.enable == UVM_ACTIVE)
             begin
-                uvm_config_db #(csr_reg_block)::set(this,"reg_checker","REG_BLOCK",reg_block);
+                uvm_config_db #(csr_reg_block)::set(this,"reg_checker","REG_BLOCK",csr_regs);
                 reg_checker = csr_reg_checker::type_id::create("reg_checker",this);
             end
         endfunction:build_phase

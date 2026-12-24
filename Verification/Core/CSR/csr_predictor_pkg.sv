@@ -18,9 +18,10 @@ package csr_predictor_pkg;
         localparam int S_SRC[3] = '{1, 5, 9};
         typedef logic [XL-1:0] x_t;
 
-        covergroup priv_cg with function sample(logic [1:0] mode, bit csr, csr_index_t idx, bit exists,
+        covergroup priv_cg(bit act) with function sample(logic [1:0] mode, bit csr, csr_index_t idx, bit exists,
                                                 logic [2:0] cen, bit trap, bit intr, int code,
-                                                bit wfi, bit tw, int wake);
+                                                bit wfi, bit tw, int wake, logic [2:0] sen, bit mret,
+                                                int pmp_kind, logic [2:0] warl);
             mode_cp:    coverpoint mode { bins u = {2'b00}; bins s = {2'b01}; bins m = {2'b11}; }
             csr_lvl_cp: coverpoint idx[9:8] iff(csr) { bins lvl[] = {[0:3]}; }
             exists_cp:  coverpoint exists iff(csr) { bins no = {0}; bins yes = {1}; }
@@ -40,9 +41,28 @@ package csr_predictor_pkg;
             irq_cp:  coverpoint code iff(trap && intr) { bins c[] = {3, 7, 11}; }
             exc_cx:  cross mode_cp, exc_cp iff(trap && !intr);
             irq_cx:  cross mode_cp, irq_cp iff(trap && intr);
+            mconfigptr_cp: coverpoint mode iff(csr && idx == mconfigptr) { bins u = {2'b00}; bins s = {2'b01}; bins m = {2'b11}; }
             tw_cp:   coverpoint tw iff(wfi);
             wake_cp: coverpoint wake iff(wfi) { bins w[] = {[0:3]}; }
             wfi_cx:  cross mode_cp, tw_cp, wake_cp iff(wfi);
+            mret_cp: coverpoint mret { bins yes = {1} with (act); }
+            mret_x_mode_cx: cross mret_cp, mode_cp;
+            sen_bit_cp: coverpoint (idx inside {cycle, cycleh} ? sen[0] : idx inside {time_csr, timeh_csr} ? sen[1] : sen[2]) iff(csr)
+            {
+                bins b[] = {[0:1]} with (act);
+            }
+            counter_sen_cx: cross counter_cp, cen_bit_cp, sen_bit_cp, mode_cp iff(csr);
+            pmp_lock_cp: coverpoint pmp_kind
+            {
+                bins cfg_free    = {0} with (act);
+                bins cfg_locked  = {1} with (act);
+                bins addr_free   = {2} with (act);
+                bins addr_locked = {3} with (act);
+                bins addr_tor    = {4} with (act);
+            }
+            pmp_w_no_r_cp:   coverpoint warl[0] iff(pmp_kind == 0) { bins yes = {1} with (act); }
+            pmp_reserved_cp: coverpoint warl[1] iff(pmp_kind == 0) { bins yes = {1} with (act); }
+            pmp_na4_cp:      coverpoint warl[2] iff(pmp_kind == 0) { bins yes = {1} with (act); }
         endgroup
 
         covergroup mpp_cg with function sample(logic [1:0] wr, logic [1:0] rd);
@@ -72,12 +92,14 @@ package csr_predictor_pkg;
             }
         endgroup
 
-        covergroup s_trap_cg with function sample(logic [1:0] mode, int code);
+        covergroup s_trap_cg(bit cover_ls, bit legal_ls) with function sample(logic [1:0] mode, int code);
             mode_cp:  coverpoint mode { bins u = {2'b00}; bins s = {2'b01}; }
             cause_cp: coverpoint code
             {
                 bins c[] = {2, 3, 5, 7, 8, 9};
-                illegal_bins misaligned = {0, 4, 6};
+                bins misaligned[] = {4, 6} with (cover_ls);
+                illegal_bins instr_misaligned = {0};
+                illegal_bins unreachable = {4, 6} with (!legal_ls);
             }
             trap_cx:  cross mode_cp, cause_cp;
         endgroup
@@ -227,15 +249,18 @@ package csr_predictor_pkg;
 
         // Constructs the predictor and its coverage groups.
         function new (string name = "csr_predictor", uvm_component parent = null);
+            bit active;
             super.new(name,parent);
+            if(!uvm_config_db #(bit)::get(this, "", "ACTIVE", active))
+                active = 0;
             sstc_access_cg = new();
             sstc_stip_cg = new();
             sstc_mipw_cg = new();
             sstc_time_cg = new();
-            priv_cg = new();
+            priv_cg = new(active);
             mpp_cg = new();
             s_irq_cg = new();
-            s_trap_cg = new();
+            s_trap_cg = new(active, active || XL == 32);
             sret_cg = new();
             fs_cg = new();
             mmu_cg = new();
@@ -246,7 +271,7 @@ package csr_predictor_pkg;
             fflags_cg = new();
         endfunction:new
 
-        csr_reg_block reg_block;
+        csr_reg_block csr_regs;
         riscv_iss     m;
         bit           wfi_wait;
 
@@ -254,7 +279,7 @@ package csr_predictor_pkg;
         // Fetches the register block, creates the reference ISS model, and mirrors the reset state.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
-            if(!uvm_config_db #(csr_reg_block)::get(this,"","REG_BLOCK",reg_block))
+            if(!uvm_config_db #(csr_reg_block)::get(this,"","REG_BLOCK",csr_regs))
                 `uvm_fatal(get_type_name(), "predictor could not receive register block")
             m = new();
             mirror();
@@ -272,15 +297,15 @@ package csr_predictor_pkg;
         function void mirror();
             x_t v;
             foreach (m.pmpaddr[i])
-                void'(reg_block.regs[csr_index_t'(pmpaddr0+i)].predict(x_t'(m.pmpaddr[i]), .kind(UVM_PREDICT_DIRECT)));
+                void'(csr_regs.regs[csr_index_t'(pmpaddr0+i)].predict(x_t'(m.pmpaddr[i]), .kind(UVM_PREDICT_DIRECT)));
             for (int first = 0; first < PMP_ENTRIES; first += XL/8)
             begin
                 for (int k = 0; k < XL/8; k++)
                     v[8*k +: 8] = m.pmpcfg[first+k];
-                void'(reg_block.regs[csr_index_t'(pmpcfg0+first/4)].predict(v, .kind(UVM_PREDICT_DIRECT)));
+                void'(csr_regs.regs[csr_index_t'(pmpcfg0+first/4)].predict(v, .kind(UVM_PREDICT_DIRECT)));
             end
-            void'(reg_block.regs[fflags].predict(x_t'(m.fflags), .kind(UVM_PREDICT_DIRECT)));
-            void'(reg_block.regs[frm].predict(x_t'(m.frm), .kind(UVM_PREDICT_DIRECT)));
+            void'(csr_regs.regs[fflags].predict(x_t'(m.fflags), .kind(UVM_PREDICT_DIRECT)));
+            void'(csr_regs.regs[frm].predict(x_t'(m.frm), .kind(UVM_PREDICT_DIRECT)));
             v = '0;
             v[3] = m.mstatus_mie;
             v[7] = m.mstatus_mpie;
@@ -295,7 +320,7 @@ package csr_predictor_pkg;
             v[19] = m.mstatus_mxr;
             v[20] = m.mstatus_tvm;
             v[14:13] = m.mstatus_fs;
-            void'(reg_block.regs[mstatus].predict(v, .kind(UVM_PREDICT_DIRECT)));
+            void'(csr_regs.regs[mstatus].predict(v, .kind(UVM_PREDICT_DIRECT)));
             v = '0;
             v[1] = m.mstatus_sie;
             v[5] = m.mstatus_spie;
@@ -303,26 +328,26 @@ package csr_predictor_pkg;
             v[14:13] = m.mstatus_fs;
             v[18] = m.mstatus_sum;
             v[19] = m.mstatus_mxr;
-            void'(reg_block.regs[sstatus].predict(v, .kind(UVM_PREDICT_DIRECT)));
+            void'(csr_regs.regs[sstatus].predict(v, .kind(UVM_PREDICT_DIRECT)));
             if(XL == 64)
-                void'(reg_block.regs[satp].predict(x_t'({m.satp_mode, m.satp_asid, m.satp_ppn}), .kind(UVM_PREDICT_DIRECT)));
+                void'(csr_regs.regs[satp].predict(x_t'({m.satp_mode, m.satp_asid, m.satp_ppn}), .kind(UVM_PREDICT_DIRECT)));
             else
-                void'(reg_block.regs[satp].predict(x_t'({m.satp_mode == Sv32, m.satp_asid, m.satp_ppn}), .kind(UVM_PREDICT_DIRECT)));
+                void'(csr_regs.regs[satp].predict(x_t'({m.satp_mode == Sv32, m.satp_asid, m.satp_ppn}), .kind(UVM_PREDICT_DIRECT)));
             v = x_t'(m.menvcfg_fiom);
             if(XL == 64)
             begin
                 v[XL-1] = m.menvcfg_stce;
-                void'(reg_block.regs[stimecmp].predict(x_t'(m.stimecmp), .kind(UVM_PREDICT_DIRECT)));
+                void'(csr_regs.regs[stimecmp].predict(x_t'(m.stimecmp), .kind(UVM_PREDICT_DIRECT)));
             end
             else
             begin
-                void'(reg_block.regs[menvcfgh].predict(x_t'(m.menvcfg_stce) << 31, .kind(UVM_PREDICT_DIRECT)));
-                void'(reg_block.regs[stimecmp].predict(x_t'(m.stimecmp[31:0]), .kind(UVM_PREDICT_DIRECT)));
-                void'(reg_block.regs[stimecmph].predict(x_t'(m.stimecmp[63:32]), .kind(UVM_PREDICT_DIRECT)));
+                void'(csr_regs.regs[menvcfgh].predict(x_t'(m.menvcfg_stce) << 31, .kind(UVM_PREDICT_DIRECT)));
+                void'(csr_regs.regs[stimecmp].predict(x_t'(m.stimecmp[31:0]), .kind(UVM_PREDICT_DIRECT)));
+                void'(csr_regs.regs[stimecmph].predict(x_t'(m.stimecmp[63:32]), .kind(UVM_PREDICT_DIRECT)));
             end
-            void'(reg_block.regs[menvcfg].predict(v, .kind(UVM_PREDICT_DIRECT)));
-            void'(reg_block.regs[senvcfg].predict(x_t'(m.senvcfg_fiom), .kind(UVM_PREDICT_DIRECT)));
-            void'(reg_block.regs[mcounteren].predict(x_t'(m.mcounteren), .kind(UVM_PREDICT_DIRECT)));
+            void'(csr_regs.regs[menvcfg].predict(v, .kind(UVM_PREDICT_DIRECT)));
+            void'(csr_regs.regs[senvcfg].predict(x_t'(m.senvcfg_fiom), .kind(UVM_PREDICT_DIRECT)));
+            void'(csr_regs.regs[mcounteren].predict(x_t'(m.mcounteren), .kind(UVM_PREDICT_DIRECT)));
             v = '0;
             v[3] = m.mie_msie;
             v[7] = m.mie_mtie;
@@ -330,30 +355,30 @@ package csr_predictor_pkg;
             v[1] = m.mie_ssie;
             v[5] = m.mie_stie;
             v[9] = m.mie_seie;
-            void'(reg_block.regs[mie].predict(v, .kind(UVM_PREDICT_DIRECT)));
+            void'(csr_regs.regs[mie].predict(v, .kind(UVM_PREDICT_DIRECT)));
             v = '0;
             v[1] = m.mip_ssip;
             v[5] = m.mip_stip;
             v[9] = m.mip_seip_sw;
-            void'(reg_block.regs[mip].predict(v, .kind(UVM_PREDICT_DIRECT)));
+            void'(csr_regs.regs[mip].predict(v, .kind(UVM_PREDICT_DIRECT)));
             v = '0;
             v[1] = m.mideleg[0];
             v[5] = m.mideleg[1];
             v[9] = m.mideleg[2];
-            void'(reg_block.regs[mideleg].predict(v, .kind(UVM_PREDICT_DIRECT)));
-            void'(reg_block.regs[medeleg].predict(x_t'(m.medeleg), .kind(UVM_PREDICT_DIRECT)));
-            void'(reg_block.regs[scounteren].predict(x_t'(m.scounteren), .kind(UVM_PREDICT_DIRECT)));
-            void'(reg_block.regs[stvec].predict(m.stvec, .kind(UVM_PREDICT_DIRECT)));
-            void'(reg_block.regs[sscratch].predict(m.sscratch, .kind(UVM_PREDICT_DIRECT)));
-            void'(reg_block.regs[sepc].predict(m.sepc, .kind(UVM_PREDICT_DIRECT)));
-            void'(reg_block.regs[scause].predict(m.scause, .kind(UVM_PREDICT_DIRECT)));
-            void'(reg_block.regs[stval].predict(m.stval, .kind(UVM_PREDICT_DIRECT)));
-            void'(reg_block.regs[mtvec].predict(m.mtvec, .kind(UVM_PREDICT_DIRECT)));
-            void'(reg_block.regs[mscratch].predict(m.mscratch, .kind(UVM_PREDICT_DIRECT)));
-            void'(reg_block.regs[mepc].predict(m.mepc, .kind(UVM_PREDICT_DIRECT)));
-            void'(reg_block.regs[mcause].predict(m.mcause, .kind(UVM_PREDICT_DIRECT)));
-            void'(reg_block.regs[mtval].predict(m.mtval, .kind(UVM_PREDICT_DIRECT)));
-            void'(reg_block.regs[minstret].predict(m.minstret[XL-1:0], .kind(UVM_PREDICT_DIRECT)));
+            void'(csr_regs.regs[mideleg].predict(v, .kind(UVM_PREDICT_DIRECT)));
+            void'(csr_regs.regs[medeleg].predict(x_t'(m.medeleg), .kind(UVM_PREDICT_DIRECT)));
+            void'(csr_regs.regs[scounteren].predict(x_t'(m.scounteren), .kind(UVM_PREDICT_DIRECT)));
+            void'(csr_regs.regs[stvec].predict(m.stvec, .kind(UVM_PREDICT_DIRECT)));
+            void'(csr_regs.regs[sscratch].predict(m.sscratch, .kind(UVM_PREDICT_DIRECT)));
+            void'(csr_regs.regs[sepc].predict(m.sepc, .kind(UVM_PREDICT_DIRECT)));
+            void'(csr_regs.regs[scause].predict(m.scause, .kind(UVM_PREDICT_DIRECT)));
+            void'(csr_regs.regs[stval].predict(m.stval, .kind(UVM_PREDICT_DIRECT)));
+            void'(csr_regs.regs[mtvec].predict(m.mtvec, .kind(UVM_PREDICT_DIRECT)));
+            void'(csr_regs.regs[mscratch].predict(m.mscratch, .kind(UVM_PREDICT_DIRECT)));
+            void'(csr_regs.regs[mepc].predict(m.mepc, .kind(UVM_PREDICT_DIRECT)));
+            void'(csr_regs.regs[mcause].predict(m.mcause, .kind(UVM_PREDICT_DIRECT)));
+            void'(csr_regs.regs[mtval].predict(m.mtval, .kind(UVM_PREDICT_DIRECT)));
+            void'(csr_regs.regs[minstret].predict(m.minstret[XL-1:0], .kind(UVM_PREDICT_DIRECT)));
         endfunction:mirror
 
         // Computes the expected CSR outputs for one item and updates the reference model.
@@ -368,6 +393,8 @@ package csr_predictor_pkg;
             logic [1:0] priv, fs_before;
             logic [4:0] ff_before;
             iss_commit_t dummy;
+            int csr_num, entry, ones, pmp_kind;
+            logic [2:0] warl;
 
             if(!t.rst)
             begin
@@ -444,13 +471,48 @@ package csr_predictor_pkg;
             base = {tvec[XL-1:2], 2'b00};
             exp.CsrOutPC = trap_taken ? ((irq && (tvec[1:0] == 2'b01)) ? base + x_t'(4 * irq_code) : base) :
                            sret_taken ? m.sepc : m.mepc;
+            exp.PmpCfg  = m.pmpcfg;
+            exp.PmpAddr = m.pmpaddr;
+            for(int i = 0; i < PMP_ENTRIES; i++)
+            begin
+                ones = 0;
+                while(ones < PMP_ADDR_W && m.pmpaddr[i][ones])
+                    ones++;
+                for(int b = 0; b <= PMP_ADDR_W; b++)
+                    exp.PmpNapotMask[i][b] = (b > ones);
+            end
             exp_port.write(exp);
+
+            pmp_kind = -1;
+            warl = '0;
+            csr_num = int'(t.CsrIndex);
+            if(t.CsrAccess && wr && !trap_taken)
+            begin
+                if(csr_num >= int'(pmpaddr0) && csr_num < int'(pmpaddr0) + PMP_ENTRIES)
+                begin
+                    entry = csr_num - int'(pmpaddr0);
+                    pmp_kind = 2;
+                    if(entry + 1 < PMP_ENTRIES && m.pmpcfg[entry+1][7] && m.pmpcfg[entry+1][4:3] == 2'b01)
+                        pmp_kind = 4;
+                    if(m.pmpcfg[entry][7])
+                        pmp_kind = 3;
+                end
+                else if(csr_num >= int'(pmpcfg0) && csr_num < int'(pmpcfg0) + PMP_ENTRIES/4)
+                begin
+                    entry = 4 * (csr_num - int'(pmpcfg0));
+                    pmp_kind = 0;
+                    for(int k = 0; k < XL/8; k++)
+                        if(m.pmpcfg[entry+k][7])
+                            pmp_kind = 1;
+                    warl = {wv[4:3] == 2'b10, wv[6:5] != 2'b00, wv[1] && !wv[0]};
+                end
+            end
 
             if(t.rst && t.Commit)
                 priv_cg.sample(priv, t.CsrAccess, t.CsrIndex, exists, m.mcounteren, trap_taken, irq,
                                irq ? irq_code : code, t.Wfi, m.mstatus_tw,
                                (m.mie_meie && t.ExternalInterrupt) ? 1 : (m.mie_msie && t.SoftwareInterrupt) ? 2 :
-                               (m.mie_mtie && t.TimerInterrupt) ? 3 : 0);
+                               (m.mie_mtie && t.TimerInterrupt) ? 3 : 0, m.scounteren, t.mret, pmp_kind, warl);
 
             if(t.rst && t.Commit)
             begin

@@ -6,6 +6,7 @@ module writeback_top;
     import uvm_pkg::uvm_cmdline_processor;
     import shared_pkg::*;
     import pipe_pkg::*;
+    import writeback_item_pkg::*;
     import writeback_test_pkg::*;
 
     bit clk;
@@ -24,7 +25,7 @@ module writeback_top;
         MemWbW.PCPlus4W  = intf.PCPlus4W;
     end
 
-    wb_stage #(.DATA_WIDTH(FINAL_DATA_WIDTH), .RESET_VECTOR(BENCH_RESET_VECTOR)) DUT 
+    wb_stage #(.DATA_WIDTH(FINAL_DATA_WIDTH), .RESET_VECTOR(WB_RESET_VECTOR)) DUT 
     (
         .clk(intf.clk),
         .rst(intf.rst),

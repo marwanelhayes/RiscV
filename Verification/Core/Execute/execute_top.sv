@@ -108,6 +108,7 @@ module execute_top;
         IdExE.MRetE                = intf.MRetE;
         IdExE.SRetE                = intf.SRetE;
         IdExE.WfiE                 = intf.WfiE;
+        IdExE.FenceIE              = intf.FenceIE;
         IdExE.SFenceVmaE           = intf.SFenceVmaE;
         IdExE.EcallE               = intf.EcallE;
         IdExE.EbreakE              = intf.EbreakE;

@@ -3,6 +3,7 @@ import uvm_pkg::*;
 import shared_pkg::*;
 import riscv_iss_pkg::*;
 import tb_base_pkg::*;
+import commit_coverage_pkg::*;
 
 // Used by risc_top and soc_top via bind.
 module commit_checker
@@ -70,6 +71,8 @@ module commit_checker
 
     localparam int XL = FINAL_DATA_WIDTH;
     localparam logic [31:0] SELF_LOOP = 32'h0000_006F;
+    localparam logic [31:0] READ_TIME  = 32'hC010_2???;
+    localparam logic [31:0] READ_TIMEH = 32'hC810_2???;
     localparam bit          SOC       = (MAP != BENCH_MAP);
 
     typedef struct { int rd; logic [XL-1:0] val; xlen_t pc; } wr_t;
@@ -118,6 +121,12 @@ module commit_checker
     int unsigned to_s_n;
     int unsigned pf_to_s_n;
     uvm_event    done_ev, final_ev;
+
+    trap_cg      trap_cov = new();
+    irq_cg       irq_cov  = new();
+    time_cg      time_cov = new();
+    bit          time_read;
+    logic [63:0] time_last;
 
     bit          off = $test$plusargs("NO_COSIM");
     bit          open_end = $test$plusargs("UART_DONE");
@@ -224,6 +233,25 @@ module commit_checker
         `uvm_error("ISS_CHK", $sformatf("%s\n  last ISS commits (oldest first):%s", what, ctx))
     endfunction
 
+    // Samples each pending interrupt with its outcome; called before the ISS step, which changes the state.
+    function automatic void cover_irqs(bit ext, bit tmr, bit sw, bit sext, logic [63:0] mtime);
+        int    taken;
+        xlen_t pend, en, deleg;
+        iss.mtime = mtime;
+        taken = iss.irq_code(ext, tmr, sw, sext);
+        pend  = iss.mip_value();
+        en    = iss.mie_value();
+        deleg = iss.deleg_mask();
+        for(int c = 1; c < 12; c += 2)
+            if(pend[c])
+                irq_cov.sample(c, iss.priv, deleg[c], deleg[c] ? iss.mstatus_sie : iss.mstatus_mie,
+                               !en[c]                                                             ? IRQ_MIE_OFF :
+                               (taken == c)                                                       ? IRQ_TAKEN :
+                               (deleg[c] && (iss.priv == 2'b11))                                  ? IRQ_HELD_IN_M :
+                               (deleg[c] ? (iss.priv == 2'b01) && !iss.mstatus_sie
+                                         : (iss.priv == 2'b11) && !iss.mstatus_mie)               ? IRQ_XIE_OFF : IRQ_LOST);
+    endfunction
+
     // Steps Spike with the inputs the ISS used and compares the two commit records.
     function automatic void spike_check(iss_commit_t r, bit ext, bit tmr, bit sw, bit sext, logic [XL-1:0] csr_rdata,
                                         logic [63:0] mtime);
@@ -318,6 +346,7 @@ module commit_checker
             fpr_q.delete();
             hist.delete();
             AtomicSeen = 0;
+            time_read = 0;
             w_new = 0;
             check_trap_csrs = 0;
             check_priv = 0;
@@ -412,9 +441,12 @@ module commit_checker
                 iss_commit_t r;
                 logic [XL-1:0] dut_pc, mask, data;
                 logic dut_store;
+                logic [1:0] mode;
                 int size;
                 dut_pc = PCPlus4M - (IsCompressedM ? XL'(2) : XL'(4));
                 iss.set_mmio(UcValid, UcWrite, UcAddr, UcRData, UcWData, UcByteEn);
+                mode = iss.priv;
+                cover_irqs(ExternalInterruptM, TimerInterruptM, SoftwareInterruptM, SExternalInterruptM, MTime);
                 r = iss.step(ExternalInterruptM, TimerInterruptM, SoftwareInterruptM, CsrOutM, MTime, SExternalInterruptM);
                 if(trace)
                     $display("[TRACE] %s", fmt(r));
@@ -423,6 +455,15 @@ module commit_checker
                     if(SOC)
                         spike_mmio(UcValid, UcWrite, UcAddr, 64'(UcRData));
                     spike_check(r, ExternalInterruptM, TimerInterruptM, SoftwareInterruptM, SExternalInterruptM, CsrOutM, MTime);
+                end
+                if(r.trap && !r.interrupt)
+                    trap_cov.sample(mode, int'(r.cause), r.to_s);
+                if(!r.trap && (r.insn inside {READ_TIME, READ_TIMEH}))
+                begin
+                    if(time_read)
+                        time_cov.sample(time_last, MTime);
+                    time_read = 1;
+                    time_last = MTime;
                 end
                 commits++;
                 check_priv = 1;
@@ -489,7 +530,7 @@ module commit_checker
                 end
 
                 if(SOC && !r.trap && r.st_we && UcValid && UcWrite && (UcAddr == 64'(SOC_FINISHER_BASE)) &&
-                   (r.st_data[15:0] inside {16'h5555, 16'h3333}))
+                   (r.st_size >= 4) && (r.st_data[15:0] inside {16'h5555, 16'h3333}))
                 begin
                     done = 1;
                     `uvm_info("ISS_CHK", $sformatf("finisher write %h at pc %h: %0d commits, %0d traps (%0d interrupts)",
@@ -521,5 +562,16 @@ module commit_checker
             w_new = !StallW;
         end
     end
+
+    // Checks that the commit controls are never unknown: the checker reads them with 2-state operators.
+    a_commit_known: assert property (@(posedge clk) disable iff (!rst) !$isunknown({ValidM, StallM, TrapTakenM, TrapIsSet, StallW, ValidW}))
+        else uvm_report_error("ISS_CHK", "unknown value on a commit control");
+    // Covers a commit with known controls.
+    a_commit_known_cover: cover property (@(posedge clk) disable iff (!rst) ValidM && !StallM && !$isunknown({TrapTakenM, TrapIsSet}));
+    // Checks that a trap empties EX and MEM: no valid instruction is in MEM for the next two cycles.
+    a_trap_empties: assert property (@(posedge clk) disable iff (!rst) TrapTakenM && !StallM |=> !ValidM ##1 !ValidM)
+        else uvm_report_error("ISS_CHK", "a valid instruction followed the trapping one into MEM");
+    // Covers a trap that empties the pipeline.
+    a_trap_empties_cover: cover property (@(posedge clk) disable iff (!rst) TrapTakenM && !StallM |=> !ValidM ##1 !ValidM);
 
 endmodule

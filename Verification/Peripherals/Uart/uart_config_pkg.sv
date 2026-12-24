@@ -1,4 +1,4 @@
-// Used by uart_agent_pkg, uart_env_pkg and uart_test_pkg.
+// Used by uart_env_pkg and uart_test_pkg.
 package uart_config_pkg;
 
     import uvm_pkg::*;

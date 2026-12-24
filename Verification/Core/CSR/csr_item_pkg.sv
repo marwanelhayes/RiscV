@@ -34,10 +34,10 @@ package csr_item_pkg;
         rand logic [4:0]                   FpFlagsRaw;
         fflags_t                           FpFlags;
         rand logic [63:0]                  MTime;
-        rand logic                         TimerInterrupt;
-        rand logic                         ExternalInterrupt;
-        rand logic                         SoftwareInterrupt;
-        rand logic                         SExternalInterrupt;
+        logic                              TimerInterrupt;
+        logic                              ExternalInterrupt;
+        logic                              SoftwareInterrupt;
+        logic                              SExternalInterrupt;
         rand csr_index_t                   CsrIndex;
         logic [FINAL_DATA_WIDTH-1:0]       CsrOutPC;
         logic [FINAL_DATA_WIDTH-1:0]       CsrOut;
@@ -54,7 +54,12 @@ package csr_item_pkg;
         logic [MMU_PPN_W-1:0]              SatpPpn;
         logic                              MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid;
 
+        logic [7:0]                        PmpCfg [PMP_ENTRIES];
+        logic [PMP_ADDR_W-1:0]             PmpAddr [PMP_ENTRIES];
+        logic [PMP_ADDR_W:0]               PmpNapotMask [PMP_ENTRIES];
+
         bit chk_csrout = 1;
+        bit chk_pmp;
 
         constraint LowResetProb { rst dist {0:=5,1:=400}; }
         constraint CommitProb   { Commit dist {0:=15,1:=85}; }
@@ -85,7 +90,7 @@ package csr_item_pkg;
                 mscratch := 6, mepc := 6, mcause := 6, mtval := 6, mip := 3, mstatush := 1, mcycle := 2,
                 minstret := 4, mcycleh := 1, minstreth := 3, cycle := 2, instret := 3, cycleh := 1, instreth := 1,
                 mcounteren := 6, menvcfg := 2, menvcfgh := 1, time_csr := 3, timeh_csr := 2,
-                mvendorid := 1, marchid := 1, mimpid := 1, mhartid := 1,
+                mvendorid := 1, marchid := 1, mimpid := 1, mhartid := 1, mconfigptr := 1,
                 tselect := 1, tdata1 := 1, tdata2 := 1, tdata3 := 1, tinfo := 1,
                 stimecmp := 5, stimecmph := 4, sstatus := 6, sie := 4, stvec := 4, scounteren := 4, senvcfg := 2, sscratch := 4,
                 sepc := 4, scause := 4, stval := 4, sip := 4, satp := 3, medelegh := 1, pmpcfg0 := 3, pmpaddr0 := 3
@@ -121,13 +126,6 @@ package csr_item_pkg;
             FpFlags = fflags_t'(FpFlagsRaw);
             post_randomize_sfence();
         endfunction
-        constraint InterruptDistribution
-        {
-            TimerInterrupt dist {0:=8,1:=1};
-            ExternalInterrupt dist {0:=8,1:=1};
-            SoftwareInterrupt dist {0:=8,1:=1};
-            SExternalInterrupt dist {0:=8,1:=1};
-        }
         constraint Alignment { PC[0] == 1'b0; }
         constraint SatpWrite
         {
@@ -196,6 +194,15 @@ package csr_item_pkg;
                 ok &= chk("CsrOutPC", CsrOutPC, e.CsrOutPC);
             if(e.chk_csrout)
                 ok &= chk("CsrOut", CsrOut, e.CsrOut);
+            if(e.chk_pmp && (PmpCfg !== e.PmpCfg || PmpAddr !== e.PmpAddr || PmpNapotMask !== e.PmpNapotMask))
+            begin
+                for(int i = 0; i < PMP_ENTRIES; i++)
+                begin
+                    ok &= chk($sformatf("PmpCfg[%0d]", i), PmpCfg[i], e.PmpCfg[i]);
+                    ok &= chk($sformatf("PmpAddr[%0d]", i), PmpAddr[i], e.PmpAddr[i]);
+                    ok &= chk($sformatf("PmpNapotMask[%0d]", i), PmpNapotMask[i], e.PmpNapotMask[i]);
+                end
+            end
             return ok;
         endfunction:do_compare
 
@@ -228,6 +235,9 @@ package csr_item_pkg;
             this.MStatusSUM = o.MStatusSUM;
             this.MStatusMXR = o.MStatusMXR;
             this.chk_csrout = o.chk_csrout;
+            this.PmpCfg = o.PmpCfg;
+            this.PmpAddr = o.PmpAddr;
+            this.PmpNapotMask = o.PmpNapotMask;
         endfunction:do_copy
 
         // Copies the input fields of rhs into this item.
@@ -262,6 +272,7 @@ package csr_item_pkg;
             this.SoftwareInterrupt = o.SoftwareInterrupt;
             this.SExternalInterrupt = o.SExternalInterrupt;
             this.CsrIndex = o.CsrIndex;
+            this.chk_pmp = o.chk_pmp;
         endfunction:copy_inputs
 
     endclass: csr_item

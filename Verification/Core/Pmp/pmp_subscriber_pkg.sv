@@ -22,13 +22,13 @@ package pmp_subscriber_pkg;
         endgroup:full_match
 
         covergroup partial_match with function sample (priv_mode_t mode, bit [1:0] a,
-                                                       bit locked, bit store, int winner);
+                                                       bit locked, bit [1:0] kind, int winner);
             Mode_cg:   coverpoint mode;
             A_cg:      coverpoint a { bins tor = {1}; bins na4 = {2}; bins napot = {3}; }
             Lock_cg:   coverpoint locked;
-            Store_cg:  coverpoint store;
+            Type_cg:   coverpoint kind { bins load = {0}; bins store = {1}; bins fetch = {2}; }
             Winner_cg: coverpoint winner { bins entry[] = {[0:PMP_ENTRIES-1]}; }
-            Partial_cx: cross Mode_cg, A_cg, Lock_cg, Store_cg, Winner_cg;
+            Partial_cx: cross Mode_cg, A_cg, Lock_cg, Type_cg, Winner_cg;
         endgroup:partial_match
 
         covergroup no_match with function sample (priv_mode_t mode, bit [1:0] kind);
@@ -43,9 +43,10 @@ package pmp_subscriber_pkg;
             AllNAPOT_cg:    coverpoint napot_all;
         endgroup:ranges
 
-        covergroup grains with function sample (bit [1:0] extra, bit allow, bit mid_outside);
+        covergroup grains with function sample (bit [1:0] extra, bit allow, bit mid_outside, bit [1:0] offset);
             ExtraGrains_cg: coverpoint extra { bins one = {0}; bins two = {1}; bins three = {2}; }
             Allow_cg:       coverpoint allow { bins deny = {0}; bins allow = {1}; }
+            Offset_cg:      coverpoint offset;
             Grains_x_Allow_cx: cross ExtraGrains_cg, Allow_cg;
             MidOutside_cg:  coverpoint mid_outside iff(extra == 2'd2) { bins in_entry = {0}; bins out_of_entry = {1}; }
         endgroup:grains
@@ -69,7 +70,7 @@ package pmp_subscriber_pkg;
             if (t.Winner < 0)
                 no_match.sample(t.Mode, kind);
             else if (t.Partial)
-                partial_match.sample(t.Mode, t.PmpCfg[t.Winner][4:3], t.PmpCfg[t.Winner][7], t.IsStore, t.Winner);
+                partial_match.sample(t.Mode, t.PmpCfg[t.Winner][4:3], t.PmpCfg[t.Winner][7], kind, t.Winner);
             else
                 full_match.sample(t.Mode, t.PmpCfg[t.Winner][4:3], t.PmpCfg[t.Winner][7], kind, t.Winner);
             foreach (t.PmpCfg[i])
@@ -83,7 +84,7 @@ package pmp_subscriber_pkg;
                 napot_all |= t.PmpCfg[i][4:3] == 3 && (&t.PmpAddr[i]);
             end
             ranges.sample(equal_tor, reversed_tor, napot_all);
-            grains.sample(t.ExtraGrains, t.Allow, t.MidOutside);
+            grains.sample(t.ExtraGrains, t.Allow, t.MidOutside, t.PAddr[1:0]);
         endfunction:write
 
     endclass:pmp_subscriber

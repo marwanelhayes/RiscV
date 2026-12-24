@@ -6,6 +6,10 @@ package fetch_subscriber_pkg;
     import fetch_item_pkg::*;
     import shared_pkg::*;
     import fetch_code_pkg::*;
+    import rvc_ref_pkg::rvc_row_e;
+    import rvc_ref_pkg::rvc_row_applies;
+    import rvc_ref_pkg::rvc_expand_row;
+    import rvc_ref_pkg::R_COUNT;
 
     typedef enum int {A_NONE, A_HIT, A_MISS} access_t;
     typedef enum int {X_WORD, X_LINE, X_PAGE} crossing_t;
@@ -26,6 +30,13 @@ package fetch_subscriber_pkg;
 
         int ml_bins [];
         int va_bins [];
+        int row_bins [];
+
+        rvc_row_e             row;
+        bit                   perm_hit;
+        logic [MMU_VPN_W-1:0]  fill_vpn;
+        logic [MMU_ASID_W-1:0] fill_asid;
+        bit                    fill_u, fill_g;
 
         covergroup cvr_grp();
 
@@ -84,6 +95,14 @@ package fetch_subscriber_pkg;
                 bins c_q1  = {3'b101};
                 bins c_q2  = {3'b110};
                 bins full  = {3'b011};
+            }
+            RvcRow_cg: coverpoint int'(row) iff(sub_item.rst && compressed && sub_item.CacheHitRawF && access != A_HIT)
+            {
+                bins form[] = row_bins;
+            }
+            Perm_cg: coverpoint {sub_item.MStatusSUM, sub_item.MStatusMXR, fill_u, sub_item.PrivMode == UserMode} iff(sub_item.rst && perm_hit)
+            {
+                bins sum_mxr_u_mode[] = {[0:15]};
             }
             Illegal_cg: coverpoint {sub_item.IsCompressedD, sub_item.InstructionD == 32'h0} iff(sub_item.rst && sub_item.ValidD && !sub_item.FetchExcD)
             {
@@ -197,6 +216,14 @@ package fetch_subscriber_pkg;
                 va_bins = '{int'({Bare, 1'b0}), int'({Sv32, 1'b0})};
                 add_levels(Sv32);
             end
+            for (int r = 0; r < int'(R_COUNT); r++)
+            begin
+                if (rvc_row_applies(rvc_row_e'(r), FINAL_DATA_WIDTH))
+                begin
+                    row_bins = new[row_bins.size() + 1](row_bins);
+                    row_bins[row_bins.size() - 1] = r;
+                end
+            end
             cvr_grp = new();
         endfunction
 
@@ -214,7 +241,17 @@ package fetch_subscriber_pkg;
             else if (((t.PCF + 2) % LINE_BYTES) == 0)
                 crossing = X_LINE;
             compressed = (t.PCPlus4F - t.PCF == 2);
+            void'(rvc_expand_row(t.ParcelF, FINAL_DATA_WIDTH, row));
+            perm_hit = (t.ITLBHit === 1'b1) && (t.SatpMode != Bare) && (t.PrivMode != MachineMode) &&
+                       (t.PCF[MMU_VPN_W+11:12] == fill_vpn) && (fill_g || (fill_asid == t.SatpAsid));
             cvr_grp.sample();
+            if (t.RefillI && !t.TLBFlush)
+            begin
+                fill_vpn  = t.RefillVPN;
+                fill_asid = t.RefillAsid;
+                fill_u    = t.RefillFlags[3];
+                fill_g    = t.RefillFlags[6];
+            end
         endfunction
 
     endclass:fetch_subscriber

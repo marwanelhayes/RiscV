@@ -99,6 +99,12 @@ module csr_sva (
     // Covers a cycle with known trap, privilege and WFI stall signals.
     a_known_cover: cover property (!$isunknown({TrapIsSet, TrapTaken, PrivMode, WfiStall}));
 
+    // Checks that reset clears both machine counters.
+    a_counter_reset: assert property (disable iff (1'b0) rst === 1'b0 |-> Mcycle == 64'd0 && Minstret == 64'd0)
+        else uvm_report_error("SVA_CSR", "mcycle or minstret is not zero in reset");
+    // Covers a reset after the cycle counter has counted.
+    a_counter_reset_cover: cover property (disable iff (1'b0) rst === 1'b1 && Mcycle != 64'd0 ##1 rst === 1'b0 && Mcycle == 64'd0);
+
     // Checks that a trap taken to M mode records the previous mode in MPP.
     a_trap_mode: assert property (TrapTaken && !ToS |=> PrivMode == MachineMode && MStatusMPP == $past(PrivMode))
         else uvm_report_error("SVA_CSR", "trap entry did not enter M with MPP = previous mode");
@@ -126,9 +132,13 @@ module csr_sva (
     // Checks that a privilege change happens only with a trap, MRET or SRET.
     a_mode_change: assert property (PrivMode != $past(PrivMode) |-> $past(TrapTaken || MretTaken || SretTaken))
         else uvm_report_error("SVA_CSR", "privilege mode changed without a trap, MRET or SRET");
+    // Covers a change of the privilege mode.
+    a_mode_change_cover: cover property (PrivMode != $past(PrivMode));
     // Checks that MPP and the current mode are implemented privilege levels.
     a_mpp_legal: assert property (MStatusMPP inside {UserMode, SupervisorMode, MachineMode} && PrivMode inside {UserMode, SupervisorMode, MachineMode})
         else uvm_report_error("SVA_CSR", "MPP or the mode holds an unimplemented privilege");
+    // Covers S mode with MPP holding U mode.
+    a_mpp_legal_cover: cover property (MStatusMPP == UserMode && PrivMode == SupervisorMode);
 
     // Maps the three mideleg bits to their S-level positions in mip and mie.
     function automatic logic [FINAL_DATA_WIDTH-1:0] deleg_bits(logic [2:0] md);
@@ -159,14 +169,16 @@ module csr_sva (
     // Checks that InterruptPending equals the presence of an enabled pending interrupt.
     a_irq: assert property (InterruptPending == (|pend_m || |pend_s))
         else uvm_report_error("SVA_CSR", "an interrupt is taken that is not pending and enabled, or one is missed");
+    // Covers an enabled pending interrupt that is taken.
+    a_irq_cover: cover property (InterruptPending && (|pend_m || |pend_s));
     // Checks that the taken interrupt is the highest-priority pending one for its target mode.
     a_irq_pick: assert property (InterruptPending |-> (|pend_m ? (!IrqToS && int'(InterruptCause) == irq_prio(pend_m))
                                                               : (IrqToS && int'(InterruptCause) == irq_prio(pend_s))))
         else uvm_report_error("SVA_CSR", "interrupt arbitration differs from the B4.2 rules");
     // Covers an S-level interrupt taken with no M-level interrupt pending.
-    a_irq_cover_s: cover property (InterruptPending && IrqToS && |pend_m == 0 && |pend_s);
+    a_irq_pick_cover_s: cover property (InterruptPending && IrqToS && |pend_m == 0 && |pend_s);
     // Covers an M-level interrupt taken while an S-level interrupt is also pending.
-    a_irq_cover_m_first: cover property (|pend_m && |pend_s && InterruptPending && !IrqToS);
+    a_irq_pick_cover_m_first: cover property (|pend_m && |pend_s && InterruptPending && !IrqToS);
     // Checks that a delegated trap redirects to stvec, offset by the cause in vectored mode.
     a_trap_s: assert property (TrapTaken && ToS |-> CsrOutPC == ({Stvec[FINAL_DATA_WIDTH-1:2], 2'b00} +
                                                                ((InterruptPending && Stvec[0]) ? (InterruptCause << 2) : '0)))
@@ -179,6 +191,8 @@ module csr_sva (
                                      PrivMode == SupervisorMode &&
                                      $stable({Mepc, Mcause, Mtval, MStatusMIE, MStatusMPIE, MStatusMPP}))
         else uvm_report_error("SVA_CSR", "delegated trap entry wrong (sepc/scause/stval/SPP/SPIE/SIE) or changed an M CSR");
+    // Covers a trap that enters S mode.
+    a_trap_s_state_cover: cover property (TrapTaken && ToS ##1 PrivMode == SupervisorMode);
     // Covers a delegated interrupt that enters S mode.
     a_trap_s_cover: cover property (TrapTaken && ToS && InterruptPending ##1 PrivMode == SupervisorMode);
     // Covers a delegated exception that enters S mode.
@@ -193,6 +207,8 @@ module csr_sva (
     a_fs_hold: assert property (!(Commit && CsrAccess && CsrWrite && CsrIndex inside {mstatus, sstatus, fflags, frm, fcsr}) &&
                                 !(Commit && !TrapTaken && (FpRegWrite || (|FpFlags))) |=> $stable(MStatusFS))
         else uvm_report_error("SVA_CSR", "FS changed without an mstatus write, FPR write, raised flag or fcsr write");
+    // Covers a retired non-CSR instruction that keeps FS = Initial.
+    a_fs_hold_cover: cover property (Commit && !TrapTaken && !CsrAccess && !FpRegWrite && !(|FpFlags) && MStatusFS == 2'b01 ##1 MStatusFS == 2'b01);
     // Checks that an fcsr-space access with FS = Off raises an illegal-instruction trap.
     a_fs_off_trap: assert property (Commit && CsrAccess && CsrIndex inside {fflags, frm, fcsr} && MStatusFS == 2'b00 |-> TrapTaken && CsrIllegal)
         else uvm_report_error("SVA_CSR", "fcsr access with FS = Off did not raise illegal instruction");
@@ -214,6 +230,8 @@ module csr_sva (
     // Checks that WfiStall is set exactly when WFI is waiting and no enabled interrupt is pending.
     a_wfi_stall: assert property (WfiStall == (WfiWait && !(|(MipValue & MieValue))))
         else uvm_report_error("SVA_CSR", "WfiStall is not WfiWait && no pending enabled line");
+    // Covers a WFI stall that ends.
+    a_wfi_stall_cover: cover property (WfiStall ##1 !WfiStall);
     // Checks that a committed WFI without a trap starts the WFI wait.
     a_wfi_wait: assert property (Commit && Wfi && !TrapTaken |=> WfiWait)
         else uvm_report_error("SVA_CSR", "retired WFI did not start the wait");

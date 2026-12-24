@@ -61,7 +61,7 @@ def suite_tests(isa_dir, suite):
 def build(isa_dir, env_dir, name, source, xlen, out_dir, virt=False, rvc=False):
     """Compile one test; return (dir, None) or (None, reason).
     virt: a -v test (virtual-memory env, linked with link_v.ld); env_dir is then the env tree copy.
-    rvc: enable the C extension (the uc suite and c_fetch.S); every other test stays rv{32,64}g."""
+    rvc: enable the C extension (the uc suite and c_fetch.S and core_straddle_irq.S); every other test stays rv{32,64}g."""
     ext = "c" if rvc else ""
     abi = "ilp32" if xlen == 32 else "lp64d"
     arch = [f"-march=rv{xlen}g{ext}", f"-mabi={abi}"]
@@ -202,10 +202,16 @@ def main():
             tests.append((f"{suite}-p-priv_sstc", os.path.join(COMPLIANCE, "priv_sstc.S")))
             tests.append((f"{suite}-p-priv_counters", os.path.join(COMPLIANCE, "priv_counters.S")))
             tests.append((f"{suite}-p-f_state", os.path.join(COMPLIANCE, "f_state.S")))
+            tests.append((f"{suite}-p-core_base_edges", os.path.join(COMPLIANCE, "core_base_edges.S")))
+            tests.append((f"{suite}-p-core_reservation", os.path.join(COMPLIANCE, "core_reservation.S")))
+            tests.append((f"{suite}-p-core_counters_edges", os.path.join(COMPLIANCE, "core_counters_edges.S")))
+            tests.append((f"{suite}-p-core_priv_edges", os.path.join(COMPLIANCE, "core_priv_edges.S")))
+            tests.append((f"{suite}-p-core_reset", os.path.join(COMPLIANCE, "core_reset.S")))
+            tests.append((f"{suite}-p-core_straddle_irq", os.path.join(COMPLIANCE, "core_straddle_irq.S")))
 
     for name, source in tests:
         is_v = "-v-" in name
-        is_c = name.startswith(f"rv{args.xlen}uc-") or name.endswith("-p-c_fetch")
+        is_c = name.startswith(f"rv{args.xlen}uc-") or name.endswith(("-p-c_fetch", "-p-core_straddle_irq"))
         tdir, why = build(isa_dir, envs if is_v else env_dir, name, source, args.xlen, args.out, is_v, is_c)
         if not tdir and name.endswith(("-p-fence_i", "-p-fence_i_smc")):
             sys.exit(f"{name}: {why}")

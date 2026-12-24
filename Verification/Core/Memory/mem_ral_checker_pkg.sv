@@ -10,7 +10,7 @@ package mem_ral_checker_pkg;
     class mem_ral_checker extends uvm_component;
         `uvm_component_utils(mem_ral_checker)
 
-        mem_reg_block reg_block;
+        mem_reg_block mem_regs;
         virtual axi_interface #(FINAL_DATA_WIDTH, FINAL_ADDR_WIDTH,
                                 CACHE_AXI_SIZE) vif;
 
@@ -31,7 +31,7 @@ package mem_ral_checker_pkg;
         // Fetches the register block and AXI interface from the config DB.
         virtual function void build_phase(uvm_phase phase);
             super.build_phase(phase);
-            if(!uvm_config_db #(mem_reg_block)::get(this, "", "REG_BLOCK", reg_block))
+            if(!uvm_config_db #(mem_reg_block)::get(this, "", "REG_BLOCK", mem_regs))
                 `uvm_fatal(get_type_name(), "checker could not receive register block")
             if(!uvm_config_db #(virtual axi_interface #(FINAL_DATA_WIDTH,
                     FINAL_ADDR_WIDTH, CACHE_AXI_SIZE))::get(this, "", "AXI_INTF", vif))
@@ -45,7 +45,7 @@ package mem_ral_checker_pkg;
 
             @(posedge vif.clk);
             for(int i = 0; i < mem_reg_block::DEPTH; i++) begin
-                reg_block.data_memory.peek(status, i, actual);
+                mem_regs.data_memory.peek(status, i, actual);
                 if((status != UVM_IS_OK) || (actual[FINAL_DATA_WIDTH-1:0] !== '0)) begin
                     fail++;
                     `uvm_error(get_type_name(), $sformatf(
@@ -69,7 +69,7 @@ package mem_ral_checker_pkg;
             beat_addr = write_addr;
             beat_data = vif.MWData;
             beat_strb = vif.MWStrb;
-            reg_block.data_memory.peek(status, beat_addr >> $clog2(FINAL_DATA_WIDTH/8), prior);
+            mem_regs.data_memory.peek(status, beat_addr >> $clog2(FINAL_DATA_WIDTH/8), prior);
             if(status != UVM_IS_OK) begin
                 fail++;
                 `uvm_error(get_type_name(), "pre-write backdoor peek failed")
@@ -95,7 +95,7 @@ package mem_ral_checker_pkg;
             endcase
 
             @(negedge vif.clk);
-            reg_block.data_memory.peek(status, beat_addr >> $clog2(FINAL_DATA_WIDTH/8), after);
+            mem_regs.data_memory.peek(status, beat_addr >> $clog2(FINAL_DATA_WIDTH/8), after);
             if((status != UVM_IS_OK) ||
                (after[FINAL_DATA_WIDTH-1:0] !== expected[FINAL_DATA_WIDTH-1:0])) begin
                 fail++;

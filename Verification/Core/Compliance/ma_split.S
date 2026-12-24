@@ -17,10 +17,9 @@
 #     7 (store), mtval = the first byte of the denied part, no partial store
 #     (Priv §3.7.1.3: each part of a misaligned access is checked separately);
 #     on RV64 also an LD spanning three grains with an entry on the middle one
-#   - misaligned LR -> cause 5, SC and AMOADD -> cause 7, mtval = the address
-#     (Unpriv §13.2, §13.4: an access fault is allowed for an unsupported
-#     misaligned atomic; I/O and atomics raise an access fault, not an
-#     address-misaligned exception)
+#   - misaligned LR -> cause 5, SC and AMOADD -> cause 7, mtval = the address,
+#     when the aligned access could complete; past the end of the page ->
+#     address-misaligned, cause 4 and 6
 # Runs in M mode except the page-fault cases. Ends with a store to tohost:
 # 1 = pass, (n << 1) | 1 = check n failed (n counts the checks in source order).
 # The trap handler checks mcause/mtval/mepc against s1/s2/s3, records the trap
@@ -128,7 +127,7 @@ _start:
     MLD(ld, 8, 4095, D_VAL)
 #endif
 
-    # ---- misaligned atomics: access fault, tval = the address (Unpriv §13.2, §13.4)
+    # ---- misaligned atomics: access fault, tval = the address
     # ---- (the handler clobbers t0, so the address is reloaded for each case)
     la t0, buf
     addi t0, t0, 2
@@ -139,6 +138,14 @@ _start:
     la t0, buf
     addi t0, t0, 2
     TRAP(7, t0, amoadd.w t2, t0, (t0))
+
+    # ---- misaligned atomics past the end of the page: address-misaligned (4/6)
+    la t0, buf + 4094
+    TRAP(4, t0, lr.w t2, (t0))
+    la t0, buf + 4094
+    TRAP(6, t0, sc.w t2, t0, (t0))
+    la t0, buf + 4094
+    TRAP(6, t0, amoadd.w t2, t0, (t0))
 
     # ---- page tables: identity map of RAM, except the page after buf
     # Sv39 (RV64): root -> l1 -> leaf; Sv32 (RV32): root = leaf (Priv §12.3.2)

@@ -24,6 +24,9 @@ module bus_top;
     int unsigned ClintPhase = 7;
 
     bus_interface intf (clk, PClk, CClk);
+    clock_interface clk_intf (clk);
+    axi_agent_interface axi_intf (clk, clk_intf.rst);
+    apb_interface finisher_apb (PClk, PRst), clint_apb (CClk, CRstSel), plic_apb (PClk, PRst), uart_apb (PClk, PRst);
 
     axi_interface #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(SOC_ADDR_WIDTH), .AXI_SIZE(CACHE_AXI_SIZE)) dram_dec (clk), dram_tgt (clk);
     axi_interface #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(SOC_ADDR_WIDTH), .AXI_SIZE(CACHE_AXI_SIZE)) rom_dec (clk), rom_tgt (clk);
@@ -49,6 +52,74 @@ module bus_top;
     logic [31:0] PRDataClint;
     logic        PReadyClint;
     logic        PSlvErrClint;
+
+    assign intf.rst = clk_intf.rst;
+    assign intf.MAWAddr = axi_intf.MAWAddr;
+    assign intf.MAWLen = axi_intf.MAWLen;
+    assign intf.MAWSize = axi_intf.MAWSize;
+    assign intf.MAWBurst = axi_intf.MAWBurst;
+    assign intf.MAWValid = axi_intf.MAWValid;
+    assign intf.MWData = axi_intf.MWData;
+    assign intf.MWStrb = axi_intf.MWStrb;
+    assign intf.MWLast = axi_intf.MWLast;
+    assign intf.MWValid = axi_intf.MWValid;
+    assign intf.MBReady = axi_intf.MBReady;
+    assign intf.MARAddr = axi_intf.MARAddr;
+    assign intf.MARLen = axi_intf.MARLen;
+    assign intf.MARSize = axi_intf.MARSize;
+    assign intf.MARBurst = axi_intf.MARBurst;
+    assign intf.MARValid = axi_intf.MARValid;
+    assign intf.MRReady = axi_intf.MRReady;
+    assign axi_intf.MAWReady = intf.MAWReady;
+    assign axi_intf.MWReady = intf.MWReady;
+    assign axi_intf.MBResp = intf.MBResp;
+    assign axi_intf.MBValid = intf.MBValid;
+    assign axi_intf.MARReady = intf.MARReady;
+    assign axi_intf.MRRData = intf.MRRData;
+    assign axi_intf.MRRResp = intf.MRRResp;
+    assign axi_intf.MRRLast = intf.MRRLast;
+    assign axi_intf.MRRValid = intf.MRRValid;
+
+    assign finisher_apb.PSel = PSelFinisher;
+    assign finisher_apb.PEnable = PEnable;
+    assign finisher_apb.PWrite = PWrite;
+    assign finisher_apb.PAddr = 32'(PAddr);
+    assign finisher_apb.PWData = PWData;
+    assign finisher_apb.PStrb = PStrb;
+    assign finisher_apb.PAUser = PSplit;
+    assign finisher_apb.PRData = PRDataFinisher;
+    assign finisher_apb.PReady = PReadyFinisher;
+    assign finisher_apb.PSlvErr = PSlvErrFinisher;
+    assign clint_apb.PSel = PSelClint;
+    assign clint_apb.PEnable = CPEnable;
+    assign clint_apb.PWrite = CPWrite;
+    assign clint_apb.PAddr = 32'(CPAddr);
+    assign clint_apb.PWData = CPWData;
+    assign clint_apb.PStrb = CPStrb;
+    assign clint_apb.PAUser = CPSplit;
+    assign clint_apb.PRData = PRDataClint;
+    assign clint_apb.PReady = PReadyClint;
+    assign clint_apb.PSlvErr = PSlvErrClint;
+    assign plic_apb.PSel = PSelPlic;
+    assign plic_apb.PEnable = PEnable;
+    assign plic_apb.PWrite = PWrite;
+    assign plic_apb.PAddr = 32'(PAddr);
+    assign plic_apb.PWData = PWData;
+    assign plic_apb.PStrb = PStrb;
+    assign plic_apb.PAUser = PSplit;
+    assign plic_apb.PRData = PRDataPlic;
+    assign plic_apb.PReady = PReadyPlic;
+    assign plic_apb.PSlvErr = PSlvErrPlic;
+    assign uart_apb.PSel = PSelUart;
+    assign uart_apb.PEnable = PEnable;
+    assign uart_apb.PWrite = PWrite;
+    assign uart_apb.PAddr = 32'(PAddr);
+    assign uart_apb.PWData = PWData;
+    assign uart_apb.PStrb = PStrb;
+    assign uart_apb.PAUser = PSplit;
+    assign uart_apb.PRData = PRDataUart;
+    assign uart_apb.PReady = PReadyUart;
+    assign uart_apb.PSlvErr = PSlvErrUart;
 
     localparam int CB_AW = SOC_ADDR_WIDTH;
     localparam int CB_DW = FINAL_DATA_WIDTH;
@@ -669,14 +740,39 @@ module bus_top;
         intf.CPRData  = PRDataClint;
     end
 
-    bind axi_decoder AXI_Assertions #(DATA_WIDTH, ADDR_WIDTH, AXI_SIZE) DecoderAxi (.*);
-    bind axi_decoder decoder_sva #(.ADDR_WIDTH(ADDR_WIDTH), .CLINT_BASE(CLINT_BASE), .CLINT_LOG2(CLINT_LOG2), .IO_BASE(IO_BASE),
+    decoder_window_probe #(.DRAM_LOG2(25)) Window32M (.clk(clk));
+    decoder_window_probe #(.DRAM_LOG2(27)) Window128M (.clk(clk));
+
+    bind axi_decoder : bus_top.DUT AXI_Assertions #(DATA_WIDTH, ADDR_WIDTH, AXI_SIZE) DecoderAxi (.*);
+    bind axi_decoder : bus_top.DUT decoder_sva#(.ADDR_WIDTH(ADDR_WIDTH), .CLINT_BASE(CLINT_BASE), .CLINT_LOG2(CLINT_LOG2), .IO_BASE(IO_BASE),
         .IO_LIMIT(IO_LIMIT), .ROM_BASE(ROM_BASE), .ROM_LOG2(ROM_LOG2), .DRAM_BASE(DRAM_BASE), .DRAM_LOG2(DRAM_LOG2)) DecoderSva
         (.*, .kDram(TgtDram), .kRom(TgtRom), .kApb(TgtApb), .kClint(TgtClint));
+    bind axi_decoder : bus_top.DUT decoder_payload_sva #(ADDR_WIDTH + 8 + AXI_SIZE + $bits(shared_pkg::axi_burst_t)) AwPayloadSva
+        (.clk, .rst, .Valid({DramAWValid, RomAWValid, ApbAWValid, ClintAWValid}),
+         .Target({{DramAWAddr, DramAWLen, DramAWSize, DramAWBurst},
+                  {RomAWAddr, RomAWLen, RomAWSize, RomAWBurst},
+                  {ApbAWAddr, ApbAWLen, ApbAWSize, ApbAWBurst},
+                  {ClintAWAddr, ClintAWLen, ClintAWSize, ClintAWBurst}}),
+         .Manager({MAWAddr, MAWLen, MAWSize, MAWBurst}));
+    bind axi_decoder : bus_top.DUT decoder_payload_sva #(ADDR_WIDTH + 8 + AXI_SIZE + $bits(shared_pkg::axi_burst_t)) ArPayloadSva
+        (.clk, .rst, .Valid({DramARValid, RomARValid, ApbARValid, ClintARValid}),
+         .Target({{DramARAddr, DramARLen, DramARSize, DramARBurst},
+                  {RomARAddr, RomARLen, RomARSize, RomARBurst},
+                  {ApbARAddr, ApbARLen, ApbARSize, ApbARBurst},
+                  {ClintARAddr, ClintARLen, ClintARSize, ClintARBurst}}),
+         .Manager({MARAddr, MARLen, MARSize, MARBurst}));
+    bind axi_decoder : bus_top.DUT decoder_payload_sva #(DATA_WIDTH + DATA_WIDTH/8 + 1) WPayloadSva
+        (.clk, .rst, .Valid({DramWValid, RomWValid, ApbWValid, ClintWValid}),
+         .Target({{DramWData, DramWStrb, DramWLast},
+                  {RomWData, RomWStrb, RomWLast},
+                  {ApbWData, ApbWStrb, ApbWLast},
+                  {ClintWData, ClintWStrb, ClintWLast}}),
+         .Manager({MWData, MWStrb, MWLast}));
     bind axi_sparse_ram AXI_Assertions #(DATA_WIDTH, ADDR_WIDTH, AXI_SIZE) DramAxi (.*);
     bind boot_rom AXI_Assertions #(DATA_WIDTH, ADDR_WIDTH, AXI_SIZE) RomAxi (.*);
     bind axi_apb_bridge AXI_Assertions #(DATA_WIDTH, ADDR_WIDTH, AXI_SIZE) BridgeAxi (.*);
     bind axi_apb_bridge bus_sva #(.NDEV(NDEV), .OFF_W(OFF_W), .DATA_WIDTH(DATA_WIDTH)) BusSva (.*);
+    bind axi_apb_bridge bus_split_sva #(.NDEV(NDEV), .OFF_W(OFF_W), .DATA_WIDTH(DATA_WIDTH)) SplitSva (.*);
 
     // Bench clocks: periods and PClk phase from the command line.
     initial
@@ -813,6 +909,12 @@ module bus_top;
                 test_name = "bus_test";
         end
 
+        uvm_config_db #(virtual clock_interface)::set(null, "", "CLK_INTF", clk_intf);
+        uvm_config_db #(virtual axi_agent_interface)::set(null, "", "AXI_INTF", axi_intf);
+        uvm_config_db #(virtual apb_interface)::set(null, "", "APB0_INTF", finisher_apb);
+        uvm_config_db #(virtual apb_interface)::set(null, "", "APB1_INTF", clint_apb);
+        uvm_config_db #(virtual apb_interface)::set(null, "", "APB2_INTF", plic_apb);
+        uvm_config_db #(virtual apb_interface)::set(null, "", "APB3_INTF", uart_apb);
         uvm_config_db #(virtual bus_interface)::set(null, "", "INTF", intf);
         run_test(test_name);
     end

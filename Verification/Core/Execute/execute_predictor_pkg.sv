@@ -36,6 +36,8 @@ package execute_predictor_pkg;
         fflags_t     ff_issued;
         logic [63:0] held_fp_wb;
         bit          wfi_wait;
+        localparam int FP_DONE_BOUND = 256;
+        int unsigned fp_wait;
 
         // Creates the expected execute item and the CSR model, then clears the pipeline.
         virtual function void build_phase (uvm_phase phase);
@@ -331,12 +333,6 @@ package execute_predictor_pkg;
                 code = 3;
             else if(t.EcallE)                                
                 code = csr.ecall_code();
-            else if(t.AmoE && (t.funct3E inside {3'b010, 3'b011}) &&
-                    ((addr & x_t'(access_size(t.funct3E) - 1)) != 0))
-            begin
-                code = int'(t.MemWriteE ? StoreAccessFault : LoadAccessFault);
-                tval = addr;
-            end
             else if((XL == 32) && (t.FpLoadE || t.FpStoreE) && (t.funct3E == 3'b011) && (addr[1:0] != 2'b00))
             begin
                 code = int'(t.FpStoreE ? StoreAddrMisaligned : LoadAddrMisaligned);
@@ -426,6 +422,15 @@ package execute_predictor_pkg;
             else
                 exp.CsrOutPC = sret_taken ? csr.sepc : csr.mepc;
             exp_port.write(exp);
+
+            if(!t.rst || !t.ValidE || !t.FPUValidE || t.FPUDoneE || exp.TrapIsSet || exp.SerializeM)
+                fp_wait = 0;
+            else if(!t.StallM)
+            begin
+                fp_wait++;
+                if(fp_wait == FP_DONE_BOUND + 1)
+                    `uvm_error(get_type_name(), $sformatf("FP operation %s not done after %0d unstalled cycles", t.FPUControlE.name(), FP_DONE_BOUND))
+            end
 
             if(t.rst)
             begin

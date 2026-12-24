@@ -224,3 +224,94 @@ module bus_sva
     a_paddr_idle_cover: cover property (@(posedge PClk) disable iff ($sampled(PRst) !== 1'b1) (PSel == '0) |-> (PAddr == '0));
 
 endmodule
+
+// Used by bus_top via bind axi_apb_bridge as SplitSva.
+module bus_split_sva
+#(
+    parameter int NDEV  = 3,
+    parameter int OFF_W = 26,
+    parameter int DATA_WIDTH = 64
+)
+(
+    input logic             PClk,
+    input logic             PRst,
+    input logic [NDEV-1:0]  PSel,
+    input logic             PEnable,
+    input logic             PWrite,
+    input logic             PSplit,
+    input logic [OFF_W-1:0] PAddr,
+    input logic [NDEV-1:0]  PReady,
+    input logic [NDEV-1:0]  PSlvErr
+);
+
+    default clocking @(posedge PClk);
+    endclocking
+
+    logic Done;
+    logic PairOpen;
+
+    // Derives the completion of an APB access.
+    always_comb
+    begin
+        Done = PEnable && |(PSel & PReady);
+    end
+
+    // Tracks a completed low half whose high half is still due.
+    always @(posedge PClk or negedge PRst)
+    begin
+        if (!PRst)
+            PairOpen <= 1'b0;
+        else if (Done)
+            PairOpen <= PSplit && !PAddr[2];
+    end
+
+    // Checks that no APB select or enable is driven during reset.
+    a_apb_reset_quiet: assert property (PRst === 1'b0 |-> !(|PSel) && !PEnable)
+        else uvm_report_error("SVA_SPLIT", "APB bus driven during reset");
+    // Covers the a_apb_reset_quiet property.
+    a_apb_reset_quiet_cover: cover property (PRst === 1'b0 |-> !(|PSel) && !PEnable);
+
+    // Checks that a selected access is split only on a 64-bit data bus.
+    a_psplit_only_wide: assert property (disable iff ($sampled(PRst) !== 1'b1) (|PSel) && PSplit |-> DATA_WIDTH == 64)
+        else uvm_report_error("SVA_SPLIT", "PSplit high on a 32-bit data bus");
+    // Covers a selected cycle that meets the a_psplit_only_wide property.
+    a_psplit_only_wide_cover: cover property (disable iff ($sampled(PRst) !== 1'b1)
+                                              (|PSel) && (!PSplit || DATA_WIDTH == 64));
+
+    // Checks that PSplit does not change before the access completes.
+    a_psplit_stable: assert property (disable iff ($sampled(PRst) !== 1'b1) (|PSel) && !Done |=> $stable(PSplit))
+        else uvm_report_error("SVA_SPLIT", "PSplit changed during a transfer");
+    // Covers the a_psplit_stable property.
+    a_psplit_stable_cover: cover property (disable iff ($sampled(PRst) !== 1'b1) (|PSel) && !Done |=> $stable(PSplit));
+
+    if (DATA_WIDTH == 64)
+    begin : g_wide
+        // A split low half is followed, with PSplit held, by the high half of the same word, direction and device.
+        property p_psplit_pair;
+            logic [OFF_W-1:0] a;
+            logic [NDEV-1:0]  s;
+            logic             w;
+            disable iff ($sampled(PRst) !== 1'b1)
+            (Done && PSplit && !PAddr[2], a = PAddr, s = PSel, w = PWrite) |=>
+                (PSplit && !(|PSel))[*0:$] ##1 (PSel == s && !PEnable && PSplit && PWrite == w && PAddr == (a | OFF_W'(4)));
+        endproperty
+
+        // Checks the p_psplit_pair property.
+        a_psplit_pair: assert property (p_psplit_pair)
+            else uvm_report_error("SVA_SPLIT", "split low half not followed by its high half under PSplit");
+        // Covers the a_psplit_pair property.
+        a_psplit_pair_cover: cover property (p_psplit_pair);
+
+        // Checks that a split high half follows a split low half.
+        a_psplit_high_after_low: assert property (disable iff ($sampled(PRst) !== 1'b1) (|PSel) && PSplit && PAddr[2] |-> PairOpen)
+            else uvm_report_error("SVA_SPLIT", "split high half without a low half");
+        // Covers the a_psplit_high_after_low property.
+        a_psplit_high_after_low_cover: cover property (disable iff ($sampled(PRst) !== 1'b1) (|PSel) && PSplit && PAddr[2] |-> PairOpen);
+
+        // Covers a split low half that answers PSLVERR.
+        c_psplit_err_lo: cover property (disable iff ($sampled(PRst) !== 1'b1) Done && PSplit && !PAddr[2] && |(PSel & PSlvErr));
+        // Covers a split high half that answers PSLVERR.
+        c_psplit_err_hi: cover property (disable iff ($sampled(PRst) !== 1'b1) Done && PSplit && PAddr[2] && |(PSel & PSlvErr));
+    end
+
+endmodule

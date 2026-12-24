@@ -49,7 +49,7 @@ module axi_sparse_ram
     logic [ADDR_WIDTH-1:0] raddr, waddr;
     logic [AXI_SIZE-1:0]   rsize, wsize;
     axi_burst_t            rburst, wburst;
-    logic [7:0]            rlen, rcnt;
+    logic [7:0]            rlen, rcnt, wlen;
     logic                  read_active, write_active;
 
     bit [DATA_WIDTH-1:0]   dense [];
@@ -84,10 +84,16 @@ module axi_sparse_ram
         end
     endfunction:read_word
 
-    // Returns the address of the next beat of a burst.
-    function automatic logic [ADDR_WIDTH-1:0] next_addr (input logic [ADDR_WIDTH-1:0] addr,
-                                                          input logic [AXI_SIZE-1:0] size, input axi_burst_t burst);
-        next_addr = (burst == FIXED) ? addr : addr + (ADDR_WIDTH'(1) << size);
+    // Returns the address of the next beat of a burst; a WRAP burst wraps at the size of the whole burst.
+    function automatic logic [ADDR_WIDTH-1:0] next_addr (input logic [ADDR_WIDTH-1:0] addr, input logic [AXI_SIZE-1:0] size,
+                                                          input axi_burst_t burst, input logic [7:0] len);
+        logic [ADDR_WIDTH-1:0] mask;
+        next_addr = addr + (ADDR_WIDTH'(1) << size);
+        mask = ((ADDR_WIDTH'(len) + ADDR_WIDTH'(1)) << size) - ADDR_WIDTH'(1);
+        if (burst == FIXED)
+            next_addr = addr;
+        else if (burst == WRAP)
+            next_addr = (addr & ~mask) | (next_addr & mask);
     endfunction:next_addr
 
     assign MARReady = !read_active;
@@ -96,9 +102,15 @@ module axi_sparse_ram
 
     axi_resp_t  werr = AXI_OKAY;
 
-    // Returns the error response keyed by bits 11:4 of the address when keyed errors are enabled.
+    bit                    err_on;
+    logic [ADDR_WIDTH-1:0] err_base, err_last;
+    axi_resp_t             err_resp = AXI_SLVERR;
+
+    // Returns the error response of the run-time error window, or the one keyed by bits 11:4 of the address when enabled.
     function automatic axi_resp_t key_resp (input logic [ADDR_WIDTH-1:0] addr);
         key_resp = AXI_OKAY;
+        if (err_on && addr >= err_base && addr <= err_last)
+            key_resp = err_resp;
         if (KEYED_ERR)
         begin
             if (addr[11:4] == 8'hEE)
@@ -132,6 +144,7 @@ module axi_sparse_ram
             rcnt  <= '0;
             rsize <= '0;
             wsize <= '0;
+            wlen  <= '0;
             rburst <= FIXED;
             wburst <= FIXED;
             werr   <= AXI_OKAY;
@@ -161,8 +174,8 @@ module axi_sparse_ram
                 else
                 begin
                     rcnt    <= rcnt + 8'd1;
-                    raddr   <= next_addr(raddr, rsize, rburst);
-                    MRRData <= read_word(next_addr(raddr, rsize, rburst));
+                    raddr   <= next_addr(raddr, rsize, rburst, rlen);
+                    MRRData <= read_word(next_addr(raddr, rsize, rburst, rlen));
                     MRRLast <= ((rcnt + 8'd1) == rlen);
                 end
             end
@@ -174,6 +187,7 @@ module axi_sparse_ram
                 waddr  <= MAWAddr;
                 wsize  <= MAWSize;
                 wburst <= MAWBurst;
+                wlen   <= MAWLen;
             end
             else if (MWValid && MWReady)
             begin
@@ -189,7 +203,7 @@ module axi_sparse_ram
                 end
                 if (key_resp(waddr) == AXI_DECERR || (key_resp(waddr) == AXI_SLVERR && werr == AXI_OKAY))
                     werr <= key_resp(waddr);
-                waddr <= next_addr(waddr, wsize, wburst);
+                waddr <= next_addr(waddr, wsize, wburst, wlen);
                 if (MWLast)
                 begin
                     write_active <= 1'b0;
@@ -200,8 +214,5 @@ module axi_sparse_ram
                 MBValid <= 1'b0;
         end
     end
-
-    logic unused_len;
-    assign unused_len = ^MAWLen;
 
 endmodule

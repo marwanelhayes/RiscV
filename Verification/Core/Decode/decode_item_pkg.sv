@@ -158,7 +158,7 @@ package decode_item_pkg;
                 InstructionD[24:20] dist {5'd0 := 50, 5'd1 := 20, [5'd2:5'd31] := 30};
         }
 
-        constraint NoZeroReg { !(RdW inside{zero}); }
+        constraint ZeroRegProb { RdW dist {zero:=1, [ra:t6]:/31}; }
 
         constraint FlushEProb { FlushE dist {0:=80,1:=20}; }
 

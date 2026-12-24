@@ -1,4 +1,4 @@
-// Used by uart_agent_pkg.
+// Used by uart_env_pkg.
 package uart_monitor_pkg;
 
     import uvm_pkg::*;
@@ -6,7 +6,7 @@ package uart_monitor_pkg;
     import tb_base_pkg::*;
     import uart_item_pkg::*;
 
-    // Used by uart_agent_pkg as the monitor parameter of uart_agent.
+    // Used by uart_env_pkg as the monitor parameter of uart_env.
     class uart_monitor extends base_monitor #(uart_item, virtual uart_interface);
 
         `uvm_component_utils(uart_monitor)

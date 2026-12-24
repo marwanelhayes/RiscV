@@ -5,231 +5,279 @@ package soc_test_pkg;
     `include "uvm_macros.svh"
     import shared_pkg::*;
     import tb_base_pkg::*;
+    import soc_config_pkg::*;
+    import soc_env_pkg::*;
+    import soc_seq_pkg::*;
+    import soc_console_pkg::*;
+    import axi_slave_item_pkg::*;
 
     localparam int SOC_TIMEOUT_CYCLES = 500000;
     localparam int SOC_DRAIN_CYCLES   = 64;
 
-    // Used by soc_top via run_test("soc_test").
-    class soc_test extends uvm_test;
+    // Used by the SoC tests as the base class: runs a program beside the main sequence and reports how it ended.
+    virtual class soc_base_test #(type SEQ = soc_vseq) extends block_test #(soc_config, soc_env, SEQ, virtual soc_interface);
 
-        `uvm_component_utils(soc_test)
-
-        virtual soc_interface intf;
         longint unsigned max_cycles = SOC_TIMEOUT_CYCLES;
-        string uart_text;
-        string tail;
-        string done_str;
-        string rx_after = "# ";
-        int    rx_gap = 20000;
-        bit    system;
-        bit    rx_go;
-        bit    uart_done;
-        bit    timed_out;
         longint unsigned cycle;
-        int    log_fd;
+        bit              timed_out;
+        string           reason = "max_cycles";
 
-        localparam int TAIL_MAX = 256;
         localparam int HEARTBEAT_LOG2 = 24;
 
         // Constructs the SoC test under the given name and parent.
-        function new (string name = "soc_test", uvm_component parent = null);
+        function new (string name = "soc_base_test", uvm_component parent = null);
             super.new(name, parent);
         endfunction:new
 
-        // Reads the interface and the plusargs that set the cycle budget and UART options.
+        // Reads the cycle budget of the run and the clock divider of the top.
         virtual function void build_phase (uvm_phase phase);
-            int unsigned soc_timeout;
             super.build_phase(phase);
-            if(!uvm_config_db #(virtual soc_interface)::get(this, "", "INTF", intf))
-                `uvm_fatal(get_type_name(), "Couldn't receive soc interface")
-            if($value$plusargs("SOC_TIMEOUT=%d", soc_timeout))
-                max_cycles = soc_timeout;
+            if(!uvm_config_db #(int)::get(this, "", "PCLK_DIV", configuration.pclk_div))
+                `uvm_fatal(get_type_name(), "Couldn't receive the clock divider")
+            void'($value$plusargs("SOC_TIMEOUT=%d", max_cycles));
             void'($value$plusargs("MAX_CYCLES=%d", max_cycles));
-            void'($value$plusargs("UART_DONE=%s", done_str));
-            void'($value$plusargs("UART_RX_AFTER=%s", rx_after));
-            void'($value$plusargs("UART_RX_GAP=%d", rx_gap));
-            system = $test$plusargs("IMAGE");
+            run_limit = 2 * (max_cycles + SOC_DRAIN_CYCLES) * CLK_PERIOD * 1ns;
         endfunction:build_phase
 
-        // Returns 1 when the UART tail ends with s.
-        function automatic bit tx_ends_with (string s);
-            int n = s.len();
-            return (n != 0) && (tail.len() >= n) && (tail.substr(tail.len() - n, tail.len() - 1) == s);
-        endfunction:tx_ends_with
-
-        // Appends each transmitted UART byte to the log file, uart_text and tail.
-        task uart_tx ();
-            forever
-            begin
-                @(intf.pck);
-                if(intf.pck.UartTxValid)
-                begin
-                    string c = $sformatf("%c", intf.pck.UartTxByte);
-                    if(!system)
-                        uart_text = {uart_text, c};
-                    tail = {tail, c};
-                    if(tail.len() > TAIL_MAX)
-                        tail = tail.substr(tail.len() - TAIL_MAX, tail.len() - 1);
-                    $fwrite(log_fd, "%c", intf.pck.UartTxByte);
-                    if(intf.pck.UartTxByte == 8'h0A)
-                        $fflush(log_fd);
-                    if(tx_ends_with(rx_after))
-                        rx_go = 1;
-                    if(tx_ends_with(done_str))
-                        uart_done = 1;
-                end
-            end
-        endtask:uart_tx
-
-        // Counts clock cycles, prints a heartbeat, and sets timed_out at the cycle budget.
+        // Counts the clock cycles after reset, prints a heartbeat, and sets timed_out at the cycle budget.
         task count_cycles ();
             forever
             begin
-                @(intf.pck);
+                @(configuration.vif.pck);
                 cycle++;
                 if(cycle[HEARTBEAT_LOG2-1:0] == 0)
-                    $display("[hb] cycle %0d minstret %0d pc %h priv %0d", cycle, intf.pck.Minstret, intf.pck.PcM, intf.pck.Priv);
+                    `uvm_info(get_type_name(), $sformatf("[hb] cycle %0d minstret %0d pc %h priv %0d", cycle, configuration.vif.pck.Minstret,
+                                                         configuration.vif.pck.PcM, configuration.vif.pck.Priv), UVM_LOW)
                 if(cycle == max_cycles)
                     timed_out = 1;
             end
         endtask:count_cycles
 
-        // Injects every byte of the file as raw UART RX, rx_gap clocks apart, once rx_go is set.
-        task uart_rx_raw (string path);
-            int fd;
-            int c;
-            wait(rx_go);
-            fd = $fopen(path, "r");
+        // Returns 1 when the program ended with the finisher result that this test wants.
+        virtual function bit good_finish ();
+            return configuration.vif.pck.SimPass && (configuration.vif.pck.SimCode == 0);
+        endfunction:good_finish
+
+        // Compares the UART output with the expected file of the program, when there is one.
+        function void check_output ();
+            string path = program_file("uart.expect");
+            string expected;
+            int    c;
+            int    fd = $fopen(path, "r");
             if(fd == 0)
-                `uvm_fatal(get_type_name(), $sformatf("cannot open the UART RX file %s", path))
+                return;
             c = $fgetc(fd);
             while(c != -1)
             begin
-                intf.rx_byte(rx_gap, 8'(c));
+                expected = {expected, $sformatf("%c", c)};
                 c = $fgetc(fd);
             end
             $fclose(fd);
-        endtask:uart_rx_raw
+            if(env.console.text != expected)
+                `uvm_error(get_type_name(), $sformatf("UART output differs from %s\n  got     : \"%s\"\n  expected: \"%s\"", path, env.console.text, expected))
+            else
+                `uvm_info(get_type_name(), $sformatf("UART output matches %s (%0d bytes)", path, expected.len()), UVM_LOW)
+        endfunction:check_output
 
-        // Injects the RX bytes listed as "<delay> <hex byte>" per line, skipping other lines.
-        task uart_rx (string path);
-            int    fd;
-            int    delay;
-            int    value;
-            string line;
-            fd = $fopen(path, "r");
-            if(fd == 0)
-                `uvm_fatal(get_type_name(), $sformatf("cannot open the UART RX file %s", path))
-            while($fgets(line, fd))
-            begin
-                if($sscanf(line, "%d %h", delay, value) == 2)
-                    intf.rx_byte(delay, 8'(value));
-            end
-            $fclose(fd);
-        endtask:uart_rx
-
-        // Returns the contents of a file as a string.
-        function string read_file (string path);
-            int fd;
-            int c;
-            string s = "";
-            fd = $fopen(path, "r");
-            c = $fgetc(fd);
-            while(c != -1)
-            begin
-                s = {s, $sformatf("%c", c)};
-                c = $fgetc(fd);
-            end
-            $fclose(fd);
-            return s;
-        endfunction:read_file
-
-        // Runs the program to its finisher or budget, checks the UART output and reports the result.
-        virtual task run_phase (uvm_phase phase);
-            uvm_event final_ev = uvm_event_pool::get_global("ISS_FINAL");
-            string    rx_file;
-            string    log_path;
-            string    reason;
-            string    expect_file;
-            string    expected;
-            bit       finished;
-            int       fd;
-
-            phase.raise_objection(this);
-            if(!$value$plusargs("UART_LOG=%s", log_path))
-                log_path = "uart.log";
-            log_fd = $fopen(log_path, "w");
-            intf.initialize();
-            `uvm_info(get_type_name(), $sformatf("Starting the SoC program, budget %0d cycles", max_cycles), UVM_LOW)
-            fork
-                uart_tx();
-                count_cycles();
-            join_none
-            if($value$plusargs("UART_RX=%s", rx_file))
-            fork
-                if(system)
-                    uart_rx_raw(rx_file);
-                else
-                    uart_rx(rx_file);
-            join_none
-
+        // Waits for the finisher, the done string or the cycle budget, and then tells the main sequence to end.
+        task watch_program ();
             fork
                 begin
-                    fork
-                        begin
-                            @(intf.pck iff intf.pck.SimFinish);
-                            finished = 1;
-                        end
-                        wait(timed_out);
-                        wait(uart_done);
-                    join_any
-                    disable fork;
+                    @(configuration.vif.pck iff configuration.vif.pck.SimFinish === 1'b1);
+                    reason = "finisher";
                 end
-            join
+                wait (timed_out);
+                begin
+                    wait (env.console.done);
+                    reason = "uart_done";
+                end
+            join_any
+            main_sequence.ended = 1;
+        endtask:watch_program
 
-            if(finished)
-                reason = "finisher";
-            else if(uart_done)
-                reason = "uart_done";
-            else
-                reason = "max_cycles";
+        // Waits for the end of reset and starts to watch the program.
+        virtual task pre_main ();
+            @(configuration.vif.pck iff configuration.vif.pck.rst === 1'b1);
+            `uvm_info(get_type_name(), $sformatf("Starting the SoC program, budget %0d cycles", max_cycles), UVM_LOW)
+            fork
+                count_cycles();
+                watch_program();
+            join_none
+        endtask:pre_main
 
-            if(uart_done && !finished)
-                `uvm_info(get_type_name(), $sformatf("PASS candidate: the UART output ended with \"%s\"", done_str), UVM_LOW)
-            else if(!finished)
-                `uvm_error(get_type_name(), $sformatf("no finisher write within %0d cycles", max_cycles))
-            else if(!intf.pck.SimPass)
-                `uvm_error(get_type_name(), $sformatf("FAIL: the program wrote the finisher fail code %0d", intf.pck.SimCode))
-            else
-                `uvm_info(get_type_name(), "PASS: the program wrote the finisher pass code", UVM_LOW)
-
-            repeat(SOC_DRAIN_CYCLES) @(intf.pck);
+        // Waits for the end of the program, lets the chip settle, checks the UART output and reports the result.
+        virtual task post_main ();
+            uvm_event         final_ev = uvm_event_pool::get_global("ISS_FINAL");
+            uvm_report_server rs = uvm_report_server::get_server();
+            bit               ok;
+            wait (main_sequence.ended);
+            ok = (reason == "uart_done") || (reason == "finisher" && good_finish());
+            if(!ok)
+                `uvm_error(get_type_name(), $sformatf("wrong end of the program: %s after %0d cycles, pass=%0d code=%0d", reason, cycle,
+                                                      configuration.vif.pck.SimPass, configuration.vif.pck.SimCode))
+            repeat(SOC_DRAIN_CYCLES) @(configuration.vif.pck);
             final_ev.trigger();
-            @(intf.pck);
+            @(configuration.vif.pck);
+            check_output();
+            ok &= (rs.get_severity_count(UVM_ERROR) == 0) && (rs.get_severity_count(UVM_FATAL) == 0);
+            `uvm_info(get_type_name(), $sformatf("SOC RESULT %s reason=%s cycles=%0d minstret=%0d", ok ? "PASS" : "FAIL", reason, cycle, configuration.vif.pck.Minstret), UVM_LOW)
+        endtask:post_main
 
-            expect_file = program_file("uart.expect");
-            fd = $fopen(expect_file, "r");
-            if(fd != 0)
-            begin
-                $fclose(fd);
-                expected = read_file(expect_file);
-                if(uart_text != expected)
-                    `uvm_error(get_type_name(), $sformatf("UART output differs from %s\n  got     : \"%s\"\n  expected: \"%s\"",
-                                                          expect_file, uart_text, expected))
-                else
-                    `uvm_info(get_type_name(), $sformatf("UART output matches %s (%0d bytes)", expect_file, expected.len()), UVM_LOW)
-            end
-            $fclose(log_fd);
+    endclass:soc_base_test
 
-            begin
-                uvm_report_server rs = uvm_report_server::get_server();
-                bit ok = (finished ? intf.pck.SimPass : uart_done) &&
-                         (rs.get_severity_count(UVM_ERROR) == 0) && (rs.get_severity_count(UVM_FATAL) == 0);
-                $display("SOC RESULT %s reason=%s cycles=%0d minstret=%0d", ok ? "PASS" : "FAIL", reason, cycle, intf.pck.Minstret);
-            end
-            phase.drop_objection(this);
-        endtask:run_phase
+    // Used by soc_top via run_test("soc_test"): one program with the receive file of the command line.
+    class soc_test extends soc_base_test #(soc_vseq);
+
+        `uvm_component_utils(soc_test)
+
+        // Constructs the test under the given name and parent.
+        function new (string name = "soc_test", uvm_component parent = null);
+            super.new(name, parent);
+        endfunction:new
 
     endclass:soc_test
+
+    // Used by regress.sh: the traffic program under random received bytes.
+    class soc_irq_test extends soc_base_test #(soc_irq_vseq);
+
+        `uvm_component_utils(soc_irq_test)
+
+        // Constructs the test under the given name and parent.
+        function new (string name = "soc_irq_test", uvm_component parent = null);
+            super.new(name, parent);
+        endfunction:new
+
+    endclass:soc_irq_test
+
+    // Used by regress.sh: the traffic program under bursts that overflow the receive FIFO.
+    class soc_overflow_test extends soc_base_test #(soc_overflow_vseq);
+
+        `uvm_component_utils(soc_overflow_test)
+
+        // Constructs the test under the given name and parent.
+        function new (string name = "soc_overflow_test", uvm_component parent = null);
+            super.new(name, parent);
+        endfunction:new
+
+    endclass:soc_overflow_test
+
+    // Used by regress.sh: the traffic program with resets in the middle.
+    class soc_reset_test extends soc_base_test #(soc_reset_vseq);
+
+        `uvm_component_utils(soc_reset_test)
+
+        // Constructs the test under the given name and parent.
+        function new (string name = "soc_reset_test", uvm_component parent = null);
+            super.new(name, parent);
+        endfunction:new
+
+    endclass:soc_reset_test
+
+    // Used by regress.sh: the traffic program with random memory stalls.
+    class soc_stall_test extends soc_base_test #(soc_stall_vseq);
+
+        `uvm_component_utils(soc_stall_test)
+
+        // Constructs the test under the given name and parent.
+        function new (string name = "soc_stall_test", uvm_component parent = null);
+            super.new(name, parent);
+        endfunction:new
+
+    endclass:soc_stall_test
+
+    // Used by regress.sh: the traffic program with bursts, stalls and resets.
+    class soc_mix_test extends soc_base_test #(soc_mix_vseq);
+
+        `uvm_component_utils(soc_mix_test)
+
+        // Constructs the test under the given name and parent.
+        function new (string name = "soc_mix_test", uvm_component parent = null);
+            super.new(name, parent);
+        endfunction:new
+
+    endclass:soc_mix_test
+
+    // Used by soc_error_test: the alternating error window up to the first mark, then one window change per program mark.
+    class soc_wberr_vseq extends soc_vseq;
+
+        `uvm_object_utils(soc_wberr_vseq)
+
+        // Constructs the virtual sequence.
+        function new (string name = "soc_wberr_vseq");
+            super.new(name);
+        endfunction:new
+
+        localparam logic [7:0] GO_BYTE = 8'h67;
+
+        // Holds the error window of the error page on or off.
+        task window (bit on, axi_resp_t resp);
+            axi_slave_item it = axi_slave_item::type_id::create("it");
+            it.NoError.constraint_mode(0);
+            if(!it.randomize() with {ErrOn == on; ErrBase == ERROR_PAGE; ErrLast == ERROR_PAGE + 32'hFFF; StallPct == 0;
+                                     Cycles <= 400; ErrResp == resp;})
+                `uvm_error(get_type_name(), "Error window randomization failed")
+            send_on(p_sequencer.mem_sqr, it);
+        endtask:window
+
+        // Sets the window, lets the program go on and holds the window until its next mark.
+        task answer (bit on, axi_resp_t resp, string mark);
+            window(on, resp);
+            send_byte(1, GO_BYTE);
+            while(!ended && !p_sequencer.console.ends_with(mark))
+                window(on, resp);
+        endtask:answer
+
+        // Runs the plain error sequence up to the first mark and then follows the marks of the program.
+        virtual task body ();
+            soc_error_vseq first = soc_error_vseq::type_id::create("first");
+            fork
+                first.start(p_sequencer);
+                begin
+                    while(!ended && !p_sequencer.console.ends_with("A"))
+                        idle(100);
+                    first.ended = 1;
+                end
+            join
+            answer(1'b0, AXI_SLVERR, "B");
+            answer(1'b1, AXI_SLVERR, "C");
+            answer(1'b0, AXI_SLVERR, "D");
+            answer(1'b1, AXI_DECERR, "E");
+            window(1'b0, AXI_SLVERR);
+            send_byte(1, GO_BYTE);
+            `uvm_info("DIRECTED", "DIRECTED soc_writeback_error", UVM_LOW)
+        endtask:body
+
+    endclass:soc_wberr_vseq
+
+    // Used by regress.sh: a program that accesses a memory page with error responses.
+    class soc_error_test extends soc_base_test #(soc_wberr_vseq);
+
+        `uvm_component_utils(soc_error_test)
+
+        // Constructs the test under the given name and parent.
+        function new (string name = "soc_error_test", uvm_component parent = null);
+            super.new(name, parent);
+        endfunction:new
+
+    endclass:soc_error_test
+
+    // Used by regress.sh: the program must end with the fail code of the finisher.
+    class soc_fail_test extends soc_test;
+
+        `uvm_component_utils(soc_fail_test)
+
+        // Constructs the test under the given name and parent.
+        function new (string name = "soc_fail_test", uvm_component parent = null);
+            super.new(name, parent);
+        endfunction:new
+
+        localparam logic [15:0] FAIL_CODE = 16'h002A;
+
+        // Returns 1 when the finisher reported a fail with the expected code.
+        virtual function bit good_finish ();
+            return !configuration.vif.pck.SimPass && (configuration.vif.pck.SimCode == FAIL_CODE);
+        endfunction:good_finish
+
+    endclass:soc_fail_test
 
 endpackage:soc_test_pkg

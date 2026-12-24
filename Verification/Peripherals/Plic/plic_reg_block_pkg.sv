@@ -4,36 +4,18 @@ package plic_reg_block_pkg;
     import uvm_pkg::*;
     `include "uvm_macros.svh"
     import shared_pkg::*;
+    import apb_reg_adapter_pkg::*;
     import plic_item_pkg::*;
 
     // Used by plic_reg_block in this package as its register type.
-    class plic_reg extends uvm_reg;
+    class plic_reg extends apb_reg;
 
         `uvm_object_utils(plic_reg)
 
-        bit [PLIC_OFF_W-1:0] offset = '0;
-
         // Creates the register with its name, a 32-bit width and no coverage.
         function new (string name = "plic_reg");
-            super.new(name, 32, UVM_NO_COVERAGE);
+            super.new(name);
         endfunction:new
-
-        // Deposits a backdoor write into the flops as a state change.
-        virtual task backdoor_write (uvm_reg_item rw);
-            virtual plic_interface vif;
-            plic_item it = plic_item::type_id::create("bd_item");
-            if (!uvm_config_db #(virtual plic_interface)::get(null, "", "INTF", vif))
-                `uvm_fatal(get_type_name(), "INTF not set by the top")
-            it.rst = 1'b1;
-            it.Kind = K_PRIORITY;
-            it.PWrite = 1'b1;
-            it.PAddr = offset;
-            it.PWData = 32'(rw.value[0]);
-            it.PStrb = 4'hF;
-            it.IrqSources = vif.IrqSources;
-            vif.drv2intf(it);
-            rw.status = UVM_IS_OK;
-        endtask:backdoor_write
 
         // Adds a named field of the register with its backdoor signal.
         function void add_named (string fname, int lsb, int size, string access, bit volatile_f, string hdl);

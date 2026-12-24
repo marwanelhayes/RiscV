@@ -32,6 +32,13 @@ package tb_base_pkg;
         uvm_active_passive_enum enable;
         VIF vif;
 
+        // Sets the mode and takes the interface that the top registered under the given name.
+        function void load (uvm_component cntxt, string intf, uvm_active_passive_enum mode);
+            enable = mode;
+            if(!uvm_config_db #(VIF)::get(cntxt, "", intf, vif))
+                `uvm_fatal(get_type_name(), {"Couldn't receive interface ", intf})
+        endfunction:load
+
     endclass:base_config
 
     // Used by bus_driver_pkg, hazard_driver_pkg and other *_driver_pkg packages as the base class.
@@ -139,6 +146,36 @@ package tb_base_pkg;
 
     endclass:base_agent
 
+    // Used by environments whose stimulus comes from shared agents: the monitor of the block interface, with no driver.
+    class base_tap #(type MON, type CFG) extends uvm_agent;
+
+        `uvm_component_param_utils(base_tap #(MON, CFG))
+
+        // Constructs the tap under the given parent.
+        function new (string name = "base_tap", uvm_component parent = null);
+            super.new(name, parent);
+        endfunction:new
+
+        MON mon;
+        CFG configuration;
+        uvm_sequencer_base seq;
+
+        // Creates the monitor.
+        virtual function void build_phase (uvm_phase phase);
+            super.build_phase(phase);
+            if(!uvm_config_db #(CFG)::get(this, "", "CONFG", configuration))
+                `uvm_fatal(get_type_name(), "Tap couldn't receive configuration object")
+            mon = MON::type_id::create("mon", this);
+        endfunction:build_phase
+
+        // Gives the monitor its interface.
+        virtual function void connect_phase (uvm_phase phase);
+            super.connect_phase(phase);
+            mon.vif = configuration.vif;
+        endfunction:connect_phase
+
+    endclass:base_tap
+
     // Used by bus_predictor_pkg, hazard_predictor_pkg and other *_predictor_pkg packages as the base class.
     virtual class base_predictor #(type ITEM) extends uvm_subscriber #(ITEM);
 
@@ -172,6 +209,8 @@ package tb_base_pkg;
 
         int success;
         int fail;
+        bit unpaired;
+        bit may_be_idle;
 
         // Creates the actual and expected analysis FIFOs.
         virtual function void build_phase (uvm_phase phase);
@@ -183,10 +222,13 @@ package tb_base_pkg;
         // Compares actual and expected items in arrival order until the run ends.
         virtual task run_phase (uvm_phase phase);
             ITEM act, exp;
+            super.run_phase(phase);
             forever
             begin
                 actual_fifo.get(act);
+                unpaired = 1;
                 expected_fifo.get(exp);
+                unpaired = 0;
                 check_one(act, exp);
             end
         endtask:run_phase
@@ -213,6 +255,16 @@ package tb_base_pkg;
             end
         endfunction:check_one
 
+        // Fails when items are left without a partner or when nothing was compared in a run that must have items.
+        virtual function void check_phase (uvm_phase phase);
+            super.check_phase(phase);
+            if(unpaired || actual_fifo.used() != 0 || expected_fifo.used() != 0)
+                `uvm_error(get_type_name(), $sformatf("Items left over: %0d actual, %0d expected",
+                                                      actual_fifo.used() + unpaired, expected_fifo.used()))
+            if(success + fail == 0 && !may_be_idle)
+                `uvm_error(get_type_name(), "No item was compared")
+        endfunction:check_phase
+
         // Prints the success and fail counts.
         virtual function void report_phase (uvm_phase phase);
             super.report_phase(phase);
@@ -237,6 +289,7 @@ package tb_base_pkg;
         SUB   sub;
         PRED  predictor;
         CFG   configuration;
+        uvm_sequencer_base main_sqr;
 
         // Receives the configuration, shares it with the agent and creates the sub-components.
         virtual function void build_phase (uvm_phase phase);
@@ -253,6 +306,7 @@ package tb_base_pkg;
         // Connects the monitor output to the coverage subscriber, the predictor and the actual FIFO.
         virtual function void connect_phase (uvm_phase phase);
             super.connect_phase(phase);
+            main_sqr = agent.seq;
             agent.mon.mon_port.connect(sub.analysis_export);
             agent.mon.mon_port.connect(predictor.analysis_export);
             agent.mon.mon_port.connect(scoreboard.actual_fifo.analysis_export);
@@ -304,9 +358,12 @@ package tb_base_pkg;
             super.new(name, parent);
         endfunction:new
 
-        // Prints the component topology after elaboration.
+        time run_limit = 100ms;
+
+        // Sets the simulated time limit of a hung test and prints the component topology.
         virtual function void end_of_elaboration_phase (uvm_phase phase);
             super.end_of_elaboration_phase(phase);
+            uvm_top.set_timeout(run_limit);
             uvm_top.print_topology();
         endfunction:end_of_elaboration_phase
 
@@ -346,11 +403,14 @@ package tb_base_pkg;
         virtual task post_main ();
         endtask:post_main
 
-        // Raises the objection, runs the hooks around the main sequence, then drops the objection.
+        // Runs the hooks around the main sequence under an objection; the drain time lets the monitors sample the last item.
         virtual task run_phase (uvm_phase phase);
+            uvm_objection objection = phase.get_objection();
+            super.run_phase(phase);
+            objection.set_drain_time(this, 200ns);
             phase.raise_objection(this);
             pre_main();
-            main_sequence.start(env.agent.seq);
+            main_sequence.start(env.main_sqr);
             post_main();
             phase.drop_objection(this);
         endtask:run_phase

@@ -20,15 +20,18 @@ package tlb_test_pkg;
         endfunction:new
 
         tlb_fill_seq fill_sequence;
+        tlb_super_flush_seq super_flush_sequence;
 
-        // Creates the fill sequence for the test.
+        // Creates the fill and superpage flush sequences for the test.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             fill_sequence = tlb_fill_seq::type_id::create("fill_sequence",this);
+            super_flush_sequence = tlb_super_flush_seq::type_id::create("super_flush_sequence",this);
         endfunction:build_phase
 
-        // Runs the fill sequence on the agent sequencer.
+        // Runs the superpage flush and fill sequences on the agent sequencer.
         virtual task post_main ();
+            super_flush_sequence.start(env.agent.seq);
             fill_sequence.start(env.agent.seq);
         endtask:post_main
 

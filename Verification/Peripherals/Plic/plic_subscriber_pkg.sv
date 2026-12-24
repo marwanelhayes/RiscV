@@ -93,6 +93,12 @@ package plic_subscriber_pkg;
                 bins top   = {PLIC_SOURCES};
             }
 
+            CompleteHigh_cg: coverpoint (sub_item.PWData[31:5] != '0) iff (sub_item.rst && sub_item.PSel && sub_item.PEnable && (cls inside {R_COMPLETE_M, R_COMPLETE_S}))
+            {
+                bins clear = {0};
+                bins set   = {1};
+            }
+
             Lines_cg: coverpoint $countones(sub_item.IrqSources) iff (sub_item.rst)
             {
                 bins none = {0};

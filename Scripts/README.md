@@ -76,13 +76,18 @@ vsim -c -64 -voptargs=+acc mem_top +UVM_VERBOSITY=UVM_LOW -do "run -all; quit -f
 
 Regression (all tops × XLEN 32/64 × random seeds, one PASS/FAIL table, works in a scratch dir outside the repo):
 ```sh
-Scripts/regress.sh                          # 3 random seeds, XLEN 32 and 64, all twelve tops
+Scripts/regress.sh                          # 3 random seeds, XLEN 32 and 64, all sixteen tops
 Scripts/regress.sh -n 10                    # 10 random seeds
 Scripts/regress.sh -x 64 -s 1234 -t mem_top # reproduce one failing row
 Scripts/regress.sh -c                       # also run the riscv-tests compliance suite on risc_top
 Scripts/regress.sh -t "" -c                 # compliance suite only
 Scripts/regress.sh -t "" -f                 # upstream and directed FENCE.I tests only
-Scripts/regress.sh -t "" -S                 # SoC directed tests only (soc_top, Verification/Soc/tests)
+Scripts/regress.sh -t "" -S                 # SoC suite only (soc_top, Verification/Soc/tests)
+SOC_ONLY=soc_traffic SOC_SEED='1 2' Scripts/regress.sh -t "" -S -P "1 7"   # one SoC program, two seeds, two PCLK_DIV values
+Scripts/regress.sh -K "10:37 37:10"          # bus_top once per ACLK:PCLK period pair (ns)
+Scripts/regress.sh -A "30 95"               # risc_top also with 30 % and 95 % AXI stalls
+Scripts/regress.sh -c -S -C                 # also collect code coverage of the Design modules (slower)
+Scripts/regress.sh -V run.log               # verdict of an existing transcript
 JOBS=4 Scripts/regress.sh                   # fewer parallel simulations (default 12, ~250 MB RAM each)
 ```
 

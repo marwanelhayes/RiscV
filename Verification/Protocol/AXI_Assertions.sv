@@ -303,11 +303,17 @@ module AXI_Assertions #(
     a_b_after_write: assert property (@(posedge clk) disable iff (!rst)
         MBValid |-> wr_addr_seen && wr_data_done)
         else uvm_report_error("SVA_AXI", "AXI BVALID asserted before both AW and the complete W burst were accepted");
+    // Covers a write response after the complete write.
+    a_b_after_write_cover: cover property (@(posedge clk) disable iff (!rst)
+        MBValid && MBReady && wr_addr_seen && wr_data_done);
 
     // Checks that RVALID is raised only after an AR transfer is accepted.
     a_r_after_ar: assert property (@(posedge clk) disable iff (!rst)
         MRRValid |-> rd_data_active)
         else uvm_report_error("SVA_AXI", "AXI RVALID asserted before an AR transaction was accepted");
+    // Covers a read beat after its address.
+    a_r_after_ar_cover: cover property (@(posedge clk) disable iff (!rst)
+        MRRValid && rd_data_active);
 
     // Tracks the outstanding write and read transactions and their beat counts.
     always_ff @(posedge clk or negedge rst)

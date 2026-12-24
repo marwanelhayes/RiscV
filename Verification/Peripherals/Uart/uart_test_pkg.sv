@@ -9,7 +9,7 @@ package uart_test_pkg;
     import uart_config_pkg::*;
 
     // Used by uart_top via run_test.
-    class uart_test extends block_test #(uart_config, uart_env, uart_seq, virtual uart_interface);
+    class uart_test extends block_test #(uart_config, uart_env, uart_vseq, virtual uart_interface);
 
         `uvm_component_utils(uart_test)
 
@@ -34,11 +34,14 @@ package uart_test_pkg;
             bash_seq.start(null);
         endtask:pre_main
 
-        // Drains the RX FIFO after the register tests.
+        // Drains the RX FIFO after the main sequence and then runs the directed sequence.
         virtual task post_main ();
-            uart_drain_seq drain_seq;
-            drain_seq = uart_drain_seq::type_id::create("drain_seq");
-            drain_seq.start(env.agent.seq);
+            uart_drain_vseq drain_seq;
+            uart_directed_vseq directed;
+            drain_seq = uart_drain_vseq::type_id::create("drain_seq");
+            drain_seq.start(env.vsqr);
+            directed = uart_directed_vseq::type_id::create("directed");
+            directed.start(env.vsqr);
         endtask:post_main
 
     endclass:uart_test

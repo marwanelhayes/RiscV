@@ -3,10 +3,8 @@ decoder_sva.sv
 bus_apb_model.sv
 bus_item_pkg.sv
 bus_config_pkg.sv
-bus_driver_pkg.sv
 bus_monitor_pkg.sv
 bus_seq_pkg.sv
-bus_agent_pkg.sv
 bus_scoreboard_pkg.sv
 bus_predictor_pkg.sv
 bus_subscriber_pkg.sv

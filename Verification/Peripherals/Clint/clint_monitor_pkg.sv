@@ -1,4 +1,4 @@
-// Used by clint_agent_pkg.
+// Used by clint_env_pkg.
 package clint_monitor_pkg;
 
     import uvm_pkg::*;
@@ -6,7 +6,7 @@ package clint_monitor_pkg;
     import tb_base_pkg::*;
     import clint_item_pkg::*;
 
-    // Used by clint_agent as the monitor.
+    // Used by clint_env as the monitor.
     class clint_monitor extends base_monitor #(clint_item, virtual clint_interface);
 
         `uvm_component_utils(clint_monitor)

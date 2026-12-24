@@ -149,7 +149,7 @@ interface ptw_interface
     // Plays one item: builds the memory image, raises the requests and serves reads until each walk ends.
     task drv2intf (ptw_item drv);
         bit doneI, doneD;
-        int holdI, holdD, watchdog;
+        int holdI, holdD, watchdog, other;
 
         repeat($urandom_range(0, 2))
         begin
@@ -166,13 +166,34 @@ interface ptw_interface
         mck.SatpAsid <= drv.SatpAsid;
         mck.VAddrI <= drv.VAddr[0];
         mck.VAddrD <= drv.VAddr[1];
-        mck.ReqIh <= drv.ReqI;
-        mck.ReqDh <= drv.ReqD;
+        other = drv.OtherAt;
+        mck.ReqIh <= drv.ReqI && (other == 0 || !drv.FirstD);
+        mck.ReqDh <= drv.ReqD && (other == 0 || drv.FirstD);
         doneI = !drv.ReqI;
         doneD = !drv.ReqD;
         holdI = -1;
         holdD = -1;
         watchdog = 0;
+        if (drv.ResetAt != 0)
+        begin
+            repeat (drv.ResetAt)
+            begin
+                @(mck);
+                if (mck.RefillI)
+                    mck.ReqIh <= 0;
+                if (mck.RefillD)
+                    mck.ReqDh <= 0;
+            end
+            mck.rst <= 0;
+            mck.ReqIh <= 0;
+            mck.ReqDh <= 0;
+            repeat (2)
+            begin
+                @(mck);
+            end
+            mck.rst <= 1;
+            return;
+        end
         if (drv.ReqI != drv.ReqD)
         begin
             @(mck);
@@ -183,6 +204,14 @@ interface ptw_interface
         while (!(doneI && doneD && holdI < 0 && holdD < 0 && !mck.FaultI && !mck.FaultD))
         begin
             @(mck);
+            if (other != 0)
+            begin
+                other--;
+                if (other == 0 && drv.FirstD)
+                    mck.ReqIh <= 1;
+                else if (other == 0)
+                    mck.ReqDh <= 1;
+            end
             if (!doneI && (mck.RefillI || mck.FaultI))
             begin
                 doneI = 1;
@@ -213,7 +242,7 @@ interface ptw_interface
             end
             else if (holdD > 0)
                 holdD--;
-            if (++watchdog > 300)
+            if (++watchdog > 300 + 12 * drv.Lat + drv.Hold)
             begin
                 `uvm_error("ptw_interface", "walk did not finish")
                 mck.ReqIh <= 0;

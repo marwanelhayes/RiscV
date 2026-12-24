@@ -23,7 +23,7 @@ package csr_reg_block_pkg;
         endfunction
     endclass
 
-    // Instantiated in csr_env as reg_block.
+    // Instantiated in csr_env as csr_regs.
     class csr_reg_block extends uvm_reg_block;
         `uvm_object_utils(csr_reg_block)
 

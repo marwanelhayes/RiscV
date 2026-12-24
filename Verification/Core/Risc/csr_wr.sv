@@ -42,7 +42,10 @@ interface csr_wr
     input logic [MMU_PPN_W-1:0] SatpPpn,
     input logic MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid,
     input logic WfiStall,
-    input logic FsOff
+    input logic FsOff,
+    input logic [7:0] PmpCfg [PMP_ENTRIES],
+    input logic [PMP_ADDR_W-1:0] PmpAddr [PMP_ENTRIES],
+    input logic [PMP_ADDR_W:0] PmpNapotMask [PMP_ENTRIES]
 );
 
     csr_interface csr_intf
@@ -94,6 +97,10 @@ interface csr_wr
         csr_intf.TLBFlush = TLBFlush;
         csr_intf.TLBFlushAnyVA = TLBFlushAnyVA;
         csr_intf.TLBFlushAnyAsid = TLBFlushAnyAsid;
+        csr_intf.PmpDriven = 1'b1;
+        csr_intf.PmpCfg = PmpCfg;
+        csr_intf.PmpAddr = PmpAddr;
+        csr_intf.PmpNapotMask = PmpNapotMask;
     end
 
     // Publishes the CSR virtual interface in the configuration database.

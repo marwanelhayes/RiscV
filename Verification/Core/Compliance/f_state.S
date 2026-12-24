@@ -4,7 +4,8 @@
 # is unchanged, the FPR is unchanged). FS = Clean: FMV.X.W, FCLASS and a flag-free FEQ leave it
 # Clean; a flag-raising FEQ, FMV.W.X, FLW and FSGNJ (they write an FPR or raise flags) set Dirty;
 # FSW leaves it Clean. rm = DYN with frm = 5, 6, 7 and static rm = 5, 6 trap for every rm-using
-# class; valid rm and ops without rm do not. fflags accrue (OR) and fsflags clears them.
+# class; valid rm and ops without rm do not. fflags accrue (OR) and fsflags clears them. Overflow, underflow and a
+# fused subtract with massive cancellation give the exact result and flags.
 # Ends with a store to tohost: 1 = pass, (n << 1) | 1 = check n failed.
 # The handler records mcause in s1 and skips the trapping instruction.
 
@@ -178,6 +179,45 @@ _start:
     csrr t1, fflags
     EQ(101, t1, zero)
 
+    # ---- overflow and underflow set OF / UF with NX ----
+    li a0, 0x7F000000           # f1 = 2^127
+    fmv.w.x f1, a0
+    fmul.s f4, f1, f1           # +inf
+    fmv.x.w a2, f4
+    li t2, 0x7F800000
+    EQ(102, a2, t2)
+    fsflags a2, zero
+    li t2, 0x05
+    EQ(103, a2, t2)
+    li a0, 0x00800000           # f1 = 2^-126
+    fmv.w.x f1, a0
+    fmul.s f4, f1, f1           # +0
+    fmv.x.w a2, f4
+    EQ(104, a2, zero)
+    fsflags a2, zero
+    li t2, 0x03
+    EQ(105, a2, t2)
+
+    # ---- massive cancellation: a * a - round(a * a) = 2^-104 for a = 1 + 2^-52, exact ----
+    la a1, dbl
+    fld f1, 0(a1)
+    fmul.d f2, f1, f1
+    fsflags zero
+    fmsub.d f4, f1, f1, f2
+    fsd f4, 8(a1)
+    lw t1, 8(a1)
+    EQ(106, t1, zero)
+    lw t1, 12(a1)
+    li t2, 0x39700000
+    EQ(107, t1, t2)
+    csrr t1, fflags
+    EQ(108, t1, zero)
+    fmadd.d f5, f1, f1, f1          # no cancellation: a short normalisation shift again
+    fsd f5, 8(a1)
+    lw t1, 12(a1)
+    li t2, 0x40000000               # a * a + a rounds to 2 + 3 * 2^-52
+    EQ(109, t1, t2)
+
     li t3, 1
 fail:
     la t0, tohost
@@ -201,3 +241,6 @@ tohost:
     .balign 4
 buf:
     .word 0x12345678, 0x3F800000, 0x0
+    .balign 8
+dbl:
+    .dword 0x3FF0000000000001, 0

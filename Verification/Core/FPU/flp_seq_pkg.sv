@@ -79,4 +79,166 @@ package flp_seq_pkg;
 
     endclass:flp_seq
 
+    // Used by flp_test_pkg.
+    class flp_directed_seq extends uvm_sequence #(flp_item);
+
+        `uvm_object_utils(flp_directed_seq)
+
+        // Constructs the flp_directed_seq object with its name.
+        function new (string name = "flp_directed_seq");
+            super.new(name);
+        endfunction:new
+
+        virtual flp_interface             vif;
+        flp_item                          item;
+        int                               accepts;
+        int                               transfers;
+        logic [63:0]                      got_result;
+        logic [FINAL_DATA_WIDTH-1:0]      got_int;
+        fflags_t                          got_flags;
+
+        // Drives one cycle and counts the acceptance and the result transfer that the next clock edge performs.
+        task tick(bit rst, bit valid, bit hold);
+            item.rst   = rst;
+            item.valid = valid;
+            item.hold  = hold;
+            start_item(item);
+            finish_item(item);
+            @(negedge vif.clk);
+            if(rst && vif.Accept)
+                accepts++;
+            if(rst && vif.done && !hold)
+            begin
+                transfers++;
+                got_result = vif.Result;
+                got_int    = vif.IntResult;
+                got_flags  = vif.Fflags;
+            end
+        endtask:tick
+
+        // Sets the request fields that the following cycles present.
+        function void load(fpu_operation_t op, flp_t fmt, logic [63:0] a, logic [63:0] b);
+            item.operation  = op;
+            item.Fmt        = fmt;
+            item.InA        = a;
+            item.InB        = b;
+            item.InC        = '0;
+            item.IntA       = '0;
+            item.round_mode = RNE;
+        endfunction:load
+
+        // Runs idle cycles with no request and no stall.
+        task idle(int cycles);
+            repeat (cycles)
+                tick(1, 0, 0);
+        endtask:idle
+
+        // Stalls the consumer until the unit reports done.
+        task wait_done(bit valid);
+            int cycles;
+            cycles = 0;
+            do
+            begin
+                tick(1, valid, 1);
+                if(++cycles > 100)
+                    `uvm_fatal(get_type_name(), "No done for a directed request")
+            end
+            while (!vif.done);
+        endtask:wait_done
+
+        // Runs with the stall released until one more result is transferred.
+        task transfer(bit valid);
+            int start_count;
+            int cycles;
+            start_count = transfers;
+            cycles = 0;
+            while (transfers == start_count)
+            begin
+                tick(1, valid, 0);
+                if(++cycles > 100)
+                    `uvm_fatal(get_type_name(), "No result transfer for a directed request")
+            end
+        endtask:transfer
+
+        // Compares the last transferred floating-point result and flags with the given values.
+        function void check_fp(logic [63:0] bits, logic [4:0] flags);
+            if({got_result, got_flags} !== {bits, flags})
+                `uvm_error(get_type_name(), $sformatf("expected %h flags %h got %h flags %h", bits, flags, got_result, got_flags))
+        endfunction:check_fp
+
+        // Runs the reset and held-request scenarios.
+        virtual task body ();
+            item = flp_item::type_id::create("item");
+            load(FDIV_S, DOUBLE, 64'h4018000000000000, 64'h4000000000000000);
+            idle(100);
+
+            tick(0, 0, 0);
+            idle(100);
+            load(FCVT_W_S, SINGLE, 64'hFFFFFFFF40400000, 64'h0);
+            tick(1, 1, 0);
+            transfer(0);
+            if({got_int, got_flags} !== {FINAL_DATA_WIDTH'(3), 5'h00})
+                `uvm_error(get_type_name(), $sformatf("FCVT.W.S of 3.0 got %h flags %h", got_int, got_flags))
+            idle(1);
+            tick(0, 0, 0);
+            idle(100);
+            load(FDIV_S, SINGLE, 64'hFFFFFFFF3F800000, 64'hFFFFFFFF40400000);
+            tick(1, 1, 0);
+            transfer(0);
+            check_fp(64'hFFFFFFFF3EAAAAAB, 5'h01);
+            idle(1);
+            tick(0, 0, 0);
+            idle(100);
+            `uvm_info("DIRECTED", "DIRECTED flp_reset_idle", UVM_LOW)
+
+            accepts   = 0;
+            transfers = 0;
+            load(FDIV_S, DOUBLE, 64'h4018000000000000, 64'h4000000000000000);
+            tick(1, 1, 1);
+            load(FDIV_S, SINGLE, 64'hFFFFFFFF3F800000, 64'hFFFFFFFF40400000);
+            wait_done(1);
+            repeat (3)
+                tick(1, 1, 1);
+            transfer(1);
+            check_fp(64'h4008000000000000, 5'h00);
+            transfer(1);
+            check_fp(64'hFFFFFFFF3EAAAAAB, 5'h01);
+            idle(100);
+            if(accepts != 2 || transfers != 2)
+                `uvm_error(get_type_name(), $sformatf("two held requests gave %0d acceptances and %0d results", accepts, transfers))
+            `uvm_info("DIRECTED", "DIRECTED flp_held_request", UVM_LOW)
+
+            tick(1, 1, 0);
+            tick(1, 1, 0);
+            tick(0, 0, 0);
+            idle(100);
+            load(FDIV_S, DOUBLE, 64'h4018000000000000, 64'h4000000000000000);
+            tick(1, 1, 0);
+            transfer(0);
+            check_fp(64'h4008000000000000, 5'h00);
+            idle(1);
+
+            load(FDIV_S, SINGLE, 64'hFFFFFFFF3F800000, 64'hFFFFFFFF40400000);
+            tick(0, 1, 0);
+            idle(100);
+            tick(1, 1, 0);
+            transfer(0);
+            check_fp(64'hFFFFFFFF3EAAAAAB, 5'h01);
+            idle(1);
+
+            tick(1, 1, 1);
+            wait_done(0);
+            tick(0, 0, 1);
+            tick(1, 0, 1);
+            idle(100);
+            load(FDIV_S, DOUBLE, 64'h4018000000000000, 64'h4000000000000000);
+            tick(1, 1, 0);
+            transfer(0);
+            check_fp(64'h4008000000000000, 5'h00);
+            idle(1);
+            `uvm_info("DIRECTED", "DIRECTED flp_reset_busy", UVM_LOW)
+        endtask:body
+
+    endclass:flp_directed_seq
+
 endpackage:flp_seq_pkg

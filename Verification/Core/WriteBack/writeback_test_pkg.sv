@@ -6,6 +6,7 @@ package writeback_test_pkg;
     import tb_base_pkg::*;
     import writeback_env_pkg::*;
     import writeback_seq_pkg::*;
+    import writeback_item_pkg::*;
     import writeback_config_pkg::*;
 
     // Used by writeback_top.
@@ -17,6 +18,13 @@ package writeback_test_pkg;
         function new (string name = "writeback_test", uvm_component parent = null);
             super.new(name,parent);
         endfunction:new
+
+        // Gives the predictor the reset vector of the unit bench before the run starts.
+        virtual function void end_of_elaboration_phase (uvm_phase phase);
+            super.end_of_elaboration_phase(phase);
+            env.predictor.reset_vector = WB_RESET_VECTOR;
+            env.predictor.reset_shadow();
+        endfunction:end_of_elaboration_phase
 
     endclass:writeback_test
 

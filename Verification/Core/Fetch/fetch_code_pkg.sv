@@ -12,6 +12,8 @@ package fetch_code_pkg;
     localparam int unsigned LINE_SLOTS  = 2 * WINDOW / LINE_BYTES;
     localparam logic [15:0] STRADDLE_LO = 16'h0013;
     localparam logic [15:0] STRADDLE_HI = 16'h0000;
+    localparam logic [63:0] IO_BASE     = 64'(RAM_BYTES);
+    localparam logic [63:0] IO_LIMIT    = IO_BASE + 64'(16 * PAGE_BYTES);
 
     // E is a straddle boundary: the instruction at E - 2 ends in the grain at E
     function automatic bit boundary (int unsigned e);

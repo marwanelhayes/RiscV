@@ -8,42 +8,32 @@ module clint_top;
 
     bit clk;
 
-    clint_interface intf (clk);
+    clock_interface clk_intf (clk);
+    apb_interface apb_intf (clk, clk_intf.rst);
 
     clint DUT
     (
-        .clk(intf.clk),
-        .rst(intf.rst),
-        .rtc_i(intf.rtc_i),
-        .PSplit(intf.PSplit),
-        .PSel(intf.PSel),
-        .PEnable(intf.PEnable),
-        .PWrite(intf.PWrite),
-        .PAddr(intf.PAddr),
-        .PWData(intf.PWData),
-        .PStrb(intf.PStrb),
-        .PRData(intf.PRData),
-        .PReady(intf.PReady),
-        .PSlvErr(intf.PSlvErr),
-        .MTimerIrq(intf.MTimerIrq),
-        .MSoftIrq(intf.MSoftIrq),
-        .MTime(intf.MTime)
+        .clk(clk),
+        .rst(clk_intf.rst),
+        .rtc_i(clk_intf.tick),
+        .PSplit(apb_intf.PAUser),
+        .PSel(apb_intf.PSel),
+        .PEnable(apb_intf.PEnable),
+        .PWrite(apb_intf.PWrite),
+        .PAddr(apb_intf.PAddr[15:0]),
+        .PWData(apb_intf.PWData),
+        .PStrb(apb_intf.PStrb),
+        .PRData(apb_intf.PRData),
+        .PReady(apb_intf.PReady),
+        .PSlvErr(apb_intf.PSlvErr),
+        .MTimerIrq(),
+        .MSoftIrq(),
+        .MTime()
     );
 
     bind clint clint_sva ClintSva (.*);
-
-    // Keep rtc_i high through reset, then drive both levels for at least two sampling edges.
-    initial
-    begin
-        wait (intf.rst === 1'b1);
-        forever
-        begin
-            repeat (intf.ratio / 2) @(negedge clk);
-            intf.rtc_i = 0;
-            repeat (intf.ratio - intf.ratio / 2) @(negedge clk);
-            intf.rtc_i = 1;
-        end
-    end
+    bind clint APB_Assertions #(.OFF_W(OFF_W)) ApbSva (.*, .PSelAny(PSel));
+    bind clint clint_interface Tap (.*);
 
     // Drive the APB sampling clock.
     initial
@@ -58,7 +48,9 @@ module clint_top;
     // Registers the interface in the UVM config database and starts the test.
     initial
     begin
-        uvm_config_db #(virtual clint_interface)::set(null, "", "INTF", intf);
+        uvm_config_db #(virtual clock_interface)::set(null, "", "CLK_INTF", clk_intf);
+        uvm_config_db #(virtual apb_interface)::set(null, "", "APB_INTF", apb_intf);
+        uvm_config_db #(virtual clint_interface)::set(null, "", "INTF", DUT.Tap);
         run_test("clint_test");
     end
 

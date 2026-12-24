@@ -20,6 +20,8 @@ package flp_monitor_pkg;
         flp_item monitor_queue[$];
         bit done_prev;
         int held_cycles;
+        int wait_cycles;
+        localparam int MAX_WAIT = 90;
 
         // Samples the interface every cycle, queues valid operations and publishes completed ones.
         virtual task run_phase (uvm_phase phase);
@@ -33,6 +35,7 @@ package flp_monitor_pkg;
                     monitor_queue.delete();
                     done_prev = 0;
                     held_cycles = 0;
+                    wait_cycles = 0;
                     mon_port.write(cloned_item);
                 end
                 else
@@ -44,6 +47,9 @@ package flp_monitor_pkg;
                         monitor_queue.push_back(cloned_item);
                         `uvm_info(get_type_name(), {$sformatf("Valid item received and stored in queue. Queue size: %0d", monitor_queue.size()), cloned_item.convert2str()}, UVM_HIGH)
                     end
+                    wait_cycles = (monitor_queue.size() == 0 || mon_item.done) ? 0 : wait_cycles + 1;
+                    if(wait_cycles == MAX_WAIT)
+                        `uvm_error(get_type_name(), $sformatf("no result %0d cycles after an accepted operation", MAX_WAIT))
                     if(mon_item.done && mon_item.hold)
                         held_cycles++;
                     if(vif.checkifdone(mon_item) && !done_prev)

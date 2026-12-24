@@ -18,6 +18,13 @@ package ptw_test_pkg;
             super.new(name,parent);
         endfunction:new
 
+        // Runs the directed walks after the main sequence.
+        virtual task post_main ();
+            ptw_directed_seq directed;
+            directed = ptw_directed_seq::type_id::create("directed");
+            directed.start(env.agent.seq);
+        endtask:post_main
+
     endclass:ptw_test
 
 endpackage:ptw_test_pkg

@@ -1,14 +1,15 @@
-// Used by clint_interface, clint_agent_pkg, clint_driver_pkg, clint_env_pkg, clint_monitor_pkg, clint_predictor_pkg, clint_reg_block_pkg, clint_scoreboard_pkg, clint_seq_pkg and clint_subscriber_pkg.
+// Used by clint_interface, clint_monitor_pkg, clint_predictor_pkg, clint_scoreboard_pkg, clint_seq_pkg and clint_subscriber_pkg.
 package clint_item_pkg;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
     import shared_pkg::*;
+    import apb_item_pkg::*;
 
     typedef enum {K_MSIP_W, K_MSIP_R, K_CMP_LO_W, K_CMP_LO_R, K_CMP_HI_W, K_CMP_HI_R,
                   K_TIME_LO_W, K_TIME_LO_R, K_TIME_HI_W, K_TIME_HI_R, K_UNMAPPED} clint_kind_t;
 
-    // Used by clint_driver, clint_monitor, clint_predictor, clint_scoreboard, clint_subscriber and clint_seq as the APB transaction.
+    // Used by clint_interface, clint_predictor, clint_scoreboard and clint_subscriber as the sample of one clock cycle.
     class clint_item extends uvm_sequence_item;
 
         `uvm_object_utils(clint_item)
@@ -18,16 +19,12 @@ package clint_item_pkg;
             super.new(name);
         endfunction:new
 
-        rand clint_kind_t   kind;
-        rand logic          rst;
-        rand logic          PWrite;
-        rand logic [15:0]   PAddr;
-        rand logic [31:0]   PWData;
-        rand logic [3:0]    PStrb;
-        rand int unsigned   Gap = 1;
-
+        logic               rst;
         bit                 PSplit, rtc_i;
-        logic               PSel, PEnable;
+        logic               PSel, PEnable, PWrite;
+        logic [15:0]        PAddr;
+        logic [31:0]        PWData;
+        logic [3:0]         PStrb;
         logic [31:0]        PRData;
         logic               PReady, PSlvErr;
         logic               MTimerIrq, MSoftIrq;
@@ -35,46 +32,10 @@ package clint_item_pkg;
 
         bit chk_rdata = 0;
 
-        constraint LowResetProb { rst dist {0:=1, 1:=500}; }
-
-        constraint KindProb
-        {
-            kind dist {K_MSIP_W:=6, K_MSIP_R:=4, K_CMP_LO_W:=8, K_CMP_LO_R:=4, K_CMP_HI_W:=8, K_CMP_HI_R:=4,
-                       K_TIME_LO_W:=6, K_TIME_LO_R:=6, K_TIME_HI_W:=4, K_TIME_HI_R:=6, K_UNMAPPED:=10};
-        }
-
-        constraint Aligned { PAddr[1:0] == 2'b00; }
-        constraint Target
-        {
-            kind inside {K_MSIP_W,   K_MSIP_R}   -> PAddr == 16'h0000;
-            kind inside {K_CMP_LO_W, K_CMP_LO_R} -> PAddr == 16'h4000;
-            kind inside {K_CMP_HI_W, K_CMP_HI_R} -> PAddr == 16'h4004;
-            kind inside {K_TIME_LO_W, K_TIME_LO_R} -> PAddr == 16'hBFF8;
-            kind inside {K_TIME_HI_W, K_TIME_HI_R} -> PAddr == 16'hBFFC;
-            !(PAddr inside {16'h0000, 16'h4000, 16'h4004, 16'hBFF8, 16'hBFFC}) <-> kind == K_UNMAPPED;
-        }
-        constraint Unmapped
-        {
-            kind == K_UNMAPPED -> PAddr dist {16'h0004:=2, 16'h3FFC:=2, 16'h4008:=2, 16'hBFF4:=2, 16'hC000:=2, 16'hFFFC:=2,
-                                              [16'h0008:16'hFFF8]:/6};
-        }
-        constraint Direction
-        {
-            kind inside {K_MSIP_W, K_CMP_LO_W, K_CMP_HI_W, K_TIME_LO_W, K_TIME_HI_W} -> PWrite == 1'b1;
-            kind inside {K_MSIP_R, K_CMP_LO_R, K_CMP_HI_R, K_TIME_LO_R, K_TIME_HI_R} -> PWrite == 1'b0;
-        }
-        constraint Strobes
-        {
-            PWrite  -> PStrb dist {4'hF:=6, [4'h0:4'hE]:/4};
-            !PWrite -> PStrb == 4'h0;
-        }
-        constraint Data { PWData dist {32'h0000_0000:=2, 32'hFFFF_FFFF:=2, [32'h0:32'hFFFF_FFFF]:/6}; }
-        constraint GapProb { Gap dist {0:=3, 1:=2, 2:=1, 3:=1}; }
-
         // Returns the item fields as a string.
         virtual function string convert2str();
-            return $sformatf("Inputs: rst=%0d kind=%s PSel=%0d PEnable=%0d PWrite=%0d PAddr=%04h PWData=%08h PStrb=%04b Gap=%0d Outputs: PRData=%08h PReady=%0d PSlvErr=%0d MTimerIrq=%0d MSoftIrq=%0d MTime=%016h",
-                             rst, kind.name(), PSel, PEnable, PWrite, PAddr, PWData, PStrb, Gap, PRData, PReady, PSlvErr, MTimerIrq, MSoftIrq, MTime);
+            return $sformatf("Inputs: rst=%0d PSel=%0d PEnable=%0d PWrite=%0d PAddr=%04h PWData=%08h PStrb=%04b Outputs: PRData=%08h PReady=%0d PSlvErr=%0d MTimerIrq=%0d MSoftIrq=%0d MTime=%016h",
+                             rst, PSel, PEnable, PWrite, PAddr, PWData, PStrb, PRData, PReady, PSlvErr, MTimerIrq, MSoftIrq, MTime);
         endfunction:convert2str
 
         // Compares one field, logs a mismatch and returns whether the two values are equal.
@@ -114,7 +75,6 @@ package clint_item_pkg;
                 `uvm_fatal(get_type_name(), "rhs is not a clint_item")
                 return;
             end
-            kind = r.kind;
             rst = r.rst;
             PSplit = r.PSplit;
             rtc_i = r.rtc_i;
@@ -124,7 +84,6 @@ package clint_item_pkg;
             PAddr = r.PAddr;
             PWData = r.PWData;
             PStrb = r.PStrb;
-            Gap = r.Gap;
             PRData = r.PRData;
             PReady = r.PReady;
             PSlvErr = r.PSlvErr;
@@ -136,7 +95,6 @@ package clint_item_pkg;
 
         // Copies the input fields of r into this item.
         function void copy_inputs(clint_item r);
-            kind = r.kind;
             rst = r.rst;
             PSplit = r.PSplit;
             rtc_i = r.rtc_i;
@@ -146,9 +104,65 @@ package clint_item_pkg;
             PAddr = r.PAddr;
             PWData = r.PWData;
             PStrb = r.PStrb;
-            Gap = r.Gap;
         endfunction:copy_inputs
 
     endclass:clint_item
+
+    // Used by the CLINT virtual sequences as the constrained APB transfer.
+    class clint_xfer extends apb_item;
+
+        `uvm_object_utils(clint_xfer)
+
+        // Constructs the item.
+        function new (string name = "clint_xfer");
+            super.new(name);
+        endfunction:new
+
+        rand clint_kind_t kind;
+
+        constraint KindProb
+        {
+            kind dist {K_MSIP_W:=6, K_MSIP_R:=4, K_CMP_LO_W:=8, K_CMP_LO_R:=4, K_CMP_HI_W:=8, K_CMP_HI_R:=4,
+                       K_TIME_LO_W:=6, K_TIME_LO_R:=6, K_TIME_HI_W:=4, K_TIME_HI_R:=6, K_UNMAPPED:=10};
+        }
+
+        constraint Aligned { PAddr[1:0] == 2'b00; }
+        constraint Target
+        {
+            kind inside {K_MSIP_W,   K_MSIP_R}   -> PAddr == 32'h0000;
+            kind inside {K_CMP_LO_W, K_CMP_LO_R} -> PAddr == 32'h4000;
+            kind inside {K_CMP_HI_W, K_CMP_HI_R} -> PAddr == 32'h4004;
+            kind inside {K_TIME_LO_W, K_TIME_LO_R} -> PAddr == 32'hBFF8;
+            kind inside {K_TIME_HI_W, K_TIME_HI_R} -> PAddr == 32'hBFFC;
+            !(PAddr inside {32'h0000, 32'h4000, 32'h4004, 32'hBFF8, 32'hBFFC}) <-> kind == K_UNMAPPED;
+        }
+        constraint Unmapped
+        {
+            kind == K_UNMAPPED -> PAddr dist {32'h0004:=2, 32'h3FFC:=2, 32'h4008:=2, 32'hBFF4:=2, 32'hC000:=2, 32'hFFFC:=2,
+                                              [32'h0008:32'hFFF8]:/6};
+        }
+        constraint Direction
+        {
+            kind inside {K_MSIP_W, K_CMP_LO_W, K_CMP_HI_W, K_TIME_LO_W, K_TIME_HI_W} -> PWrite == 1'b1;
+            kind inside {K_MSIP_R, K_CMP_LO_R, K_CMP_HI_R, K_TIME_LO_R, K_TIME_HI_R} -> PWrite == 1'b0;
+        }
+        constraint Strobes { PWrite -> PStrb dist {4'hF:=6, [4'h0:4'hE]:/4}; }
+        constraint Data { PWData dist {32'h0000_0000:=2, 32'hFFFF_FFFF:=2, [32'h0:32'hFFFF_FFFF]:/6}; }
+
+        // Returns the item fields as a string.
+        virtual function string convert2str ();
+            return {"kind=", kind.name(), " ", super.convert2str()};
+        endfunction:convert2str
+
+        // Copies all fields of rhs into this item.
+        virtual function void do_copy (uvm_object rhs);
+            clint_xfer r;
+            super.do_copy(rhs);
+            if(!$cast(r, rhs))
+                `uvm_fatal(get_type_name(), "rhs is not a clint_xfer")
+            kind = r.kind;
+        endfunction:do_copy
+
+    endclass:clint_xfer
 
 endpackage:clint_item_pkg

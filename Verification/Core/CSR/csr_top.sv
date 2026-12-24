@@ -10,6 +10,16 @@ module csr_top;
     bit clk;
 
     csr_interface intf (clk);
+    irq_interface irq_intf (clk);
+
+    // Connects the interrupt lines of the shared agent to the block interface.
+    always_comb
+    begin
+        intf.SoftwareInterrupt  = irq_intf.Lines[0];
+        intf.TimerInterrupt     = irq_intf.Lines[1];
+        intf.ExternalInterrupt  = irq_intf.Lines[2];
+        intf.SExternalInterrupt = irq_intf.Lines[3];
+    end
 
     csr_file #(.DATA_WIDTH(FINAL_DATA_WIDTH),
         .PMP_COUNT(PMP_ENTRIES), .PMPADDR_W(PMP_ADDR_W), .ASID_W(MMU_ASID_W), .PPN_W(MMU_PPN_W)) DUT
@@ -63,6 +73,18 @@ module csr_top;
 
     bind csr_file csr_sva CsrSva (.*);
 
+    // Copies the PMP export ports entry by entry into the interface and enables their compare.
+    always_comb
+    begin
+        intf.PmpDriven = 1'b1;
+        for(int i = 0; i < PMP_ENTRIES; i++)
+        begin
+            intf.PmpCfg[i] = DUT.PmpCfg[i];
+            intf.PmpAddr[i] = DUT.PmpAddr[i];
+            intf.PmpNapotMask[i] = DUT.PmpNapotMask[i];
+        end
+    end
+
     // Generates the simulation clock.
     initial
     begin
@@ -88,6 +110,7 @@ module csr_top;
         end
 
         uvm_config_db #(virtual csr_interface)::set(null,"","INTF",intf);
+        uvm_config_db #(virtual irq_interface)::set(null,"","IRQ_INTF",irq_intf);
         run_test(test_name);
     end
 

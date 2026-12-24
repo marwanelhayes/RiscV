@@ -41,7 +41,7 @@ package pmp_seq_pkg;
                 base = (pick == 0) ? '0 : item.PmpAddr[pick-1];
             else if (item.PmpCfg[pick][4:3] == 3)
                 base &= base + 1'b1;
-            item.PAddr = {PMP_ADDR_W'(base + $urandom_range(0, 4) - 2), 2'b00};
+            item.PAddr[PMP_PA_W-1:2] = PMP_ADDR_W'(base + $urandom_range(0, 4) - 2);
             if (int'(item.PAddr[11:2]) + int'(item.ExtraGrains) > 1023)
                 item.ExtraGrains = 2'(1023 - int'(item.PAddr[11:2]));
             return 1;
@@ -55,16 +55,18 @@ package pmp_seq_pkg;
                 `uvm_fatal(get_type_name(), "Cannot randomize PMP entry")
             g = item.PAddr[PMP_PA_W-1:2];
             g[1:0] = 0;
-            item.PAddr = {g, 2'b00};
+            item.PAddr[PMP_PA_W-1:2] = g;
             item.Mode = mode;
             item.IsFetch = kind == 2;
             item.IsStore = kind == 1;
             if (item.IsFetch)
-                item.ExtraGrains = 2'd0;
+                item.ExtraGrains = 2'(partial_hit);
             else if (partial_hit)
                 item.ExtraGrains = 2'd2;
             else
-                item.ExtraGrains = 2'($urandom_range(0, 2));
+                item.ExtraGrains = 2'($urandom_range(0, a != 2));
+            if (item.IsFetch && partial_hit && a == 3)
+                item.PAddr[PMP_PA_W-1:2] = g + 1'b1;
             foreach (item.PmpCfg[i])
                 item.PmpCfg[i][4:3] = 0;
             if (idx >= 0)
@@ -97,6 +99,21 @@ package pmp_seq_pkg;
             finish_item(item);
         endtask:send_case
 
+        // Sends one load with every entry off at a given grain and size.
+        task send_top (logic [PMP_PA_W-1:0] at, logic [1:0] grains, priv_mode_t mode);
+            start_item(item);
+            if (!item.randomize())
+                `uvm_fatal(get_type_name(), "Cannot randomize PMP entry")
+            item.PAddr = at;
+            item.ExtraGrains = grains;
+            item.Mode = mode;
+            item.IsFetch = 0;
+            item.IsStore = 0;
+            foreach (item.PmpCfg[i])
+                item.PmpCfg[i] = '0;
+            finish_item(item);
+        endtask:send_top
+
         // Sends the PMP cases once for every privilege mode.
         virtual task body ();
             priv_mode_t mode;
@@ -112,12 +129,19 @@ package pmp_seq_pkg;
                             for (int lock_bit = 0; lock_bit <= 1; lock_bit++)
                             begin
                                 send_case(i, a, lock_bit, kind, mode, 0);
-                                if (kind != 2)
-                                    send_case(i, a, lock_bit, kind, mode, 1);
+                                send_case(i, a, lock_bit, kind, mode, 1);
                             end
                 end
                 mode = mode.next();
             end
+            `uvm_info("DIRECTED", "DIRECTED pmp_case_sweep", UVM_LOW)
+            for (int grains = 1; grains <= 2; grains++)
+            begin
+                send_top('1, 2'(grains), MachineMode);
+                send_top('1, 2'(grains), SupervisorMode);
+                send_top('0, 2'd0, MachineMode);
+            end
+            `uvm_info("DIRECTED", "DIRECTED pmp_top_carry", UVM_LOW)
         endtask:body
 
     endclass:pmp_seq

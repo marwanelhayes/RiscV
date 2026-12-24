@@ -15,7 +15,7 @@
 # exactly with: regress.sh -x <xlen> -s <seed> -t <top>
 #
 # A run passes when it reaches the UVM report summary with 0 UVM_ERROR and
-# 0 UVM_FATAL. Per XLEN, the UCDBs of all runs are merged into merged.ucdb and
+# 0 UVM_FATAL and hits no illegal coverage bin. Per XLEN, the UCDBs of all runs are merged into merged.ucdb and
 # summarised in coverage.txt (one line per covergroup type).
 #
 # Layout of $WORK/x<xlen>:
@@ -25,7 +25,7 @@
 #   soc/            SoC directed test program directories (-S)
 #   merged.ucdb     all runs merged; coverage.txt its per-covergroup summary
 #
-# Usage: Scripts/regress.sh [-n N] [-s "seed ..."] [-x "32 64"] [-t "top ..."] [-c|-f] [-S] [-P "n ..."] [-K "a:p ..."]
+# Usage: Scripts/regress.sh [-n N] [-s "seed ..."] [-x "32 64"] [-t "top ..."] [-c|-f] [-S] [-P "n ..."] [-K "a:p ..."] [-A "pct ..."] [-C] | -V LOG
 #   -n N     number of random seeds (default 3)
 #   -s LIST  explicit seeds instead of random ones
 #   -x LIST  XLEN values (default "32 64")
@@ -33,13 +33,21 @@
 #   -c       also run the riscv-tests compliance suite (Program/build_tests.py)
 #            (the -v- programs run Sv32 at XLEN 32, Sv39 at XLEN 64)
 #   -f       run just the two FENCE.I tests from that suite
-#   SOC_SEED overrides the fixed SoC seed (default 1).
+#   SOC_SEED: list of SoC seeds (default 1; a row name ends in .s<seed> when there is more than one).
+#   SOC_ONLY: list of SoC programs to run (default all).
 #   -S       also run the SoC directed tests (Verification/Soc/tests/*.S) on soc_top,
 #            ISS + Spike lock-step at the virt map (contract: Verification/Soc/README.md)
 #   -P LIST  PCLK_DIV values (default "1"): every soc_top run is repeated per value with
 #            -gPCLK_DIV=<n>, row name suffix .p<n>
 #   -K LIST  bus_top clock pairs "<aclk_ns>:<pclk_ns>[:<clint_pclk_ns>]" (default: the bench default only): every
 #            bus_top run is repeated per pair with +ACLK_NS=<a> +PCLK_NS=<p>, row name suffix .k<a>_<p>
+#   mem_top (D-cache) and fetch_top (I-cache) also run once with a 4-way and once with a fully associative cache
+#            (mem_top with 30 % AXI stalls), row name suffix .w<ways>
+#   mem_top also runs once with mem_berr_test, where 20 % of the write-back responses are errors, row name suffix .berr
+#   -A LIST  AXI stall percentages: risc_top is also run once per value with +AXI_STALL_PCT=<pct>, row name suffix .a<pct>
+#   -C       also collect code coverage of the Design modules (statement, branch, condition, expression, FSM, toggle)
+#            in the UCDBs; slower
+#   -V LOG   print the verdict of an existing transcript (PASS, or FAIL and the first offending line) and exit
 #   WORK     scratch directory (default <repo>/Scratch; deleted at the start of every run)
 #   JOBS     parallel simulations (default 12; each needs ~250 MB RAM)
 #   MEM_MIN_MB  RAM guard (default 2048): a new simulation starts only when MemAvailable (capped by the
@@ -86,8 +94,24 @@ FENCE_I=0
 SOC=0
 PDIVS="1"
 KPAIRS=""
+STALLS=""
+CODECOV=0
+CACHE_WAYS="4 32" # cache way counts mem_top and fetch_top also run: set associative, fully associative
+COVOPT=()
 
-while getopts "n:s:x:t:cfSP:K:" opt; do
+# row_verdict <log>: PASS, or FAIL with the first illegal coverage bin hit, the UVM counts or the missing summary
+row_verdict() {
+    local errs fatals hit
+    errs=$(sed -n 's/^# UVM_ERROR : *\([0-9]*\)$/\1/p' "$1" | tail -1)
+    fatals=$(sed -n 's/^# UVM_FATAL : *\([0-9]*\)$/\1/p' "$1" | tail -1)
+    hit=$(grep -m1 -e 'vsim-8565' -e '^# \*\* Error' -e '^# \*\* Fatal' "$1")
+    if ! grep -q "UVM Report Summary" "$1"; then echo "FAIL no UVM report summary"
+    elif [ "${errs:-1}" != 0 ] || [ "${fatals:-1}" != 0 ]; then echo "FAIL UVM_ERROR ${errs:-?} UVM_FATAL ${fatals:-?}"
+    elif [ -n "$hit" ]; then echo "FAIL $hit"
+    else echo PASS; fi
+}
+
+while getopts "n:s:x:t:cfCSP:K:A:V:" opt; do
     case $opt in
         n) NSEEDS=$OPTARG ;;
         s) SEEDS=$OPTARG ;;
@@ -96,13 +120,20 @@ while getopts "n:s:x:t:cfSP:K:" opt; do
         c) COMPLIANCE=1 ;;
         f) FENCE_I=1 ;;
         S) SOC=1 ;;
+        C) CODECOV=1 ;;
         P) PDIVS=$OPTARG ;;
         K) KPAIRS=$OPTARG ;;
+        A) STALLS=$OPTARG ;;
+        V) row_verdict "$OPTARG"; exit ;;
         *) sed -n '/^# Usage/,/^# ===/p' "$0"; exit 2 ;;
     esac
 done
 if [ -z "$SEEDS" ]; then
     for _ in $(seq "$NSEEDS"); do SEEDS="$SEEDS $(( (RANDOM << 15 | RANDOM) % 1000000 ))"; done
+fi
+
+if [ $CODECOV = 1 ]; then
+    mapfile -t COVOPT < <(grep -rhoE '^[[:space:]]*module[[:space:]]+[A-Za-z_0-9]+' "$REPO/Design" --include=*.sv | awk '{print "+cover=sbceft+" $2}' | sort -u)
 fi
 
 SPIKE_LIB=$REPO/Verification/Reference/spike/libspike_dpi   # built by Verification/Reference/spike/Makefile
@@ -118,10 +149,10 @@ SPIKE_WARN="WARN: $SPIKE_LIB.so missing: rows marked NOSPIKE ran ISS-only (build
 # optimised <top>_opt in jobs/<name>/ (own transcript), result row in logs/<name>.row
 run_one() {
     local xlen=$1 seed=$2 top=$3 name=$4; shift 4
-    local log=$PWD/logs/$name.log errs fatals cov status
+    local log=$PWD/logs/$name.log errs fatals cov status hit
     local t0=$SECONDS
     mkdir -p "jobs/$name" && ln -s ../../work "jobs/$name/work"
-    (cd "jobs/$name" && ${MUT_TMO:+timeout $MUT_TMO} vsim -c -64 ${MUT_V:+-L "$PWD/mutlib"} "$@" "${top}_opt" -sv_seed "$seed" \
+    (cd "jobs/$name" && ${MUT_TMO:+timeout $MUT_TMO} vsim -c -64 ${COVOPT[0]:+-coverage} ${MUT_V:+-L "$PWD/mutlib"} "$@" "${top}_opt" -sv_seed "$seed" \
         +UVM_VERBOSITY=UVM_LOW +UVM_MAX_QUIT_COUNT=${MUT_QUIT:-100} \
         -do "onfinish stop; run -all; coverage save ../../logs/$name.ucdb; coverage report -summary; quit -f" \
         </dev/null > "$log" 2>&1)
@@ -130,13 +161,11 @@ run_one() {
     errs=$(sed -n 's/^# UVM_ERROR : *\([0-9]*\)$/\1/p' "$log" | tail -1)
     fatals=$(sed -n 's/^# UVM_FATAL : *\([0-9]*\)$/\1/p' "$log" | tail -1)
     cov=$(awk '/Covergroups/ {print $NF; exit}' "$log")
-    if grep -q "UVM Report Summary" "$log" && [ "${errs:-1}" = 0 ] && [ "${fatals:-1}" = 0 ]; then
-        status=PASS
-    else
-        status=FAIL
-    fi
-    printf '%-5s %-8s %-24s %-5s err=%-6s fatal=%-3s cov=%s%s\n' \
-        "$xlen" "$seed" "$name" "$status" "${errs:-?}" "${fatals:-?}" "${cov:--}" "$NOSPIKE" > "logs/$name.row"
+    status=$(row_verdict "$log")
+    hit=""
+    [[ $status == *vsim-8565* ]] && hit=" illegal bin: ${status#FAIL }"
+    printf '%-5s %-8s %-24s %-5s err=%-6s fatal=%-3s cov=%s%s%s\n' \
+        "$xlen" "$seed" "$name" "${status%% *}" "${errs:-?}" "${fatals:-?}" "${cov:--}" "$NOSPIKE" "$hit" > "logs/$name.row"
 }
 
 # mem_free_mb: free RAM in MB, MemAvailable, capped by the cgroup v2 limit (memory.max - memory.current) when numeric
@@ -278,9 +307,11 @@ run_pool() {
 # overridable with -g at vsim time). Mutant mode: optimise the config of the top,
 # which binds the netlist to the instances of MUT_INST.
 vopt_tops() {
-    local top e paths p src
+    local top e paths p src gopt
     for top in "$@"; do
         src=work.$top
+        gopt=()
+        [[ $top == *_top_w* ]] && src=work.${top%_w*} && gopt=(-gWAY="${top##*_w}")   # cache shape
         if [ -n "$MUT_V" ]; then
             src=""
             paths=""
@@ -300,7 +331,7 @@ vopt_tops() {
                 fi
             fi
         fi
-        [ -n "$src" ] && vopt -64 +acc +floatparameters "$src" ${MUT_V:+-L mutlib} -o "${top}_opt" </dev/null > "logs/vopt_$top.log" 2>&1 ||
+        [ -n "$src" ] && vopt -64 +acc +floatparameters "${gopt[@]}" "${COVOPT[@]}" "$src" ${MUT_V:+-L mutlib} -o "${top}_opt" </dev/null > "logs/vopt_$top.log" 2>&1 ||
             { ROWS+=("$(printf '%-5s %-8s %-24s %-5s %s' "$xlen" "-" "vopt $top" "FAIL" "see $PWD/logs/vopt_$top.log")"); FAILED=1; }
     done
 }
@@ -334,6 +365,11 @@ for xlen in $XLENS; do
     vtops=$TOPS
     [ $COMPLIANCE = 1 ] || [ $FENCE_I = 1 ] && [[ " $TOPS " != *" risc_top "* ]] && vtops="$vtops risc_top"
     [ $SOC = 1 ] && vtops="$vtops soc_top"
+    shapes=""
+    [ -z "$MUT_V" ] && shapes=$CACHE_WAYS
+    for top in mem_top fetch_top; do
+        [[ " $TOPS " == *" $top "* ]] && for w in $shapes; do vtops="$vtops ${top}_w$w"; done
+    done
     vopt_tops $vtops
 
     # ── Random programs and unit environments ───────────────────────────────
@@ -358,6 +394,22 @@ for xlen in $XLENS; do
                 else
                     echo "[XLEN=$xlen seed=$seed] $top"
                     queue "$xlen" "$seed" "$top" "$top.s$seed" "${extra[@]}"
+                    if [ "$top" = mem_top ] || [ "$top" = fetch_top ]; then
+                        for w in $shapes; do                          # one more run per cache way count
+                            echo "[XLEN=$xlen seed=$seed] $top ways $w"
+                            queue "$xlen" "$seed" "${top}_w$w" "$top.s$seed.w$w" "${extra[@]}" +AXI_STALL_PCT=30
+                        done
+                    fi
+                    if [ "$top" = mem_top ] && [ -z "$MUT_V" ]; then   # one more run with failing write-back responses
+                        echo "[XLEN=$xlen seed=$seed] $top write-back errors"
+                        queue "$xlen" "$seed" "$top" "$top.s$seed.berr" +UVM_TESTNAME=mem_berr_test +AXI_BRESP_ERR_PCT=20 +MEM_FENCEI
+                    fi
+                    if [ "$top" = risc_top ]; then
+                        for a in $STALLS; do                          # one more run per AXI stall percentage
+                            echo "[XLEN=$xlen seed=$seed] $top stall $a %"
+                            queue "$xlen" "$seed" "$top" "$top.s$seed.a$a" "${extra[@]}" +AXI_STALL_PCT="$a"
+                        done
+                    fi
                 fi
             done
         done
@@ -381,7 +433,7 @@ for xlen in $XLENS; do
             echo "[XLEN=$xlen] $name"
             # Spike only on the directed privilege tests: riscv-tests use F loads/stores the ISS does not model
             extra=(); NOSPIKE=""
-            if [[ $name == *priv_u_mode || $name == *priv_s_mode || $name == *pa_fault || $name == *priv_pmp || $name == *priv_vm || $name == *priv_sstc || $name == *priv_counters ]]; then
+            if [[ $name == *priv_u_mode || $name == *priv_s_mode || $name == *pa_fault || $name == *priv_pmp || $name == *priv_vm || $name == *priv_sstc || $name == *priv_counters || $name == *core_base_edges || $name == *core_reservation || $name == *core_counters_edges || $name == *core_priv_edges ]]; then
                 [ -f "$SPIKE_LIB.so" ] && extra=(-sv_lib "$SPIKE_LIB" +SPIKE) || NOSPIKE=" NOSPIKE"
             fi
             queue "$xlen" 1 risc_top "$name" -gPROGRAM_DIR="$rest" +UVM_TESTNAME=risc_compliance_test "${extra[@]}"
@@ -402,12 +454,28 @@ for xlen in $XLENS; do
                 continue
             fi
             [ -d "$rest" ] || continue
+            [ -z "${SOC_ONLY:-}" ] || [[ " $SOC_ONLY " == *" $name "* ]] || continue
             extra=(); NOSPIKE=""
             [ -f "$SPIKE_LIB.so" ] && extra=(-sv_lib "$SPIKE_LIB" +SPIKE) || NOSPIKE=" NOSPIKE"
             [ -f "$rest/uart.rx" ] && extra+=(+UART_RX="$rest/uart.rx")
-            for pdiv in $PDIVS; do                                      # one run per PCLK_DIV value
-                echo "[XLEN=$xlen] soc-$name PCLK_DIV=$pdiv"
-                queue "$xlen" "${SOC_SEED:-1}" soc_top "soc-$name.p$pdiv" -gPROGRAM_DIR="$rest" -gPCLK_DIV="$pdiv" "${extra[@]}"
+            tests=(soc_test)                                            # UVM tests that run this program
+            case $name in
+                soc_traffic)     tests=(soc_irq_test soc_overflow_test soc_reset_test soc_stall_test soc_mix_test) ;;
+                soc_dram_error)  tests=(soc_error_test); extra+=(+NO_COSIM) ;;      # the ISS has no bus errors
+                soc_finish_fail) tests=(soc_fail_test) ;;
+                soc_trap_matrix) extra+=(+RTC_RATIO=100) ;;        # slow enough for two reads of one time value
+            esac
+            seeds=(${SOC_SEED:-1})
+            for pdiv in $PDIVS; do                                      # one run per PCLK_DIV value, test and seed
+                for test in "${tests[@]}"; do
+                    for seed in "${seeds[@]}"; do
+                        run=soc-$name.p$pdiv
+                        [ ${#tests[@]} -gt 1 ] && run=soc-$name.${test:4:-5}.p$pdiv
+                        [ ${#seeds[@]} -gt 1 ] && run=$run.s$seed
+                        echo "[XLEN=$xlen] $run"
+                        queue "$xlen" "$seed" soc_top "$run" -gPROGRAM_DIR="$rest" -gPCLK_DIV="$pdiv" "${extra[@]}" +UVM_TESTNAME="$test"
+                    done
+                done
             done
         done < logs/soc_build.log
     fi

@@ -1,0 +1,23 @@
+# soc_uart_regs RX injection: "<delay_cycles_after_previous> <hex byte>".
+# 20 bytes back to back after the register and interrupt phases, then one more after the drain.
+40000 30
+4 31
+4 32
+4 33
+4 34
+4 35
+4 36
+4 37
+4 38
+4 39
+4 3A
+4 3B
+4 3C
+4 3D
+4 3E
+4 3F
+4 40
+4 41
+4 42
+4 43
+60000 55

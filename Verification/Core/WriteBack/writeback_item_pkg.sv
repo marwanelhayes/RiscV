@@ -5,6 +5,8 @@ package writeback_item_pkg;
     `include "uvm_macros.svh"
     import shared_pkg::*;
 
+    localparam logic [63:0] WB_RESET_VECTOR = 64'hA5C3_96F0_8000_1004;
+
     // Used by writeback_agent_pkg and writeback_driver_pkg and writeback_interface and writeback_monitor_pkg and writeback_predictor_pkg and writeback_scoreboard_pkg and writeback_seq_pkg and writeback_subscriber_pkg.
     class writeback_item extends uvm_sequence_item;
         

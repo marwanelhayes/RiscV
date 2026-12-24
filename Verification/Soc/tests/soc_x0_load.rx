@@ -1,0 +1,4 @@
+# soc_x0_load RX injection: "<delay_cycles_after_previous> <hex byte>". 3 bytes, back to back.
+3000 31
+4 32
+4 33

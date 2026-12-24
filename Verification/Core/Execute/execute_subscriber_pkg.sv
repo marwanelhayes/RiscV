@@ -6,6 +6,8 @@ package execute_subscriber_pkg;
     import execute_item_pkg::*;
     import shared_pkg::*;
 
+    typedef enum int {OPC_ZERO, OPC_ONE, OPC_NEG_ONE, OPC_MIN, OPC_MAX, OPC_ALT01, OPC_ALT10, OPC_OTHER} operand_class_t;
+
     // Used by execute_env_pkg.
     class execute_subscriber extends uvm_subscriber #(execute_item);
 
@@ -13,6 +15,7 @@ package execute_subscriber_pkg;
 
 
         execute_item sub_item;
+        bit active;
 
         typedef enum int {CTRL_NONE, CTRL_BRANCH_TAKEN, CTRL_JUMP, CTRL_TRAP} ctrl_class_t;
         ctrl_class_t ctrl_class;
@@ -22,6 +25,20 @@ package execute_subscriber_pkg;
                           FPD_STORE_ALIGNED, FPD_STORE_WORD, FPD_STORE_UNALIGNED} fpd_class_t;
         box_class_t box_a, box_b, box_c;
         fpd_class_t fpd_class;
+
+        covergroup operand_corners_cg with function sample (operand_class_t a, operand_class_t b, int op);
+            CornerA_cg: coverpoint a { bins c[] = {[OPC_ZERO:OPC_ALT10]}; }
+            CornerB_cg: coverpoint b { bins c[] = {[OPC_ZERO:OPC_ALT10]}; }
+            CornerOp_cg: coverpoint op
+            {
+                bins full[]   = {int'(ADD), int'(SUB), int'(AND), int'(OR), int'(XOR), int'(SLT), int'(SLTU), int'(SLL), int'(SRL),
+                                 int'(SRA), int'(MUL), int'(MULH), int'(MULHSU), int'(MULHU), int'(DIV), int'(DIVU), int'(REM), int'(REMU)};
+                bins branch[] = {256, 257, 260, 261, 262, 263};
+                bins word[]   = {[512:513], [519:522], [526:529]} with (item > ((FINAL_DATA_WIDTH == 64) ? 0 : 1023));
+            }
+            CornerA_x_Op_cx: cross CornerA_cg, CornerOp_cg;
+            CornerB_x_Op_cx: cross CornerB_cg, CornerOp_cg;
+        endgroup:operand_corners_cg
 
         covergroup cvr_grp();
 
@@ -321,6 +338,10 @@ package execute_subscriber_pkg;
             super.new(name,parent);
             cvr_grp = new();
             misaligned = new();
+            if(!uvm_config_db #(bit)::get(this, "", "ACTIVE", active))
+                active = 0;
+            if(active)
+                operand_corners_cg = new();
         endfunction
 
         // FP operand view of the EX instruction: the value after forwarding, and the FLD / FSD address class
@@ -369,6 +390,28 @@ package execute_subscriber_pkg;
             end
         endfunction:classify_fp
 
+        // Returns the corner class of an operand at XLEN, or of its low word for a word operation.
+        function operand_class_t operand_class(logic [63:0] v, bit word);
+            logic [63:0] m, x;
+            m = 64'hFFFF_FFFF_FFFF_FFFF >> (64 - (word ? 32 : FINAL_DATA_WIDTH));
+            x = v & m;
+            if(x == 0)
+                return OPC_ZERO;
+            if(x == 1)
+                return OPC_ONE;
+            if(x == m)
+                return OPC_NEG_ONE;
+            if(x == (m >> 1) + 64'd1)
+                return OPC_MIN;
+            if(x == (m >> 1))
+                return OPC_MAX;
+            if(x == (m & 64'h5555_5555_5555_5555))
+                return OPC_ALT01;
+            if(x == (m & 64'hAAAA_AAAA_AAAA_AAAA))
+                return OPC_ALT10;
+            return OPC_OTHER;
+        endfunction:operand_class
+
         // Classifies the executed control operation and samples the coverage groups.
         virtual function void write (T t);
             int unsigned size_m;
@@ -382,6 +425,10 @@ package execute_subscriber_pkg;
                 ctrl_class = CTRL_BRANCH_TAKEN;
             classify_fp(t);
             cvr_grp.sample();
+            if(active && t.rst && t.ValidE && (t.ForwardAE == 3'b000) && (t.ForwardBE == 3'b000) && !t.ALUSrcE && !t.FPUValidE &&
+               (t.BranchE || (t.RegWriteE && (t.SelectorE == ALUToReg) && !t.AuipcE)))
+                operand_corners_cg.sample(operand_class(64'(t.RD1E), t.WordOpE), operand_class(64'(t.RD2E), t.WordOpE),
+                               t.BranchE ? (256 + int'(t.funct3E)) : ((t.WordOpE ? 512 : 0) + int'(t.ALUControlE)));
             if(t.MemReadM || t.MemWriteM)
             begin
                 size_m = 1 << t.funct3M[1:0];

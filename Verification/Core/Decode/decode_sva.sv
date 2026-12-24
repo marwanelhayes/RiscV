@@ -46,6 +46,8 @@ module decode_sva (
     a_fence_i_decode: assert property (!StallE && !FlushE && IfIdD.ValidD |=>
         IdExE.FenceIE == $past(opcodeD == MISC_MEM && funct3D == 3'b001))
         else uvm_report_error("SVA_DECODE", "incorrect FENCE.I decode");
+    // Covers a FENCE.I that moves from decode to execute.
+    a_fence_i_decode_cover: cover property (!StallE && !FlushE && IfIdD.ValidD && opcodeD == MISC_MEM && funct3D == 3'b001 ##1 IdExE.FenceIE);
     // Covers a valid FENCE.I reaching EX with a nonzero destination.
     c_fence_i_reserved: cover property (IdExE.ValidE && IdExE.FenceIE && IdExE.RdE != zero);
     // GPR file writes on negedge, so a WB write is visible to decode the same cycle

@@ -29,6 +29,14 @@ interface fetch_interface
     logic [MMU_ASID_W-1:0]       RefillAsid;
     logic                        FaultI, FaultAccI;
     logic                        FenceIM;
+    logic                        InvalidateAll, InvalidateDone;
+    logic                        RespErr;
+    logic [FINAL_ADDR_WIDTH-1:0] ErrLo, ErrHi;
+    int                          CacheWays;
+    logic                        WalkForce;
+    logic                        FlushUnderStall;
+    logic [MMU_PPN_W-1:0]        WalkPPN;
+    logic [6:0]                  WalkFlags;
 
     logic [FINAL_DATA_WIDTH-1:0] PCPlus4D;
     logic [INSTR_WIDTH-1:0]      InstructionD;
@@ -121,6 +129,15 @@ interface fetch_interface
         StallBit <= 1'b0;
         FlushBit <= 1'b0;
         PCF_delay <= '0;
+        InvalidateAll <= 1'b0;
+        FenceIM <= 1'b0;
+        RespErr <= 1'b0;
+        ErrLo <= '0;
+        ErrHi <= '1;
+        WalkForce <= 1'b0;
+        FlushUnderStall <= 1'b0;
+        WalkPPN <= '0;
+        WalkFlags <= '0;
         repeat(5) @(posedge clk);
         rst    <= 1'b1;
     endtask:initialize

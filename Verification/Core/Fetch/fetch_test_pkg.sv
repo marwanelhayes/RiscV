@@ -3,6 +3,7 @@ package fetch_test_pkg;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
+    import shared_pkg::*;
     import tb_base_pkg::*;
     import fetch_env_pkg::*;
     import fetch_seq_pkg::*;
@@ -22,6 +23,21 @@ package fetch_test_pkg;
         virtual task pre_main ();
             env.mem_checker.check_image();
         endtask:pre_main
+
+        // Runs the directed groups after the random sequence.
+        virtual task post_main ();
+            fetch_directed_seq directed;
+            directed     = fetch_directed_seq::type_id::create("directed");
+            directed.vif = configuration.vif;
+            directed.rom = env.fetch_regs.instruction_memory;
+            if (!uvm_config_db #(virtual axi_interface #(FINAL_DATA_WIDTH, FINAL_ADDR_WIDTH,
+                    CACHE_AXI_SIZE))::get(env.predictor, "", "I_AXI", directed.bus))
+                `uvm_fatal(get_type_name(), "Couldn't receive the instruction AXI interface")
+            if (!uvm_config_db #(virtual axi_interface #(FINAL_DATA_WIDTH, FINAL_ADDR_WIDTH,
+                    CACHE_AXI_SIZE))::get(null, "", "W_AXI", directed.wr))
+                `uvm_fatal(get_type_name(), "Cannot get the instruction memory write interface")
+            directed.start(env.agent.seq);
+        endtask:post_main
 
     endclass:fetch_test
 

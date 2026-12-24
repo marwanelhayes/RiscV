@@ -22,17 +22,17 @@ package decode_env_pkg;
             super.new(name,parent);
         endfunction:new
 
-        decode_reg_block   reg_block;
+        decode_reg_block   decode_regs;
         decode_reg_checker reg_checker;
 
         // Creates the register block and the register checker, and publishes the register block.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
-            reg_block = decode_reg_block::type_id::create("decode_reg_block");
-            reg_block.build();
-            reg_block.lock_model();
-            uvm_config_db #(decode_reg_block)::set(this,"predictor","REG_BLOCK",reg_block);
-            uvm_config_db #(decode_reg_block)::set(this,"reg_checker","REG_BLOCK",reg_block);
+            decode_regs = decode_reg_block::type_id::create("decode_regs");
+            decode_regs.build();
+            decode_regs.lock_model();
+            uvm_config_db #(decode_reg_block)::set(this,"predictor","REG_BLOCK",decode_regs);
+            uvm_config_db #(decode_reg_block)::set(this,"reg_checker","REG_BLOCK",decode_regs);
             reg_checker = decode_reg_checker::type_id::create("reg_checker",this);
         endfunction:build_phase
 

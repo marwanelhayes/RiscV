@@ -92,6 +92,13 @@
 #define DEL(cause, tv, epc, ...) li t0, 1 << cause; csrw medeleg, t0; L0(ALL & ~V_); li t1, VAD; \
     ARM(9, zero, strap_ecall, 2f); MS(MPP_S); la t0, 1f; csrw mepc, t0; mret; 1: __VA_ARGS__; j fail; \
     2: csrw medeleg, zero; li t0, cause; EQ(s8, t0); li t0, tv; EQ(s9, t0); epc; EQ(s10, t5)
+// misaligned LR / SC / AMO: access fault on an accessible page and on a page beyond RAM; address-misaligned past the
+// end of an accessible page and on a page fault of the access type
+#define ATOM3(lr_cause, st_cause) VF(lr_cause, MS_S, lr.w t2, (t1)); VF(st_cause, MS_S, sc.w t2, zero, (t1)); \
+                                  VF(st_cause, MS_S, amoadd.w t2, zero, (t1))
+#define MISATOM L0(ALL); li t1, VAD + 2; ATOM3(5, 7); li t1, VAC + 0xFFE; ATOM3(4, 6); \
+                L0(V_ | R_ | A_ | D_); li t1, VAD + 2; ATOM3(5, 6); L0(ALL & ~V_); li t1, VAD + 2; ATOM3(4, 6); \
+                RAW(l0a, 0, 0x8000 | ALL); li t1, VAC + 0xFFE; ATOM3(5, 7); L0(ALL)
 
 #if __riscv_xlen == 64
 // per-mode driver: c(satp MODE, root table, VA bits)
@@ -140,6 +147,7 @@
                             li t0, -1; csrw pmpaddr1, t0; li t0, 0x1F10; csrw pmpcfg0, t0; sfence.vma; \
                             li t1, VAD; VF(5, MS_S, lw t2, 0(t1)); VF(7, MS_S, sw zero, 0(t1)); FE0(MPP_S, 1, VAC); \
                             li t0, 0x1F; csrw pmpcfg0, t0; li t0, -1; csrw pmpaddr0, t0; csrw pmpaddr1, zero; sfence.vma
+#define MISATOMS(m, root, vb) SATP(m, root, 1); MISATOM
 #define DELS(m, root, vb) SATP(m, root, 1); DEL(13, VAD, EPC_STUB, lw t2, 0(t1)); DEL(15, VAD, EPC_STUB, sw zero, 0(t1)); \
                           DEL(12, VAC, EPC_VAC, li t1, VAC; jr t1)
 #endif
@@ -217,6 +225,9 @@ _start:
 
     # 4 KiB leaf: load, store and fetch through a 3 / 4 / 5-level walk
     MODES(LEAF4K)
+
+    # Misaligned atomics on accessible, read-only and unmapped pages
+    MODES(MISATOMS)
 
     # Every superpage size of the mode, aligned: VA offset bits pick the PA
     SATP(8, tbl2, 1)
@@ -357,6 +368,9 @@ _start:
     L0(V_ | R_ | W_ | A_ | D_)
     li t1, VAD
     STOK(MS_S, 0x31313131)
+
+    # Misaligned atomics on accessible, read-only and unmapped pages
+    MISATOM
 
     # A = 0 faults every access; D = 0 faults a store only
     PF(V_ | R_ | W_ | X_ | D_, 13, MS_S, lw t2, 0(t1))

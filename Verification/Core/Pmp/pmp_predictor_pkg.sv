@@ -3,6 +3,7 @@ package pmp_predictor_pkg;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
+    import shared_pkg::*;
     import tb_base_pkg::*;
     import pmp_item_pkg::*;
     import riscv_iss_pkg::riscv_iss;
@@ -27,7 +28,7 @@ package pmp_predictor_pkg;
                 `uvm_fatal(get_type_name(), "Failed to clone PMP transaction")
             iss.pmpcfg = t.PmpCfg;
             iss.pmpaddr = t.PmpAddr;
-            expected.Allow = iss.pmp_ok(t.PAddr, 4 * (int'(t.ExtraGrains) + 1), t.IsFetch ? 2 : int'(t.IsStore), t.Mode);
+            expected.Allow = iss.pmp_ok({t.PAddr[PMP_PA_W-1:2], 2'b00}, 4 * (int'(t.ExtraGrains) + 1), t.IsFetch ? 2 : int'(t.IsStore), t.Mode);
             exp_port.write(expected);
         endfunction:write
 

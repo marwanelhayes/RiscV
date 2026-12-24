@@ -24,22 +24,22 @@ package decode_predictor_pkg;
         decode_item q, exp_clone;
         decode_item shadow_input;
 
-        decode_reg_block reg_block;
+        decode_reg_block decode_regs;
 
         // Creates the expected-item buffer and fetches the register block from the config database.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             q = decode_item::type_id::create("q");
-            if(!uvm_config_db #(decode_reg_block)::get(this,"","REG_BLOCK",reg_block))
-                `uvm_fatal(get_type_name(), "predictor couldn't receive reg_block")
-            reg_block.reset();
+            if(!uvm_config_db #(decode_reg_block)::get(this,"","REG_BLOCK",decode_regs))
+                `uvm_fatal(get_type_name(), "predictor couldn't receive decode_regs")
+            decode_regs.reset();
             bubble(q);
         endfunction:build_phase
 
         // Resets the register model and clears the expected-item pipeline on reset.
         virtual task reset_phase (uvm_phase phase);
             super.reset_phase(phase);
-            reg_block.reset();
+            decode_regs.reset();
             bubble(q);
         endtask:reset_phase
 
@@ -118,9 +118,9 @@ package decode_predictor_pkg;
         // Applies a register write-back to the predicted register values.
         function void apply_wb(decode_item t);
             if(t.RegWriteW && (t.RdW != zero))
-                void'(reg_block.gpr_rf.regs[int'(t.RdW)].predict(t.ResultW, .kind(UVM_PREDICT_WRITE)));
+                void'(decode_regs.gpr_rf.regs[int'(t.RdW)].predict(t.ResultW, .kind(UVM_PREDICT_WRITE)));
             if(t.FPURegWriteW)
-                void'(reg_block.fpr_rf.regs[int'(t.RdFW)].predict(t.FPUOutW, .kind(UVM_PREDICT_WRITE)));
+                void'(decode_regs.fpr_rf.regs[int'(t.RdFW)].predict(t.FPUOutW, .kind(UVM_PREDICT_WRITE)));
         endfunction:apply_wb
 
         // Returns the rs1 register index for the instruction format, or x0 when it has no rs1 field.
@@ -163,15 +163,15 @@ package decode_predictor_pkg;
             e.RdE     = gpr_t'(in[11:7]);
             e.Rs1E    = rs1_of(in);
             e.Rs2E    = rs2_of(in);
-            e.RD1E    = signed'(reg_block.gpr_rf.regs[int'(e.Rs1E)].get_mirrored_value());
-            e.RD2E    = signed'(reg_block.gpr_rf.regs[int'(e.Rs2E)].get_mirrored_value());
+            e.RD1E    = signed'(decode_regs.gpr_rf.regs[int'(e.Rs1E)].get_mirrored_value());
+            e.RD2E    = signed'(decode_regs.gpr_rf.regs[int'(e.Rs2E)].get_mirrored_value());
             e.Rs1FE   = fpr_t'(in[19:15]);
             e.Rs2FE   = fpr_t'(rs2f);
             e.RdFE    = fpr_t'(in[11:7]);
-            e.RD1FE   = reg_block.fpr_rf.regs[int'(e.Rs1FE)].get_mirrored_value();
-            e.RD2FE   = reg_block.fpr_rf.regs[int'(e.Rs2FE)].get_mirrored_value();
+            e.RD1FE   = decode_regs.fpr_rf.regs[int'(e.Rs1FE)].get_mirrored_value();
+            e.RD2FE   = decode_regs.fpr_rf.regs[int'(e.Rs2FE)].get_mirrored_value();
             e.Rs3FE   = fpr_t'(in[31:27]);
-            e.RD3FE   = reg_block.fpr_rf.regs[int'(e.Rs3FE)].get_mirrored_value();
+            e.RD3FE   = decode_regs.fpr_rf.regs[int'(e.Rs3FE)].get_mirrored_value();
             e.RoundModeE = round_mode_t'(f3);
             e.CsrOperationE = csr_t'(f3);
             e.CsrIndexE = csr_index_t'(in[31:20]);
@@ -630,7 +630,7 @@ package decode_predictor_pkg;
             if(!t.rst)
             begin
                 bubble(q);
-                reg_block.reset();
+                decode_regs.reset();
             end
 
             exp = decode_item::type_id::create("exp");

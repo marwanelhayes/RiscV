@@ -65,18 +65,28 @@ module pmp_sva #(parameter int ENTRIES = PMP_ENTRIES)
             // The decision must be known whenever the inputs are known.
             a_known: assert final (!$isunknown(Allow))
                 else uvm_report_error("SVA_PMP", "Unknown decision for known inputs");
+            // Cover: a decision for known inputs.
+            a_known_cover: cover final (!$isunknown(Allow));
             // An unmatched M-mode access must be allowed.
             a_m_nomatch_allow: assert final ((Winner < 0 && Mode == MachineMode) -> Allow)
                 else uvm_report_error("SVA_PMP", "Unmatched M-mode access denied");
+            // Cover: an unmatched M-mode access is allowed.
+            a_m_nomatch_allow_cover: cover final (Winner < 0 && Mode == MachineMode && Allow);
             // An unmatched S-mode or U-mode access must be denied.
             a_su_nomatch_deny: assert final ((Winner < 0 && Mode != MachineMode) -> !Allow)
                 else uvm_report_error("SVA_PMP", "Unmatched S/U-mode access allowed");
+            // Cover: an unmatched S-mode or U-mode access is denied.
+            a_su_nomatch_deny_cover: cover final (Winner < 0 && Mode != MachineMode && !Allow);
             // An access only partly covered by a matching entry must be denied.
             a_partial_deny: assert final (!Partial || !Allow)
                 else uvm_report_error("SVA_PMP", "Partially covered access allowed");
+            // Cover: a partly covered access is denied.
+            a_partial_deny_cover: cover final (Partial && !Allow);
             // An access whose middle granule lies outside the matching entry must be denied.
             a_mid_deny: assert final (!MidOutside || !Allow)
                 else uvm_report_error("SVA_PMP", "Middle granule outside the matching entry but access allowed");
+            // Cover: a middle granule outside the entry denies the access.
+            a_mid_deny_cover: cover final (MidOutside && !Allow);
         end
 
 endmodule

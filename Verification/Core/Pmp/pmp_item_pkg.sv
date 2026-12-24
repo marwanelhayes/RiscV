@@ -25,9 +25,8 @@ package pmp_item_pkg;
         constraint LegalAccess
         {
             !(IsFetch && IsStore);
-            IsFetch -> ExtraGrains == 2'd0;
+            IsFetch -> ExtraGrains <= 2'd1;
             ExtraGrains <= 2'd2;
-            PAddr[1:0] == 0;
             foreach (PmpCfg[i])
             {
                 PmpCfg[i][6:5] == 0;

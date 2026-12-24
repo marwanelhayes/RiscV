@@ -5,6 +5,7 @@ module flp_top;
     `include "uvm_macros.svh"
     import uvm_pkg::uvm_cmdline_processor;
     import flp_test_pkg::*;
+    import flp_ref_pkg::flp_ref_selftest;
     import shared_pkg::*;
 
     bit clk;
@@ -47,12 +48,13 @@ module flp_top;
         end
     end
 
-    // Publishes the interface to the UVM config database and starts the test named by +UVM_TESTNAME.
+    // Checks the reference model against its own vectors, publishes the interface to the UVM config database and starts the test named by +UVM_TESTNAME.
     initial
     begin
         string test_name;
         uvm_cmdline_processor clp;
 
+        flp_ref_selftest();
         test_name = "flp_test";
         clp = uvm_cmdline_processor::get_inst();
         if (clp.get_arg_value("+UVM_TESTNAME=", test_name))

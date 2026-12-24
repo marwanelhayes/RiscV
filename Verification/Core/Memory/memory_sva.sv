@@ -7,7 +7,7 @@ module memory_sva
     parameter int PA_W = (FINAL_DATA_WIDTH == 64) ? 64 : 34
 ) (
     input logic clk, rst,
-    input logic StallW, FlushW, TrapPendingM, DataExcM, CPUFlushAll, FenceIM, FenceIBusyM,
+    input logic StallW, FlushW, TrapPendingM, DataExcM, CPUFlushAll, FenceIM, FenceIBusyM, CPUInvalidateAll, CPUInvalidateDone,
     input logic ValidM, MemReadM, MemWriteM, AmoM, ValidW, RegWriteM, RegWriteW, FPURegWriteW, FpLoadM,
     input logic [FINAL_FLP_WIDTH-1:0] FPUOutW,
     input gpr_t RdM, RdW,
@@ -21,7 +21,7 @@ module memory_sva
     input logic [PA_W-1:0] ResAddr, PAddrM,
 
     input vm_mode_t SatpMode,
-    input logic DTLBMissM, DataPageM, DTLBVAFault, MemAccM, TranslateM, PTWBusy, PtwReadEn, PtwAddrFault, ITLBMissF, ITLBWaitF, RefillI, FaultI, FaultAccI,
+    input logic DTLBMissM, DataPageM, DTLBVAFault, MemAccM, TranslateM, PTWBusy, PtwReadEn, PtwAddrFault, ITLBMissF, ITLBWaitF, RefillI, FaultI, FaultAccI, FaultD, FaultAccD,
     input logic [MMU_PA_W-1:0] PtwAddr,
 
     input amo_op_t AmoOpM,
@@ -35,7 +35,10 @@ module memory_sva
     input logic [FINAL_ADDR_WIDTH-1:0] MAWAddr, MARAddr,
     input logic [FINAL_DATA_WIDTH-1:0] MWData,
     input logic [FINAL_DATA_WIDTH/8-1:0] MWStrb,
-    input logic MWLast
+    input logic MWLast,
+    input logic BusErrM, BusErrHeldM, CacheBusErrC,
+    input logic MRRValid, MRReady,
+    input axi_resp_t MRRResp
 );
     localparam int XLEN = FINAL_DATA_WIDTH;
 
@@ -94,6 +97,18 @@ module memory_sva
         else uvm_report_error("SVA_MEMORY", "trapping instruction started a cache access or FENCE.I");
     // Covers a trapping instruction with no cache access.
     a_trap_no_access_cover: cover property ((TrapPendingM || DataExcM) && !CacheReadEnM && !CacheWriteEnM && !CPUFlushAll && !FenceIBusyM);
+    // Checks that a refill bus error is a data access fault until the instruction leaves MEM.
+    a_bus_error_fault: assert property (BusErrM |-> DataExcM && !DataPageM ##1 ($past(!StallW) || BusErrM))
+        else uvm_report_error("SVA_MEMORY", "refill bus error is not held as a data access fault");
+    // Covers a refill bus error that faults its instruction.
+    a_bus_error_fault_cover: cover property (BusErrM |-> DataExcM && !DataPageM ##1 ($past(!StallW) || BusErrM));
+    // Covers a refill bus error that a stall holds.
+    c_bus_error_held: cover property (BusErrHeldM);
+    // Checks that a bus error of a page-table read ends the walk with an access fault.
+    a_walk_bus_error: assert property (PTWBusy && CacheBusErrC |=> FaultD && FaultAccD || FaultI && FaultAccI)
+        else uvm_report_error("SVA_MEMORY", "bus error of a page-table read did not end the walk with an access fault");
+    // Covers a bus error of a page-table read.
+    a_walk_bus_error_cover: cover property (PTWBusy && CacheBusErrC);
     // Covers a data-exception load.
     c_data_exc_load: cover property (DataExcM && MemReadM);
     // Covers a data-exception store.
@@ -103,6 +118,8 @@ module memory_sva
     // Checks that a trapping instruction leaves the reservation unchanged.
     a_trap_reservation: assert property ((TrapPendingM || DataExcM) |=> $stable({ResValid, ResAddr}))
         else uvm_report_error("SVA_MEMORY", "trapping instruction changed the reservation");
+    // Covers a trap while a reservation is held.
+    a_trap_reservation_cover: cover property ((TrapPendingM || DataExcM) && ResValid ##1 ResValid);
     // Checks that a flushed instruction does not reach WB.
     a_flushw: assert property (FlushW |=> !ValidW && !RegWriteW && !FPURegWriteW)
         else uvm_report_error("SVA_MEMORY", "trapping instruction reached WB");
@@ -134,6 +151,25 @@ module memory_sva
         else uvm_report_error("SVA_MEMORY", "AMO* write half also reads the cache");
     // Covers an AMO* write half that performs no cache read.
     a_rmw_no_read_in_write_cover: cover property ((IsRmwM && AmoWritePhase) |-> !CacheReadEnM);
+    logic AmoRefillError;
+    // Flags an error beat in a refill of the AMO* in MEM, which drops the line its write half needs.
+    always_ff @(posedge clk or negedge rst)
+        if (!rst)
+            AmoRefillError <= 1'b0;
+        else
+            AmoRefillError <= IsRmwM && (AmoRefillError || DCache.beat_error);
+
+    // Checks that no bus transfer starts between the two halves of an AMO* whose refill had no error.
+    a_rmw_no_bus_between: assert property ((IsRmwM && AmoWritePhase && !AmoRefillError) |-> !MARValid && !MAWValid)
+        else uvm_report_error("SVA_MEMORY", "bus transfer between the halves of an AMO*");
+    // Covers an AMO* write half with a quiet bus.
+    a_rmw_no_bus_between_cover: cover property ((IsRmwM && AmoWritePhase && !AmoRefillError) |-> !MARValid && !MAWValid);
+    // Checks that an AMO* that misses refills its line once.
+    a_rmw_one_refill: assert property ((IsRmwM && MARValid && MARReady) |=>
+        !$rose(MARValid) throughout (RmwReadDoneM || !IsRmwM)[->1])
+        else uvm_report_error("SVA_MEMORY", "second refill for one AMO*");
+    // Covers an AMO* refill that ends in its read half.
+    a_rmw_one_refill_cover: cover property ((IsRmwM && MARValid && MARReady) ##[1:$] RmwReadDoneM);
     // Checks that a completed SC or AMO* makes no further cache access.
     a_done_no_access: assert property (AtomicDone |-> !(CacheReadEnM || CacheWriteEnM))
         else uvm_report_error("SVA_MEMORY", "SC / AMO* touched the cache again after it was done");
@@ -179,6 +215,13 @@ module memory_sva
     // Checks that a page-table walk ends within 1000 cycles.
     a_walk_ends: assert property ($rose(PTWBusy) |-> ##[1:1000] !PTWBusy)
         else uvm_report_error("SVA_MEMORY", "walk did not end within 1000 cycles");
+    // Covers the end of a page-table walk.
+    a_walk_ends_cover: cover property ($fell(PTWBusy));
+    // Checks that an instruction-side walk answers the fetch stage with a refill or a fault.
+    a_i_walk_answer: assert property ($rose(PTWBusy) && ITLBMissF && !DTLBMissM |-> ##[1:1000] (RefillI || FaultI))
+        else uvm_report_error("SVA_MEMORY", "instruction walk gave no refill and no fault within 1000 cycles");
+    // Covers the answer of an instruction-side walk.
+    a_i_walk_answer_cover: cover property (RefillI || $rose(FaultI));
     // Covers a data-side walk that starts on a DTLB miss.
     c_d_walk: cover property ($rose(PTWBusy) && DTLBMissM);
     // Covers an instruction-side walk that starts on an ITLB miss.
@@ -265,6 +308,60 @@ module memory_sva
     // Covers an atomic completion during a stall followed by AtomicDone.
     c_atomic_frozen: cover property (AtomicDoneNowM && StallW ##1 AtomicDone);
 
+    logic FlushSeen;
+    // Remembers that the D-cache flush of the running FENCE.I completed.
+    always_ff @(posedge clk or negedge rst)
+    begin
+        if (!rst || !FenceIBusyM)
+            FlushSeen <= 1'b0;
+        else if (DCache.CPUFlushDone)
+            FlushSeen <= 1'b1;
+    end
+
+    // Checks that the D-cache flush starts with FENCE.I busy.
+    a_fencei_flush_busy: assert property (CPUFlushAll |-> FenceIBusyM)
+        else uvm_report_error("SVA_MEMORY", "D-cache flush without FenceIBusyM");
+    // Covers a D-cache flush while FENCE.I is busy.
+    a_fencei_flush_busy_cover: cover property (CPUFlushAll && FenceIBusyM);
+    // Checks that the I-cache is invalidated only after the D-cache flush completed.
+    a_fencei_flush_first: assert property (CPUInvalidateAll |-> (FlushSeen || DCache.CPUFlushDone))
+        else uvm_report_error("SVA_MEMORY", "I-cache invalidate before the D-cache flush completed");
+    // Covers an I-cache invalidate after a completed flush.
+    a_fencei_flush_first_cover: cover property (CPUInvalidateAll && (FlushSeen || DCache.CPUFlushDone));
+    // Checks that FENCE.I stays busy until the invalidate completes.
+    a_fencei_release: assert property ($fell(FenceIBusyM) && $past(rst) |-> (CPUInvalidateDone || $past(CPUInvalidateDone)))
+        else uvm_report_error("SVA_MEMORY", "FENCE.I released before CPUInvalidateDone");
+    // Covers a FENCE.I released by the completed invalidate.
+    a_fencei_release_cover: cover property ($fell(FenceIBusyM) && (CPUInvalidateDone || $past(CPUInvalidateDone)));
+    // Checks that no memory access starts while FENCE.I is busy.
+    a_fencei_no_access: assert property (FenceIBusyM |-> !CacheReadEnM && !CacheWriteEnM && !UcBusy)
+        else uvm_report_error("SVA_MEMORY", "memory access during FENCE.I");
+    // Covers a busy FENCE.I with no memory access.
+    a_fencei_no_access_cover: cover property (FenceIBusyM && !CacheReadEnM && !CacheWriteEnM && !UcBusy);
+
+    logic [1:0] AmoArCnt;
+    // Counts the refill requests of the AMO* in MEM, and clears the count when MEM advances or a refill gets an error response.
+    always_ff @(posedge clk or negedge rst)
+    begin
+        if (!rst || !StallW || (MRRValid && MRReady && (MRRResp != AXI_OKAY)))
+            AmoArCnt <= '0;
+        else if (IsRmwM && !PTWBusy && MARValid && MARReady && AmoArCnt != 2'd3)
+            AmoArCnt <= AmoArCnt + 1'b1;
+    end
+
+    // Checks that an AMO* miss refills its line only once.
+    a_amo_one_refill: assert property (IsRmwM && !PTWBusy && MARValid && MARReady |-> AmoArCnt == 2'd0)
+        else uvm_report_error("SVA_MEMORY", "AMO* refilled more than once");
+    // Covers the single refill of an AMO*.
+    a_amo_one_refill_cover: cover property (IsRmwM && !PTWBusy && MARValid && MARReady && AmoArCnt == 2'd0);
+    // Checks that no AXI write starts between the read half and the write half of an AMO*.
+    a_amo_no_write_between: assert property (RmwReadDoneM || AmoWritePhase |-> !MAWValid)
+        else uvm_report_error("SVA_MEMORY", "AXI write between the halves of an AMO*");
+    // Covers the halves of an AMO* with no AXI write.
+    a_amo_no_write_between_cover: cover property ((RmwReadDoneM || AmoWritePhase) && !MAWValid);
+    // Covers an AMO* that writes back a dirty victim.
+    c_amo_dirty_miss: cover property (IsRmwM && !PTWBusy && MAWValid && MAWReady);
+
     localparam int BYTE_OFF_W = $clog2(XLEN / 8);
     logic [1:0] ArCnt, AwCnt, WCnt;
     logic [BYTE_OFF_W-1:0] UcOff;
@@ -315,9 +412,9 @@ module memory_sva
     a_uc_len: assert property (UcBusy && (MARValid || MAWValid) |-> (MARValid ? MARLen == 8'd0 : MAWLen == 8'd0))
         else uvm_report_error("SVA_MEMORY", "uncached AxLEN is not 0");
     // Covers an uncached AR with length 0.
-    a_uc_len_ar_cover: cover property (UcBusy && MARValid && MARLen == 8'd0);
+    a_uc_len_cover_ar: cover property (UcBusy && MARValid && MARLen == 8'd0);
     // Covers an uncached AW with length 0.
-    a_uc_len_aw_cover: cover property (UcBusy && MAWValid && MAWLen == 8'd0);
+    a_uc_len_cover_aw: cover property (UcBusy && MAWValid && MAWLen == 8'd0);
     // Checks that an uncached AR carries the exact address and access size.
     a_uc_read_addr: assert property (UcBusy && MARValid |-> MARAddr == PAddrM[FINAL_ADDR_WIDTH-1:0] &&
                                                             MARSize == CACHE_AXI_SIZE'(funct3M[1:0]))
@@ -447,9 +544,9 @@ module memory_sva
     a_fld_fault: assert property (ValidM && DataExcM && FpLoadM && !StallW |=> !(ValidW && FPURegWriteW))
         else uvm_report_error("SVA_MEMORY", "faulting FP load wrote an FPR");
     // Covers an FP load that faults in its low part.
-    c_fld_low_fault: cover property (ValidM && DataExcM && FpLoadM && (MisState == MisLo));
+    c_fld_fault_low: cover property (ValidM && DataExcM && FpLoadM && (MisState == MisLo));
     // Covers an FP load that faults in its high part.
-    c_fld_high_fault: cover property (ValidM && DataExcM && FpLoadM && (MisState == MisHi));
+    c_fld_fault_high: cover property (ValidM && DataExcM && FpLoadM && (MisState == MisHi));
     // Checks that FLD writes the loaded doubleword to FPUOutW.
     a_fld_word: assert property (!StallW && !FlushW && FpLoadM && (load_store_t'(funct3M) == D) |=> FPUOutW == $past(FldM))
         else uvm_report_error("SVA_MEMORY", "FLD did not write the loaded doubleword into FPUOutW");

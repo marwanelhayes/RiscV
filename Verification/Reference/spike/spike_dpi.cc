@@ -45,6 +45,10 @@
 //   - at XLEN 32 a 4-aligned FLD/FSD to a device takes the load/store access fault (cause 5/7,
 //     tval = address): mmio_* refuse devices for it (fld_insn); a misaligned one takes the
 //     misaligned exception above, in any region
+//   - a misaligned plain load or store to a device takes the load/store access fault (5/7, tval = address)
+//     and reaches no device; Spike would split it into bytes under Zicclsm (st_bytes, mmio_feed_t)
+//   - a misaligned LR, SC or AMO takes the access fault (5/7) on an accessible page and address-misaligned (4/6) when
+//     the page faults or the access runs past the end of an accessible page (see spike_step)
 //   - spec over Spike (Unpriv §20.2): FCVT.D.S and FCVT.D.W[U] have an rm field that must be valid
 //     (static 101/110, dynamic with a reserved frm: illegal instruction); Spike ignores rm there, so for
 //     that one step mstatus.FS is set Off and Spike's own require_fp raises the illegal-instruction trap
@@ -101,9 +105,19 @@ struct mmio_feed_t {
     uint64_t rdata = 0;          // bus byte lanes
 };
 mmio_feed_t feed;
+bool        probing = false;     // atomic_misaligned() tests an address: ROM refuses it as for an LR
 bool        amo_insn = false;    // the stepped instruction is an AMO / LR / SC (opcode 0x2F)
 bool        fld_insn = false;    // the stepped instruction is an RV32 FLD / FSD
+size_t      st_bytes = 0;        // size of the stepped store instruction, 0 = no store
 unsigned    xlen;
+
+// Size of the plain or FP store in, 0 for any other instruction
+size_t store_bytes(uint32_t in) {
+    const uint32_t f3 = (in >> 13) & 7, q = in & 3;
+    if (q == 3) return (in & 0x7B) == 0x23 ? size_t(1) << ((in >> 12) & 3) : 0;   // 0x23, 0x27
+    if (q == 1 || f3 < 5) return 0;
+    return f3 == 6 || (f3 == 7 && xlen == 32) ? 4 : 8;       // C.SW[SP], C.FSW[SP]; C.SD[SP], C.FSD[SP]
+}
 
 // [a, a + len) inside [base, base + size)
 bool inside(reg_t a, size_t len, uint64_t base, uint64_t size) {
@@ -128,7 +142,7 @@ public:
     }
     bool mmio_load(reg_t a, size_t len, uint8_t* b) override {
         if (in_mem(a, len)) return copy(dmem.data() + (a - map.mem_base), len, b);
-        if (in_rom(a, len)) return copy(rom.data() + (a - map.rom_base), len, b);   // an AMO faults on the store
+        if (in_rom(a, len)) return !probing && copy(rom.data() + (a - map.rom_base), len, b);   // an AMO faults on the store
         if (amo_insn || fld_insn || !in_dev(a, len) || !feed.valid || feed.write || feed.addr != a) return false;
         for (size_t i = 0; i < len; i++) b[i] = uint8_t(feed.rdata >> (8 * ((a + i) % (xlen / 8))));
         return true;
@@ -138,7 +152,7 @@ public:
             for (size_t i = 0; i < len; i++) dmem[a - map.mem_base + i] = b[i];
             return true;
         }
-        return !amo_insn && !fld_insn && in_dev(a, len);
+        return !amo_insn && !fld_insn && len == st_bytes && in_dev(a, len);   // a misaligned store arrives in bytes
     }
     void proc_reset(unsigned) override {}
     const cfg_t& get_cfg() const override { return cfg; }
@@ -167,6 +181,29 @@ std::string  isa;
 uint32_t     mvendorid;
 
 uint64_t mask(uint64_t v) { return xlen == 64 ? v : (v & 0xFFFFFFFFull); }
+
+// Checks each word that a misaligned LR (load) or SC/AMO (store) touches in its first page, in the current state.
+// Returns whether the exception is address-misaligned: on a page fault, or past the end of an accessible page.
+bool atomic_misaligned(reg_t va, unsigned size, bool lr) {
+    const reg_t offset = va & 0xFFF, last = std::min<reg_t>(offset + size, 0x1000);
+    bool misaligned = offset + size > 0x1000;
+    probing = true;
+    try {
+        for (reg_t o = offset & ~reg_t(3); o < last; o += 4)
+            if (lr)
+                proc->get_mmu()->load<uint32_t>(va - offset + o);
+            else
+                proc->get_mmu()->check_load_reservation(va - offset + o, 4);
+    } catch (trap_load_page_fault&) {
+        misaligned = true;
+    } catch (trap_store_page_fault&) {
+        misaligned = true;
+    } catch (trap_t&) {
+        misaligned = false;
+    }
+    probing = false;
+    return misaligned;
+}
 
 void apply_profile() {
     state_t* s = proc->get_state();
@@ -302,6 +339,7 @@ void spike_step(svBit ext, svBit tmr, svBit sw, svBit sext, uint64_t csr_rdata, 
     *insn = insn_at(s->pc);
     const uint32_t in = *insn;
     amo_insn = (in & 0x7F) == 0x2F;
+    st_bytes = store_bytes(in);
 
     // Spec over Spike (Unpriv §2.6): RV32 FLD (0x07) / FSD (0x27), funct3 011, address bits 1:0 != 0
     // must raise address-misaligned; Zicclsm off makes Spike's own misaligned check throw it.
@@ -332,6 +370,15 @@ void spike_step(svBit ext, svBit tmr, svBit sw, svBit sext, uint64_t csr_rdata, 
         }
         fld_insn = fpd;
         no_clsm = fpd && (va & 3) != 0;
+    }
+    // Spec over Spike: a misaligned LR/SC/AMO is address-misaligned (4/6) instead of an access fault (5/7) on a page
+    // fault and past the end of an accessible page.
+    if (amo_insn) {
+        const unsigned size = ((in >> 12) & 7) == 3 ? 8 : 4;
+        const reg_t    va = s->XPR[(in >> 15) & 0x1F];
+        if (va & (size - 1))
+            no_clsm = atomic_misaligned(va, size, (in >> 27) == 2);
+        s->log_mem_read.clear();
     }
     // Spec over Spike (Unpriv §20.2): reserved rm on FCVT.D.S / FCVT.D.W[U] is illegal; FS = Off makes Spike trap
     reg_t saved_fs = 0;

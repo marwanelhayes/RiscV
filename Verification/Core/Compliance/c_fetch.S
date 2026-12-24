@@ -15,6 +15,7 @@
 #   - C.JAL (RV32) / C.JALR link = pc + 2, C.J / C.JR targets, and a 32-bit
 #     JALR to a pc % 4 == 2 target (no misaligned trap, Unpriv §27.1)
 #   - mepc: bit 1 writable, bit 0 read-only zero (Priv §3.1.14)
+#   - FENCE.I discards the buffered half of a straddling instruction
 # Runs in M mode except the page-fault cases. Ends with a store to tohost:
 # 1 = pass, (n << 1) | 1 = check n failed (n counts the checks in source order).
 # The trap handler checks mcause, mtval and mepc against s1/s2/s3, records the
@@ -228,6 +229,35 @@ word_jt:
     STRADDLE(addi s7, s7, 1)
     li t0, 1
     EQ(s7, t0)
+
+    # ---- FENCE.I drops the buffered parcel: FENCE.I straddles, so fetching it buffers the low half
+    # ---- of the straddler behind it; both halves of that instruction are patched
+    li s6, 0
+    li s7, 0
+    jal ra, fi_block
+    la t0, fi_new
+    lhu t1, 0(t0)
+    lhu t2, 2(t0)
+    la t0, fi_old
+    sh t1, 0(t0)
+    sh t2, 2(t0)
+    jal ra, fi_block
+    li t0, 1
+    EQ(s6, t0)
+    li t0, 2
+    EQ(s7, t0)
+    j fi_done
+    .balign 4
+fi_block:
+    .half 0x0001
+    fence.i
+fi_old:
+    addi s6, s6, 1
+    .half 0x0001
+    ret
+fi_new:
+    addi s7, s7, 2
+fi_done:
 
     # ---- I-cache line straddle (64-byte line boundary), straight-line
     li s6, 0

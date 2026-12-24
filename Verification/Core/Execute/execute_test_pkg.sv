@@ -18,6 +18,13 @@ package execute_test_pkg;
             super.new(name,parent);
         endfunction:new
 
+        // Runs the directed groups after the random sequence.
+        virtual task post_main ();
+            execute_directed_seq directed;
+            directed = execute_directed_seq::type_id::create("directed");
+            directed.start(env.agent.seq);
+        endtask:post_main
+
     endclass:execute_test
 
 endpackage:execute_test_pkg

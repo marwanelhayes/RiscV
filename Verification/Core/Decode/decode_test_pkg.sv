@@ -18,8 +18,11 @@ package decode_test_pkg;
             super.new(name,parent);
         endfunction:new
 
-        // Runs the final register sweep after the main phase.
+        // Runs the directed words and the final register sweep after the main phase.
         virtual task post_main ();
+            decode_directed_seq directed;
+            directed = decode_directed_seq::type_id::create("directed");
+            directed.start(env.agent.seq);
             env.reg_checker.do_final_sweep();
         endtask:post_main
 

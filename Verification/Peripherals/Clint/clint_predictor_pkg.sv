@@ -66,7 +66,8 @@ package clint_predictor_pkg;
 
         // Predicts the CLINT outputs of the sampled item, publishes the expected item and then updates the model.
         virtual function void write (clint_item t);
-            clint_item e = clint_item::type_id::create("exp");
+            clint_item e = clint_item::type_id::create("e");
+            logic [15:0] addr = {t.PAddr[15:2], 2'b00};
             bit access, mtime_written;
             bit tick;
             e.copy_inputs(t);
@@ -81,10 +82,10 @@ package clint_predictor_pkg;
             if(access && !t.PWrite)
             begin
                 e.chk_rdata = 1;
-                e.PRData = read_reg(t.PAddr);
-                if (t.PSplit && t.PAddr == 16'hBFF8)
+                e.PRData = read_reg(addr);
+                if (t.PSplit && addr == 16'hBFF8)
                     snap = mtime[63:32];
-                if (t.PSplit && t.PAddr == 16'hBFFC)
+                if (t.PSplit && addr == 16'hBFFC)
                     e.PRData = snap;
             end
             exp_port.write(e);
@@ -95,7 +96,7 @@ package clint_predictor_pkg;
             rises = {rises[0], t.rtc_i && !last_rtc};
             last_rtc = t.rtc_i;
             mtime_written = 0;
-            if (access && t.PWrite && t.PSplit && t.PAddr inside {16'h4000,16'hBFF8})
+            if (access && t.PWrite && t.PSplit && addr inside {16'h4000,16'hBFF8})
             begin
                 staged = t.PWData;
                 strobes = t.PStrb;
@@ -103,7 +104,7 @@ package clint_predictor_pkg;
             else if(access && t.PWrite)
             begin
                 // Updates the register model of a write by its address.
-                case (t.PAddr)
+                case (addr)
                     16'h0000:
                     begin
                         if(t.PStrb[0])

@@ -1,6 +1,6 @@
 import shared_pkg::*;
 
-// Instantiated in bus_top as DramStalls, RomStalls, ApbStalls and ClintStalls.
+// Instantiated in bus_top, mem_top, risc_top, soc_top and fetch_top between an AXI Manager and its memory or bridge.
 module axi_random_stall
 #(
     parameter int DATA_WIDTH = 32,

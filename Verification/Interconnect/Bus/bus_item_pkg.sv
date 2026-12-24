@@ -1,9 +1,10 @@
-// Used by bus_interface and the bus_seq_pkg, bus_driver_pkg, bus_monitor_pkg, bus_scoreboard_pkg, bus_subscriber_pkg and bus_predictor_pkg packages.
+// Used by bus_interface and the bus_seq_pkg, bus_monitor_pkg, bus_scoreboard_pkg, bus_subscriber_pkg and bus_predictor_pkg packages.
 package bus_item_pkg;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
     import shared_pkg::*;
+    import axi_item_pkg::*;
 
     localparam int DW       = FINAL_DATA_WIDTH;
     localparam int AW       = SOC_ADDR_WIDTH;
@@ -16,6 +17,7 @@ package bus_item_pkg;
 
     localparam bit ram_err_mode = 1'b1;
 
+    typedef enum {RP_NONE, RP_BEAT, RP_APB, RP_HALF} bus_rst_point_t;
 
     typedef struct {
         bit [1:0]  dev;
@@ -72,7 +74,7 @@ package bus_item_pkg;
         int unsigned lane0;
         bytes = 1 << size;
         lane0 = addr % DB;
-        return DB'(((1 << bytes) - 1) << lane0);
+        return DB'(((1 << bytes) - 1) << (lane0 - lane0 % bytes)) & ({DB{1'b1}} << lane0);
     endfunction:lane_mask
 
     // Returns whether the bench device models raise PSLVERR for an APB offset.
@@ -139,7 +141,7 @@ package bus_item_pkg;
     endclass:alias_cov
 
     // Used by bus_interface and the bus agent, sequence, scoreboard, subscriber and predictor classes.
-    class bus_item extends uvm_sequence_item;
+    class bus_item extends axi_item;
 
         `uvm_object_utils(bus_item)
 
@@ -150,31 +152,18 @@ package bus_item_pkg;
 
         rand bit                          rst;
         rand bus_kind_t                   kind;
-        rand bit                          write;
         rand bit                          edge_near;
         rand bit [2:0]                    al_mode;
         rand bit [3:0]                    al_base;
         rand bit [4:0]                    al_bit;
         rand bit [11:0]                   al_off;
         rand bit [1:0]                    err_row;
-        rand bit [AW-1:0]                 addr;
-        rand bit [7:0]                    len;
-        rand bit [CACHE_AXI_SIZE-1:0]     size;
-        rand axi_burst_t                  burst;
-        rand bit [DW-1:0]                 wdata [$];
-        bit [DB-1:0]                      wstrb [$];
-        rand int unsigned                 aw_delay;
-        rand int unsigned                 w_delay;
-        rand int unsigned                 w_gap;
-        rand int unsigned                 b_delay;
-        rand int unsigned                 rready_pct;
-        rand bit                          bready_early;
         rand bit                          ovl;
         rand bus_item                     ovl_wr;
         bit                               inner;
+        bus_rst_point_t                   rst_point;
+        int unsigned                      rst_beat;
 
-        axi_resp_t                        resp [$];
-        bit [DW-1:0]                      rdata [$];
         bus_apb_t                         apb [$];
         bit                               bready_seen;
         bit                               ovl_seen;
@@ -187,8 +176,6 @@ package bus_item_pkg;
                        K_GAP_FIN_CLINT := 3, K_GAP_CLINT_PLIC := 3, K_GAP_UART_TAIL := 3,
                        K_HOLE_LOW := 3, K_HOLE_ROM_IO := 3, K_HOLE_MID := 3, K_HOLE_HIGH := 3, K_ALIAS := 5};
         }
-
-        constraint BreadyProb { bready_early dist {1'b1 := 1, 1'b0 := 3}; }
 
         constraint OvlProb { ovl dist {1'b1 := 1, 1'b0 := 19}; }
 
@@ -224,7 +211,6 @@ package bus_item_pkg;
             ((kind == K_DRAM) && ram_err_mode && err_row == 2'd2) -> addr[11:4] == 8'hDD;
         }
 
-        constraint SizeLegal { size <= MAX_SIZE; }
         constraint Aligned   { (addr & ((1 << size) - 1)) == 0; }
 
         constraint BurstKind { burst dist {INCR := 7, FIXED := 3}; }
@@ -239,30 +225,25 @@ package bus_item_pkg;
             (burst == INCR) -> ((addr % 4096) + ((len + 1) << size)) <= 4096;
         }
 
-        constraint WriteData { wdata.size() == (write ? len + 1 : 0); }
-
-        constraint Timing
-        {
-            aw_delay inside {[0:3]};
-            w_delay inside {[0:3]};
-            w_gap dist {0 := 70, [1:2] :/ 30};
-            b_delay inside {[0:2]};
-            rready_pct inside {25, 50, 100};
-        }
+        // Returns the address of beat i; a WRAP burst wraps at the size of the whole burst.
+        function bit [AW-1:0] beat_addr (int unsigned i);
+            bit [AW-1:0] total;
+            bit [AW-1:0] low;
+            if (burst != WRAP)
+                return super.beat_addr(i);
+            total = (AW'(len) + AW'(1)) << size;
+            low = addr - addr % total;
+            return low + (addr - low + (AW'(i) << size)) % total;
+        endfunction:beat_addr
 
         // Creates the paired overlap write item before randomization of an outer item.
         function void pre_randomize ();
             if (ovl_wr == null && !inner)
             begin
-                ovl_wr = new("ovl_wr");
+                ovl_wr = bus_item::type_id::create("ovl_wr");
                 ovl_wr.inner = 1'b1;
             end
         endfunction:pre_randomize
-
-        // Returns the address of beat i of the burst.
-        function bit [AW-1:0] beat_addr (int unsigned i);
-            return (burst == FIXED) ? addr : addr + AW'(i << size);
-        endfunction:beat_addr
 
         // Generates the write strobes of every beat, restricted to the active byte lanes and never zero.
         function void post_randomize ();
@@ -306,14 +287,7 @@ package bus_item_pkg;
         // Formats the item as a string for logging.
         virtual function string convert2str();
             string s;
-            s = $sformatf("rst=%0d kind=%s %s addr=%0h len=%0d size=%0d burst=%s", rst, kind.name(), write ? "WR" : "RD",
-                          addr, len, size, burst.name());
-            foreach (wdata[i])
-                s = {s, $sformatf(" w%0d=%0h/%0h", i, wdata[i], wstrb[i])};
-            foreach (resp[i])
-                s = {s, $sformatf(" r%0d=%s", i, resp[i].name())};
-            foreach (rdata[i])
-                s = {s, $sformatf(" d%0d=%0h", i, rdata[i])};
+            s = {$sformatf("rst=%0d kind=%s ", rst, kind.name()), super.convert2str()};
             foreach (apb[i])
                 s = {s, $sformatf(" apb%0d={dev=%0d %s off=%0h data=%0h strb=%0h}", i, apb[i].dev, apb[i].write ? "W" : "R",
                                   apb[i].off, apb[i].data, apb[i].strb)};
@@ -379,8 +353,6 @@ package bus_item_pkg;
                 return;
             end
             copy_inputs(o);
-            this.resp = o.resp;
-            this.rdata = o.rdata;
             this.apb = o.apb;
             this.bready_seen = o.bready_seen;
             this.ovl_seen = o.ovl_seen;
@@ -415,6 +387,7 @@ package bus_item_pkg;
             this.b_delay = o.b_delay;
             this.rready_pct = o.rready_pct;
             this.bready_early = o.bready_early;
+            this.ready_after_valid = o.ready_after_valid;
             this.ovl = o.ovl;
             this.inner = o.inner;
             if (o.ovl_wr == null)
@@ -424,7 +397,7 @@ package bus_item_pkg;
             else
             begin
                 if (this.ovl_wr == null)
-                    this.ovl_wr = new("ovl_wr");
+                    this.ovl_wr = bus_item::type_id::create("ovl_wr");
                 this.ovl_wr.copy_inputs(o.ovl_wr);
             end
         endfunction:copy_inputs

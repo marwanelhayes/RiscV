@@ -68,6 +68,9 @@ package ptw_item_pkg;
         rand bit Acc [2][5];
         rand int unsigned Lat;
         rand int unsigned Hold;
+        rand int unsigned OtherAt;
+        rand bit FirstD;
+        rand int unsigned ResetAt;
         logic [63:0] Pte [2][5];
 
         bit Second;
@@ -136,6 +139,17 @@ package ptw_item_pkg;
         {
             foreach (Acc[s, l])
                 Acc[s][l] dist {0 := 7, 1 := 1};
+        }
+
+        constraint c_other
+        {
+            OtherAt dist {0 := 3, [1:12] :/ 1};
+            (ReqI != ReqD) -> OtherAt == 0;
+        }
+
+        constraint c_reset
+        {
+            ResetAt == 0;
         }
 
         constraint c_timing
@@ -326,8 +340,8 @@ package ptw_item_pkg;
 
         // Formats the item fields as text.
         virtual function string convert2str();
-            return $sformatf("ReqI=%0d ReqD=%0d Mode=%s Asid=%0h Satp=%0h VAI=%0h VAD=%0h EndLvl=%0d/%0d Lat=%0d Hold=%0d | Second=%0d Side=%0d Kind=%s VPN=%0h PPN=%0h Level=%0d Flags=%0h RAsid=%0h",
-                ReqI, ReqD, SatpMode.name(), SatpAsid, SatpPpn, VAddr[0], VAddr[1], EndLvl[0], EndLvl[1], Lat, Hold,
+            return $sformatf("ReqI=%0d ReqD=%0d Mode=%s Asid=%0h Satp=%0h VAI=%0h VAD=%0h EndLvl=%0d/%0d Lat=%0d Hold=%0d OtherAt=%0d FirstD=%0d ResetAt=%0d | Second=%0d Side=%0d Kind=%s VPN=%0h PPN=%0h Level=%0d Flags=%0h RAsid=%0h",
+                ReqI, ReqD, SatpMode.name(), SatpAsid, SatpPpn, VAddr[0], VAddr[1], EndLvl[0], EndLvl[1], Lat, Hold, OtherAt, FirstD, ResetAt,
                 Second, Side, Kind.name(), RefillVPN, RefillPPN, RefillLevel, RefillFlags, RefillAsid);
         endfunction: convert2str
 
@@ -380,6 +394,9 @@ package ptw_item_pkg;
             this.Acc         = other.Acc;
             this.Lat         = other.Lat;
             this.Hold        = other.Hold;
+            this.OtherAt     = other.OtherAt;
+            this.FirstD      = other.FirstD;
+            this.ResetAt     = other.ResetAt;
             this.Pte         = other.Pte;
             this.Second      = other.Second;
             this.Side        = other.Side;

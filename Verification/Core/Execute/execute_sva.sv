@@ -16,7 +16,9 @@ module execute_sva (
     input logic [FINAL_DATA_WIDTH-1:0] AddressE, ExcTvalE,
     input logic ExcValidE, ExcValidM, CsrAccessM, MRetM, SRetM, WfiM,
     input exc_cause_t ExcCauseE,
-    input logic FpuIssue, DivIssue
+    input logic FpuIssue, DivIssue,
+    input pipe_pkg::idex_t IdExE,
+    input logic FenceIStartE, SerializeM
 );
     logic AmoMisalignedE;
     logic PlainMisalignedE, MisalignedFpDouble;
@@ -68,24 +70,27 @@ module execute_sva (
         else uvm_report_error("SVA_EXECUTE", "FlushM retained exception or CSR controls");
     // Covers a flush of EX/MEM clearing the exception and system controls.
     a_exc_flush_cover: cover property (FlushM |=> !ExcValidM && !CsrAccessM && !MRetM && !SRetM && !WfiM);
+    // Checks that FENCE.I starts exactly when a valid one leaves EX with no trap or serialize ahead of it.
+    a_fencei: assert property (FenceIStartE == (ValidE && IdExE.FenceIE && !StallE && !TrapIsSet && !SerializeM))
+        else uvm_report_error("SVA_EXECUTE", "FENCE.I start does not match the EX instruction");
+    // Covers FENCE.I starting.
+    a_fencei_cover: cover property (FenceIStartE);
     // Checks that a valid MEM instruction never issues to the FPU or divider.
     a_issue: assert property (ValidM |-> !FpuIssue && !DivIssue)
         else uvm_report_error("SVA_EXECUTE", "younger multi-cycle instruction issued before M cleared");
+    // Covers a divide that issues in the cycle after M cleared.
+    a_issue_cover: cover property (ValidM ##1 !ValidM && DivIssue);
     // Checks that the MEM control signals contain no X values.
     a_known: assert property (!$isunknown({ValidM, RegWriteM, MemWriteM, MemReadM, AmoM, PCSrcE, TrapIsSet}))
         else uvm_report_error("SVA_EXECUTE", "X on EX/MEM control or redirect");
     // Covers the MEM control signals being known.
     a_known_cover: cover property (!$isunknown({ValidM, RegWriteM, MemWriteM, MemReadM, AmoM, PCSrcE, TrapIsSet}));
 
-    // Checks that an LR, SC or AMO* misalignment raises the matching address-misaligned or access-fault trap.
-    a_amo_trap: assert property (AmoE && !IllegaleInstructionE |->
-                                 (ExcValidE == AmoMisalignedE &&
-                                  (!AmoMisalignedE || ExcCauseE == (MemWriteE ? StoreAccessFault : LoadAccessFault))))
-        else uvm_report_error("SVA_EXECUTE", "LR/SC/AMO* misalignment trap wrong");
-    // Covers an AMO trap on a valid, non-illegal EX instruction.
-    a_amo_trap_cover: cover property (AmoE && !IllegaleInstructionE |->
-                                 (ExcValidE == AmoMisalignedE &&
-                                  (!AmoMisalignedE || ExcCauseE == (MemWriteE ? StoreAccessFault : LoadAccessFault))));
+    // Checks that EX leaves the misalignment of an LR, SC or AMO* to MEM, which knows whether the page is accessible.
+    a_amo_no_trap: assert property (AmoE && !IllegaleInstructionE |-> !ExcValidE)
+        else uvm_report_error("SVA_EXECUTE", "LR/SC/AMO* trapped in EX");
+    // Covers a misaligned LR, SC or AMO* that EX passes on.
+    a_amo_no_trap_cover: cover property (AmoE && !IllegaleInstructionE && AmoMisalignedE && !ExcValidE);
     // Covers an AMO misaligned load.
     c_amo_misaligned_load: cover property (ValidE && AmoE && !IllegaleInstructionE && AmoMisalignedE && !MemWriteE);
     // Covers an AMO misaligned store.

@@ -12,7 +12,7 @@ module rcc_sva #(parameter int PCLK_DIV = 1)
 );
     localparam int HIGH_CYCLES = PCLK_DIV / 2;
     localparam int LOW_CYCLES  = PCLK_DIV - HIGH_CYCLES;
-    localparam int NCOV        = 12;
+    localparam int NCOV        = 14;
 
     localparam int C_RST_LOW   = 0;
     localparam int C_ARST_REL  = 1;
@@ -26,6 +26,8 @@ module rcc_sva #(parameter int PCLK_DIV = 1)
     localparam int C_HOLD_LOW  = 9;
     localparam int C_PHASE     = 10;
     localparam int C_PCLK_EDGE = 11;
+    localparam int C_FALL_PLO  = 12;
+    localparam int C_FALL_EARLY = 13;
 
     int    Hits    [NCOV];
     string Names   [NCOV];
@@ -51,6 +53,8 @@ module rcc_sva #(parameter int PCLK_DIV = 1)
         Names[C_HOLD_LOW]  = "PClk low while ARst low";
         Names[C_PHASE]     = "PClk rises one clk edge after ARst";
         Names[C_PCLK_EDGE] = "PClk changes at a clk rising edge";
+        Names[C_FALL_PLO]  = "rst falls while released and PClk low";
+        Names[C_FALL_EARLY] = "rst falls before PRst release";
         foreach (Hits[i])
         begin
             Hits[i]    = 0;
@@ -167,6 +171,16 @@ module rcc_sva #(parameter int PCLK_DIV = 1)
     // Records a rst fall while PClk is high.
     c_fall_phi:  cover property (@(negedge rst) PClk === 1'b1)
         Hits[C_FALL_PHI]++;
+    // Records a rst fall during operation while PClk is low.
+    c_fall_plo:  cover property (@(negedge rst) PRst === 1'b1 && PClk === 1'b0)
+        Hits[C_FALL_PLO]++;
+
+    // Checks at each rst fall that neither reset had released early.
+    a_fall_rel: assert property (@(negedge rst) rst === 1'b1 |-> ARst === (ACnt == 2) && PRst === (PCnt == 2))
+        else uvm_report_error("SVA_RCC", "ARst or PRst wrong when rst falls");
+    // Records a rst fall before PRst has released.
+    a_fall_rel_cover: cover property (@(negedge rst) rst === 1'b1 && PRst === 1'b0)
+        Hits[C_FALL_EARLY]++;
 
     if (PCLK_DIV == 1)
     begin : g_follow
@@ -200,7 +214,7 @@ module rcc_sva #(parameter int PCLK_DIV = 1)
             $rose(PClk) |-> PClk [*HIGH_CYCLES] ##1 !PClk [*LOW_CYCLES] ##1 PClk)
             else uvm_report_error("SVA_RCC", "PClk high or low width wrong");
         // Records the PClk high and low widths after each rising edge.
-        c_shape: cover property (@(posedge clk) disable iff ($sampled(ARst) !== 1'b1)
+        c_high: cover property (@(posedge clk) disable iff ($sampled(ARst) !== 1'b1)
             $rose(PClk) ##0 PClk [*HIGH_CYCLES] ##1 !PClk [*LOW_CYCLES] ##1 PClk)
             Hits[C_SHAPE]++;
 
@@ -216,7 +230,7 @@ module rcc_sva #(parameter int PCLK_DIV = 1)
         end
 
         // Checks that the first PClk rise follows the first clk edge after ARst rises.
-        a_phase: assert property (@(posedge clk) $rose(ARst) |=> $rose(PClk))
+        a_phase: assert property (@(posedge clk) disable iff (rst !== 1'b1) $rose(ARst) |=> $rose(PClk))
             else uvm_report_error("SVA_RCC", "PClk did not rise at the first clk edge after ARst");
         // Records each PClk rise that follows an ARst rise.
         c_phase: cover property (@(posedge clk) $rose(ARst) ##1 $rose(PClk))

@@ -84,6 +84,8 @@ module clint_sva
     // Checks that the RTC synchronizer resets to all ones.
     a_rtc_reset: assert property (disable iff (rst === 1'bx) !rst |-> RtcSync == 3'b111)
         else uvm_report_error("SVA_CLINT", "RTC synchronizer reset mismatch");
+    // Covers the reset value of the RTC synchronizer.
+    a_rtc_reset_cover: cover property (disable iff (rst === 1'bx) !rst && RtcSync == 3'b111);
     // Checks that mtime increments exactly on a sampled RTC rising edge when it is not written.
     a_div: assert property (!TimeWr |=> TimeCnt == $past(TimeCnt) + 64'($past(rtc_history[2:1]) == 2'b01))
         else uvm_report_error("SVA_CLINT", "mtime did not follow the sampled RTC rising edge");
@@ -92,8 +94,32 @@ module clint_sva
     // Checks that a staged split write to the low compare word leaves the live mtimecmp unchanged.
     a_snap_write: assert property (Access && PSplit && PWrite && PAddr == 16'h4000 |=> $stable(TimeCmp))
         else uvm_report_error("SVA_CLINT", "split low word changed the live compare");
+    // Covers a staged split write to the low compare word.
+    a_snap_write_cover: cover property (Access && PSplit && PWrite && PAddr == 16'h4000);
     // Covers a carry from the low word of mtime into the high word.
     c_wrap: cover property (!TimeWr ##1 $past(TimeCnt[31:0]) == 32'hFFFF_FFFF && TimeCnt[31:0] == 32'h0 && TimeCnt[63:32] == $past(TimeCnt[63:32]) + 32'd1);
+    // Covers mtime counting from all ones to zero.
+    c_wrap_full: cover property (!TimeWr ##1 $past(TimeCnt) == '1 && TimeCnt == 64'd0);
+
+    logic [31:0] time_snap;
+    // Keeps the high word of mtime seen by a split low read.
+    always_ff @(posedge clk)
+    begin
+        if (Access && PSplit && !PWrite && PAddr == 16'hBFF8)
+            time_snap <= TimeCnt[63:32];
+    end
+    // Checks that a split high read returns the high word captured by the split low read.
+    a_snap_read: assert property (Access && PSplit && !PWrite && PAddr == 16'hBFFC |-> PRData == time_snap)
+        else uvm_report_error("SVA_CLINT", "split high read differs from the captured high word");
+    // Covers a split high read returning the captured high word.
+    a_snap_read_cover: cover property (Access && PSplit && !PWrite && PAddr == 16'hBFFC && PRData == time_snap);
+    // Covers a split high read after the live high word has moved on.
+    c_snap_carry: cover property (Access && PSplit && !PWrite && PAddr == 16'hBFFC && time_snap != TimeCnt[63:32]);
+
+    // Covers a reset release with rtc_i high.
+    c_release_rtc_high: cover property (disable iff (rst === 1'bx) !rst ##1 rst && rtc_i);
+    // Covers a reset release with rtc_i low.
+    c_release_rtc_low: cover property (disable iff (rst === 1'bx) !rst ##1 rst && !rtc_i);
 
     for (genvar b = 0; b < 4; b++)
     begin:strb

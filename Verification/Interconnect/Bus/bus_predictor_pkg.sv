@@ -189,7 +189,7 @@ package bus_predictor_pkg;
             else
             begin
                 use_hi = WIDE && (t.size == 3 || t.addr[2]);
-                use_lo = !WIDE || (t.size == 3 || !t.addr[2]);
+                use_lo = !WIDE || !t.addr[2];
             end
             for (int h = 0; h < 2; h++)
             begin

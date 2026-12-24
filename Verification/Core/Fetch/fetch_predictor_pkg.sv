@@ -56,6 +56,9 @@ package fetch_predictor_pkg;
         bit    itlb_valid [ITLB_ENTRIES];
         int    itlb_ptr;
 
+        localparam int DATA_BYTES = FINAL_DATA_WIDTH / 8;
+        bit                          err_word [logic [FINAL_ADDR_WIDTH-1:0]];
+
         // Creates the expected fetch item and clears the instruction memory.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
@@ -141,6 +144,7 @@ package fetch_predictor_pkg;
         virtual task run_phase(uvm_phase phase);
             virtual axi_interface #(FINAL_DATA_WIDTH, FINAL_ADDR_WIDTH, CACHE_AXI_SIZE) bus;
             logic [FINAL_ADDR_WIDTH-1:0] addr;
+            super.run_phase(phase);
             if(!uvm_config_db #(virtual axi_interface #(FINAL_DATA_WIDTH, FINAL_ADDR_WIDTH,
                     CACHE_AXI_SIZE))::get(this, "", "I_AXI", bus)) return;
             forever begin
@@ -148,8 +152,12 @@ package fetch_predictor_pkg;
                 if(bus.MARValid && bus.MARReady)
                     addr = bus.MARAddr;
                 if(bus.MRRValid && bus.MRReady) begin
-                    for(int i = 0; i < FINAL_DATA_WIDTH/INSTR_WIDTH; i++)
-                        memory[(addr >> 2) + i] = bus.MRRData[i*INSTR_WIDTH +: INSTR_WIDTH];
+                    err_word.delete(addr / DATA_BYTES);
+                    if(bus.MRRResp inside {AXI_SLVERR, AXI_DECERR})
+                        err_word[addr / DATA_BYTES] = 1'b1;
+                    else
+                        for(int i = 0; i < FINAL_DATA_WIDTH/INSTR_WIDTH; i++)
+                            memory[(addr >> 2) + i] = bus.MRRData[i*INSTR_WIDTH +: INSTR_WIDTH];
                     addr += FINAL_DATA_WIDTH/8;
                 end
             end
@@ -183,6 +191,7 @@ package fetch_predictor_pkg;
             begin
                 itlb_clear();
                 buf_valid = 1'b0;
+                err_word.delete();
             end
 
             high = buf_valid && (buf_pc == t.PCF) && (buf_parcel[1:0] == 2'b11);
@@ -213,6 +222,13 @@ package fetch_predictor_pkg;
 
             raw   = (t.CacheHitRawF === 1'b1);
             read  = !t.FenceIM && !exp.ITLBMissF && !exc;
+            if(raw && read && err_word.exists(pa[FINAL_ADDR_WIDTH-1:0] / DATA_BYTES))
+            begin
+                exc     = 1'b1;
+                read    = 1'b0;
+                if(!t.StallD)
+                    err_word.delete(pa[FINAL_ADDR_WIDTH-1:0] / DATA_BYTES);
+            end
             parcel = '0;
             parcel_up = '0;
             if(read && raw)

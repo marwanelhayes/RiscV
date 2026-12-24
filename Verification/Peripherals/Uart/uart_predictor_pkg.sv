@@ -21,8 +21,11 @@ package uart_predictor_pkg;
         bit [3:0] ier;
         bit       fifo_en;
         bit [7:0] lcr, mcr, scr, dll, dlm;
+        bit [3:0] msr_last;
+        bit [3:0] msr_delta;
         bit       thre_pend;
         bit [7:0] rx_q[$];
+        bit       oe;
         bit       tx_valid;
         bit [7:0] tx_byte;
 
@@ -32,14 +35,22 @@ package uart_predictor_pkg;
             fifo_en = 1'b0;
             lcr = '0;
             mcr = '0;
+            msr_last = 4'hB;
+            msr_delta = '0;
             scr = '0;
             dll = '0;
             dlm = '0;
             thre_pend = 1'b0;
             rx_q.delete();
+            oe = 1'b0;
             tx_valid = 1'b0;
             tx_byte = '0;
         endfunction:reset_state
+
+        // Returns 1 when the line-status interrupt is enabled and an overrun is flagged.
+        function bit rls_int ();
+            return ier[2] && oe;
+        endfunction:rls_int
 
         // Returns 1 when the received-data interrupt is enabled and data is pending.
         function bit rx_int ();
@@ -51,10 +62,20 @@ package uart_predictor_pkg;
             return ier[1] && thre_pend;
         endfunction:thre_int
 
+        // Returns the modem status lines: the four modem outputs looped back in loopback, otherwise CTS, DSR and DCD asserted.
+        function bit [3:0] msr_lines ();
+            return mcr[4] ? {mcr[3], mcr[2], mcr[0], mcr[1]} : 4'hB;
+        endfunction:msr_lines
+
+        // Returns 1 when the modem status interrupt is enabled and a change bit is set.
+        function bit ms_int ();
+            return ier[3] && (msr_delta != '0);
+        endfunction:ms_int
+
         // Returns the predicted interrupt identification register value.
         function bit [7:0] iir ();
             bit [3:0] id;
-            id = rx_int() ? 4'h4 : (thre_int() ? 4'h2 : 4'h1);
+            id = rls_int() ? 4'h6 : (rx_int() ? 4'h4 : (thre_int() ? 4'h2 : (ms_int() ? 4'h0 : 4'h1)));
             return {fifo_en, fifo_en, 2'b00, id};
         endfunction:iir
 
@@ -67,8 +88,8 @@ package uart_predictor_pkg;
                 2: return iir();
                 3: return lcr;
                 4: return mcr;
-                5: return {1'b0, 1'b1, 1'b1, 4'b0000, 1'(rx_q.size() != 0)};
-                6: return 8'hB0;
+                5: return {1'b0, 1'b1, 1'b1, 3'b000, oe, 1'(rx_q.size() != 0)};
+                6: return {msr_lines(), msr_delta};
                 default: return scr;
             endcase
         endfunction:read_reg
@@ -83,10 +104,13 @@ package uart_predictor_pkg;
                    end
                    else
                    begin
-                       tx_valid = 1'b1;
-                       tx_byte = b;
                        thre_pend = 1'b1;
-                       e.ThrWrote = 1'b1;
+                       if(!mcr[4])
+                       begin
+                           tx_valid = 1'b1;
+                           tx_byte = b;
+                           e.ThrWrote = 1'b1;
+                       end
                    end
                 1: if (dlab)
                    begin
@@ -100,7 +124,7 @@ package uart_predictor_pkg;
                    end
                 2: fifo_en = b[0];
                 3: lcr = b;
-                4: mcr = b;
+                4: mcr = {2'b00, b[5:0]};
                 7: scr = b;
                 default: ;
             endcase
@@ -113,7 +137,7 @@ package uart_predictor_pkg;
                 "THR": tx_byte = b;
                 "IER": ier = b[3:0];
                 "LCR": lcr = b;
-                "MCR": mcr = b;
+                "MCR": mcr = {2'b00, b[5:0]};
                 "SCR": scr = b;
                 "DLL": dll = b;
                 "DLM": dlm = b;
@@ -124,10 +148,12 @@ package uart_predictor_pkg;
         // Updates the predicted register state and queues from each UART item.
         virtual function void write (uart_item t);
             uart_item e;
-            bit access, inwin, dlab, rx_ok;
-            int word, n;
+            bit access, inwin, dlab, write, loop, fifo_was, clear, in_valid;
+            bit [7:0] in_byte;
+            bit [3:0] lines;
+            int word, n, limit;
 
-            e = uart_item::type_id::create("exp");
+            e = uart_item::type_id::create("e");
             e.copy_inputs(t);
             e.PReady = 1'b1;
             e.PSlvErr = 1'b0;
@@ -143,7 +169,7 @@ package uart_predictor_pkg;
             word = t.PAddr[2];
             dlab = lcr[7];
 
-            e.Irq = rx_int() || thre_int();
+            e.Irq = rls_int() || rx_int() || thre_int() || ms_int();
             e.TxValid = tx_valid;
             e.TxByte = tx_byte;
             e.PRData = '0;
@@ -153,9 +179,16 @@ package uart_predictor_pkg;
                     e.PRData[8*lane +: 8] = read_reg(4*word + lane);
             end
 
-            rx_ok = t.RxValid && (rx_q.size() < UART_RX_DEPTH);
+            write = access && inwin && t.PWrite;
+            loop = mcr[4];
+            fifo_was = fifo_en;
+            limit = fifo_en ? UART_RX_DEPTH : 1;
+            clear = write && word == 0 && t.PStrb[2] && (t.PWData[16] != fifo_en || (t.PWData[16] && t.PWData[17]));
+            in_valid = loop ? (write && word == 0 && t.PStrb[0] && !dlab) : t.RxValid;
+            in_byte = loop ? t.PWData[7:0] : t.RxByte;
+            lines = msr_lines();
             tx_valid = 1'b0;
-            if(access && inwin && t.PWrite)
+            if(write)
             begin
                 for(int lane = 0; lane < 4; lane++)
                 begin
@@ -171,13 +204,37 @@ package uart_predictor_pkg;
                     void'(rx_q.pop_front());
                     e.RbrPopped = 1'b1;
                 end
-                if(n == 2 && !rx_int() && thre_int())
+                if(n == 2 && !rls_int() && !rx_int() && thre_int())
                     thre_pend = 1'b0;
+                if(n == 5)
+                    oe = 1'b0;
             end
-            if(rx_ok)
+            if(access && inwin && !t.PWrite && t.PAddr[2:0] == 3'd6)
+                msr_delta = '0;
+            msr_delta |= {lines[3] ^ msr_last[3], msr_last[2] & ~lines[2], lines[1] ^ msr_last[1], lines[0] ^ msr_last[0]};
+            msr_last = lines;
+            if(clear)
             begin
-                rx_q.push_back(t.RxByte);
-                e.RxTaken = 1'b1;
+                rx_q.delete();
+                e.RxCleared = 1'b1;
+            end
+            if(in_valid)
+            begin
+                e.RxLoop = loop;
+                if(rx_q.size() < limit)
+                begin
+                    rx_q.push_back(in_byte);
+                    e.RxTaken = 1'b1;
+                end
+                else
+                begin
+                    oe = 1'b1;
+                    if(!fifo_was)
+                    begin
+                        rx_q[0] = in_byte;
+                        e.RxReplaced = 1'b1;
+                    end
+                end
             end
             exp_port.write(e);
         endfunction:write

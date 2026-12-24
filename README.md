@@ -61,10 +61,8 @@ Architectural behaviour worth knowing:
 The floating-point path includes modules such as:
 
 - [`Design/Core/Fpu/risc_fpu.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Fpu/risc_fpu.sv)
-- [`Design/Core/Fpu/flp_add_sub.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Fpu/flp_add_sub.sv)
-- [`Design/Core/Fpu/flp_mul.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Fpu/flp_mul.sv)
-- [`Design/Core/Fpu/flp_div.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Fpu/flp_div.sv)
-- [`Design/Core/Fpu/flp_sqrt.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Fpu/flp_sqrt.sv)
+- [`Design/Core/Fpu/flp_fma.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Fpu/flp_fma.sv)
+- [`Design/Core/Fpu/flp_divsqrt.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Fpu/flp_divsqrt.sv)
 - [`Design/Core/Fpu/fpu_decoder.sv`](/home/marwan-ahmed/Work/RiscV/Design/Core/Fpu/fpu_decoder.sv)
 
 The execute stage is the main integration point for ALU, CSR, forwarding, branch decision, trap generation, and FPU handoff:

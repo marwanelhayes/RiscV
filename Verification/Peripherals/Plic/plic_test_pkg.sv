@@ -9,7 +9,7 @@ package plic_test_pkg;
     import plic_config_pkg::*;
 
     // Used by plic_top via run_test.
-    class plic_test extends block_test #(plic_config, plic_env, plic_seq, virtual plic_interface);
+    class plic_test extends block_test #(plic_config, plic_env, plic_vseq, virtual plic_interface);
 
         `uvm_component_utils(plic_test)
 
@@ -22,20 +22,21 @@ package plic_test_pkg;
         virtual task pre_main ();
             uvm_reg_hw_reset_seq hw_reset = uvm_reg_hw_reset_seq::type_id::create("hw_reset");
             hw_reset.model = env.reg_model;
-            hw_reset.start(env.agent.seq);
+            hw_reset.start(null);
         endtask:pre_main
 
-        // Runs the reset sequence and the built-in register sequences.
+        // Runs the directed sequence, the reset sequence and the built-in register sequences.
         virtual task post_main ();
-            plic_reset_seq      reset_seq = plic_reset_seq::type_id::create("reset_seq");
+            plic_directed_vseq   directed  = plic_directed_vseq::type_id::create("directed");
             uvm_reg_bit_bash_seq bit_bash = uvm_reg_bit_bash_seq::type_id::create("bit_bash");
             uvm_reg_access_seq   access   = uvm_reg_access_seq::type_id::create("access");
-            reset_seq.start(env.agent.seq);
+            directed.start(env.vsqr);
+            directed.reset(1);
             env.reg_model.reset();
             bit_bash.model = env.reg_model;
-            bit_bash.start(env.agent.seq);
+            bit_bash.start(null);
             access.model = env.reg_model;
-            access.start(env.agent.seq);
+            access.start(null);
         endtask:post_main
 
     endclass:plic_test

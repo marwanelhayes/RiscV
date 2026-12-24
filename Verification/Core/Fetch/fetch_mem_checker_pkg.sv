@@ -13,7 +13,7 @@ package fetch_mem_checker_pkg;
     class fetch_mem_checker extends uvm_component;
         `uvm_component_utils(fetch_mem_checker)
 
-        fetch_reg_block         reg_block;
+        fetch_reg_block         fetch_regs;
         virtual fetch_interface vif;
 
         // Constructs the fetch_mem_checker component with its name and parent.
@@ -24,7 +24,7 @@ package fetch_mem_checker_pkg;
         // Fetches the register block and the interface from the config database.
         virtual function void build_phase(uvm_phase phase);
             super.build_phase(phase);
-            if(!uvm_config_db #(fetch_reg_block)::get(this, "", "REG_BLOCK", reg_block))
+            if(!uvm_config_db #(fetch_reg_block)::get(this, "", "REG_BLOCK", fetch_regs))
                 `uvm_fatal(get_type_name(), "checker could not receive register block")
             if(!uvm_config_db #(virtual fetch_interface)::get(this, "", "INTF", vif))
                 `uvm_fatal(get_type_name(), "checker could not receive interface")
@@ -55,7 +55,7 @@ package fetch_mem_checker_pkg;
                         line = image[PER_WORD*i + k];
                     expected[INSTR_WIDTH*k +: INSTR_WIDTH] = overlay(PER_WORD*i + k, line);
                 end
-                reg_block.instruction_memory.peek(status, i, actual);
+                fetch_regs.instruction_memory.peek(status, i, actual);
                 if((status != UVM_IS_OK) || (actual[FINAL_DATA_WIDTH-1:0] !== expected)) begin
                     failures++;
                     `uvm_error(get_type_name(), $sformatf(

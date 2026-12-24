@@ -20,6 +20,7 @@ package uart_scoreboard_pkg;
         bit [7:0] rx_q[$];
         int       tx_bytes;
         int       rx_bytes;
+        bit       drained = 1;
 
         // Compares each cycle of actual and expected items and checks the TX and RX byte streams.
         virtual function void check_one (uart_item act, uart_item exp);
@@ -62,16 +63,20 @@ package uart_scoreboard_pkg;
                     rx_bytes++;
                 end
             end
-            if(exp.RxTaken)
-                rx_q.push_back(act.RxByte);
+            if(exp.RxCleared)
+                rx_q.delete();
+            if(exp.RxReplaced)
+                rx_q.delete();
+            if(exp.RxTaken || exp.RxReplaced)
+                rx_q.push_back(exp.RxLoop ? act.PWData[7:0] : act.RxByte);
         endfunction:check_one
 
-        // Checks that the FIFO is drained and no bytes are left at the end of the test.
+        // Checks that no byte is left at the end of the test; received bytes may stay when the software does not drain the FIFO.
         virtual function void check_phase (uvm_phase phase);
             super.check_phase(phase);
             if(tx_q.size() != 0)
                 `uvm_error(get_type_name(), $sformatf("%0d THR bytes never reached TxByte", tx_q.size()))
-            if(rx_q.size() != 0)
+            if(drained && rx_q.size() != 0)
                 `uvm_error(get_type_name(), $sformatf("%0d injected RX bytes were never read from RBR", rx_q.size()))
         endfunction:check_phase
 

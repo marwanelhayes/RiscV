@@ -22,16 +22,16 @@ package mem_env_pkg;
             super.new(name,parent);
         endfunction:new
 
-        mem_reg_block   reg_block;
+        mem_reg_block   mem_regs;
         mem_ral_checker memory_checker;
 
         // Builds the register model and the RAL checker, and shares the register block through the config DB.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
-            reg_block = mem_reg_block::type_id::create("mem_reg_block");
-            reg_block.build();
-            reg_block.lock_model();
-            uvm_config_db #(mem_reg_block)::set(this, "memory_checker", "REG_BLOCK", reg_block);
+            mem_regs = mem_reg_block::type_id::create("mem_regs");
+            mem_regs.build();
+            mem_regs.lock_model();
+            uvm_config_db #(mem_reg_block)::set(this, "memory_checker", "REG_BLOCK", mem_regs);
             memory_checker = mem_ral_checker::type_id::create("memory_checker",this);
         endfunction:build_phase
 

@@ -35,6 +35,25 @@ resume:
     li t3, 11
     jal ra, patched_other
     bne a0, a2, fail
+
+    # A store over its own instruction completes, and the new instruction runs after FENCE.I.
+    li t3, 13
+    li a3, 0
+    la t0, self_store
+    lw t1, self_new
+self_store:
+    sw t1, 0(t0)
+    lw t2, 0(t0)
+    bne t2, t1, fail
+    bnez a3, self_done
+    fence.i
+    li t3, 15
+    li a3, 1
+    li t4, 0
+    j self_store
+self_done:
+    li t2, 1
+    bne t4, t2, fail
     li t3, 1
 fail:
     la t0, tohost
@@ -48,6 +67,8 @@ patched_other:
     ret
 replacement:
     mv a0, a2
+self_new:
+    addi t4, t4, 1
 
     .section .tohost, "aw", @progbits
     .globl tohost

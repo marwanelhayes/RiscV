@@ -29,8 +29,10 @@ package execute_env_pkg;
         csr_env    csr_environment;
         csr_config csr_configuration;
 
-        // Creates the FPU configuration and fetches its virtual interface from the config database.
+        // Tells the subscriber whether the stage is driven, then builds the passive FPU and CSR environments.
         virtual function void build_phase (uvm_phase phase);
+            if(uvm_config_db #(execute_config)::get(this, "", "CONFG", configuration))
+                uvm_config_db #(bit)::set(this, "sub", "ACTIVE", configuration.enable == UVM_ACTIVE);
             super.build_phase(phase);
             flp_configuration = flp_config::type_id::create("flp_configuration",this);
             flp_configuration.enable = UVM_PASSIVE;

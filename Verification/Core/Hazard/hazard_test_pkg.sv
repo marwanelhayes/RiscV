@@ -19,16 +19,19 @@ package hazard_test_pkg;
         endfunction:new
 
         hazard_directed_seq directed_sequence;
+        hazard_boundary_seq boundary_sequence;
 
-        // Creates the directed sequence for the test.
+        // Creates the directed sequences for the test.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             directed_sequence = hazard_directed_seq::type_id::create("directed_sequence",this);
+            boundary_sequence = hazard_boundary_seq::type_id::create("boundary_sequence",this);
         endfunction:build_phase
 
-        // Runs the directed sequence on the agent sequencer.
+        // Runs the directed sequences on the agent sequencer.
         virtual task post_main ();
             directed_sequence.start(env.agent.seq);
+            boundary_sequence.start(env.agent.seq);
         endtask:post_main
 
     endclass:hazard_test

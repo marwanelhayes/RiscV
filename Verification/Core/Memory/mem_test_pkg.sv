@@ -21,11 +21,13 @@ package mem_test_pkg;
         endfunction:new
 
         mem_seq_no_rst main_sequence_no_rst;
+        mem_directed_seq directed_sequence;
 
-        // Creates the no-reset main sequence.
+        // Creates the no-reset main sequence and the directed sequence.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             main_sequence_no_rst = mem_seq_no_rst::type_id::create("main_sequence_no_rst",this);
+            directed_sequence = mem_directed_seq::type_id::create("directed_sequence",this);
         endfunction:build_phase
 
         // Loads the initial memory image and writes the page tables before the main sequence.
@@ -84,15 +86,17 @@ package mem_test_pkg;
                     end
                 end
                 foreach (ent[i])
-                    env.reg_block.data_memory.poke(status, int'((TABLE_PA + 34'((TABLE_LEVELS - 1 - lvl) * 4096)) >> WORD_SHIFT) + i,
+                    env.mem_regs.data_memory.poke(status, int'((TABLE_PA + 34'((TABLE_LEVELS - 1 - lvl) * 4096)) >> WORD_SHIFT) + i,
                                                    FINAL_DATA_WIDTH'(ent[i]));
             end
             env.predictor.resync_from_memory();
         endtask:write_page_tables
 
-        // Runs the no-reset sequence on the agent sequencer after the main sequence.
+        // Runs the no-reset sequence and then the directed sequence after the main sequence.
         virtual task post_main ();
             main_sequence_no_rst.start(env.agent.seq);
+            directed_sequence.vif = configuration.vif;
+            directed_sequence.start(env.agent.seq);
         endtask:post_main
 
     endclass:mem_test
@@ -113,6 +117,11 @@ package mem_test_pkg;
             mem_item::no_io_window = 1;
             uvm_root::get().set_report_severity_id_override(UVM_ERROR, "SVA_CACHE_BERR", UVM_INFO);
         endfunction:start_of_simulation_phase
+
+        // Runs only the random sequence, because the directed I/O accesses do not expect random write errors.
+        virtual task post_main ();
+            main_sequence_no_rst.start(env.agent.seq);
+        endtask:post_main
 
         // Checks that a write-back error was seen and reports the count.
         virtual function void report_phase (uvm_phase phase);

@@ -14,7 +14,9 @@ package mem_flat_predictor_pkg;
     typedef struct
     {
         bit          exc;
+        bit          denied;
         bit          page;
+        bit          bus;
         logic [63:0] pa;
     } part_t;
 
@@ -25,9 +27,26 @@ package mem_flat_predictor_pkg;
 
         riscv_iss pmp_ref = new();
 
+        covergroup perm_cg with function sample (priv_mode_t mode, bit sum, bit mxr, bit [2:0] uxr, bit store);
+            PermMode_cg: coverpoint mode
+            {
+                bins user       = {UserMode};
+                bins supervisor = {SupervisorMode};
+            }
+            Sum_cg: coverpoint sum;
+            Mxr_cg: coverpoint mxr;
+            Leaf_cg: coverpoint uxr
+            {
+                bins leaf[] = {3'b001, 3'b010, 3'b011, 3'b101, 3'b110, 3'b111};
+            }
+            Store_cg: coverpoint store;
+            Perm_cx: cross PermMode_cg, Sum_cg, Mxr_cg, Leaf_cg, Store_cg;
+        endgroup:perm_cg
+
         // Constructs the predictor with the given name and parent.
         function new (string name = "mem_flat_predictor", uvm_component parent = null);
             super.new(name,parent);
+            perm_cg = new();
         endfunction:new
 
         mem_item exp, exp_clone, shadow_inputs;
@@ -38,7 +57,7 @@ package mem_flat_predictor_pkg;
         localparam int DEPTH      = 2**(FINAL_ADDR_WIDTH - BYTE_OFF_W);
         typedef logic [FINAL_DATA_WIDTH-1:0] x_t;
 
-        string bkdr_path = "mem_top.DataMem.mem";
+        string bkdr_path;
 
         logic signed [FINAL_DATA_WIDTH-1:0] mem_ref [DEPTH];
 
@@ -70,7 +89,8 @@ logic                               q_FpLoadW;
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
             exp      = mem_item::type_id::create("exp");
-            void'(uvm_config_db #(string)::get(this,"","BKDR_PATH",bkdr_path));
+            if(!uvm_config_db #(string)::get(this,"","BKDR_PATH",bkdr_path))
+                bkdr_path = "mem_top.DataMem.mem";
             reset_shadow();
         endfunction:build_phase
 
@@ -112,6 +132,26 @@ logic                               q_FpLoadW;
             end
         endfunction:resync_from_memory
 
+        // Checks that the RAM holds every committed store, as a completed FENCE.I requires.
+        function void check_ram ();
+            logic [FINAL_DATA_WIDTH-1:0] word;
+            for(int i = 0; i < DEPTH; i++)
+            begin
+                if(!uvm_hdl_read($sformatf("%s[%0d]", bkdr_path, i), word) || (word !== x_t'(mem_ref[i])))
+                begin
+                    `uvm_error(get_type_name(), $sformatf("after FENCE.I, RAM word %0d is %0h, expected %0h", i, word, mem_ref[i]))
+                    return;
+                end
+            end
+        endfunction:check_ram
+
+        // Reports whether the sequence fails the bus read of the aligned block of nbytes at pa, or the uncached transfer to it.
+        function automatic bit bus_err (mem_item t, logic [63:0] pa, int nbytes);
+            logic [63:0] first = pa & ~64'(nbytes - 1);
+            return t.rst && ((t.InjResp === AXI_SLVERR) || (t.InjResp === AXI_DECERR)) &&
+                   (first <= t.InjHi) && (first + 64'(nbytes - 1) >= t.InjLo);
+        endfunction:bus_err
+
         // Reports whether pa lies in the top 4 KiB of RAM, which is I/O: uncached, with no AMO, LR, SC or PTEs.
         function automatic bit in_io (logic [63:0] pa);
             return mem_item::dut_has_io && (pa >= IO_BASE) && (pa < IO_LIMIT);
@@ -145,6 +185,8 @@ logic                               q_FpLoadW;
                 a = {base, seg, MMU_PTE_OFF_W'(0)};
                 if(((a >> FINAL_ADDR_WIDTH) != 0) || in_io(a) || !pmp_ref.pmp_ok(PMP_PA_W'(a), PTE_BYTES, 0, SupervisorMode))
                     return WALK_ACCESS;
+                if(bus_err(t, 64'(a), DATA_BYTES))
+                    return WALK_ACCESS;
                 pte  = 64'(x_t'(mem_ref[a >> BYTE_OFF_W]) >> (8 * (a % DATA_BYTES)));
                 if (PTE_BYTES == 4)
                     pte = pte & 64'hFFFF_FFFF;
@@ -159,6 +201,20 @@ logic                               q_FpLoadW;
             return WALK_PAGE;
         endfunction:walk
 
+        // Reports whether the M access is an LR, SC or AMO* at an address that is not a multiple of its size.
+        function automatic bit atomic_misaligned (mem_item t);
+            return t.AmoM && ((t.ALUOutM % (1 << t.funct3M[1:0])) != 0);
+        endfunction:atomic_misaligned
+
+        // Returns the data exception cause of the M access; a misaligned atomic is address-misaligned on a page fault and past the end of an accessible page.
+        function automatic exc_cause_t data_cause (mem_item t, bit page, bit denied);
+            if(atomic_misaligned(t) && (page || (!denied && (int'(t.ALUOutM[11:0]) + (1 << t.funct3M[1:0]) > 4096))))
+                return t.MemWriteM ? StoreAddrMisaligned : LoadAddrMisaligned;
+            if(page)
+                return t.MemWriteM ? StorePageFault : LoadPageFault;
+            return t.MemWriteM ? StoreAccessFault : LoadAccessFault;
+        endfunction:data_cause
+
         // Reports whether a load or store in MEM can touch memory.
         function automatic bit mem_access (mem_item t);
             return t.ValidM && (t.MemReadM || t.MemWriteM) && !t.TrapPendingM;
@@ -172,7 +228,9 @@ logic                               q_FpLoadW;
             walk_t       k;
             logic [MMU_PPN_W-1:0] ppn;
             r.exc  = 0;
+            r.denied = 0;
             r.page = 0;
+            r.bus  = 0;
             r.pa   = va;
             if((t.SatpMode != Bare) && (t.DataMode != MachineMode))
             begin
@@ -186,8 +244,11 @@ logic                               q_FpLoadW;
                 if(k == WALK_ACCESS)
                 begin
                     r.exc = 1;
+                    r.denied = 1;
                     return r;
                 end
+                if(k == WALK_LEAF)
+                    perm_cg.sample(t.DataMode, t.MStatusSUM, t.MStatusMXR, {pte[4], pte[3], pte[1]}, t.MemWriteM);
                 r.page = (k == WALK_PAGE) ||
                          pte_check({pte[7], pte[6], pte[4], pte[3], pte[2], pte[1]}, 0, t.MemWriteM,
                                    t.DataMode, t.MStatusSUM, t.MStatusMXR);
@@ -203,9 +264,11 @@ logic                               q_FpLoadW;
             end
             pmp_ref.pmpcfg  = t.PmpCfg;
             pmp_ref.pmpaddr = t.PmpAddr;
-            r.exc = ((r.pa >> FINAL_ADDR_WIDTH) != 0) ||
+            r.denied = ((r.pa >> FINAL_ADDR_WIDTH) != 0) ||
                     (in_io(r.pa) && (t.AmoM || ((t.ALUOutM % (1 << t.funct3M[1:0])) != 0) || ((1 << t.funct3M[1:0]) > DATA_BYTES))) ||
                     !pmp_ref.pmp_ok(PMP_PA_W'(r.pa), nbytes, int'(t.MemWriteM), t.DataMode);
+            r.exc = r.denied || atomic_misaligned(t);
+            r.bus = !r.exc && bus_err(t, r.pa, (t.MemWriteM && !in_io(r.pa)) ? MIS_LINE_BYTES : DATA_BYTES);
             return r;
         endfunction:check_part
 
@@ -215,8 +278,8 @@ logic                               q_FpLoadW;
             logic [63:0] va;
             int          size, word_off, page_off;
             va         = $unsigned(t.ALUOutM);
-            lo         = '{exc: 0, page: 0, pa: va};
-            hi         = '{exc: 0, page: 0, pa: 64'(0)};
+            lo         = '{exc: 0, denied: 0, page: 0, bus: 0, pa: va};
+            hi         = '{exc: 0, denied: 0, page: 0, bus: 0, pa: 64'(0)};
             hi_va      = va;
             lo_bytes   = 0;
             cross_word = 0;
@@ -229,7 +292,7 @@ logic                               q_FpLoadW;
             cross_word = !t.AmoM && (word_off + size > DATA_BYTES);
             cross_page = cross_word && (page_off + size > 4096);
             hi_va      = 64'(x_t'(va + 64'(DATA_BYTES - word_off)));
-            if(cross_page)
+            if(page_off + size > 4096)
                 lo_bytes = 4096 - page_off;
             else
                 lo_bytes = size;
@@ -238,38 +301,41 @@ logic                               q_FpLoadW;
                 hi = check_part(t, hi_va, size - (DATA_BYTES - word_off));
         endfunction:access_parts
 
-        // Returns the fault of the part in MEM this cycle, and none while PTWBusy is set.
+        // Returns the fault of the part in MEM this cycle, and none while PTWBusy is set, with the high part of a split store first.
         function automatic bit data_exc (mem_item t, part_t lo, part_t hi, bit cross_word, logic [63:0] hi_va,
                                          output bit page, output logic [63:0] tval);
             page = 0;
             tval = $unsigned(t.ALUOutM);
             if(!mem_access(t) || t.PTWBusy)
                 return 0;
-            if(t.rst && cross_word && !lo.exc && (low_complete || !t.StallW))
+            if(lo.bus && !(cross_word && t.MemWriteM))
+                return 1;
+            if(t.rst && cross_word && !lo.exc && (low_complete || !t.StallW) && (hi.exc || hi.bus || !lo.bus))
             begin
                 page = hi.page;
                 tval = hi_va;
-                return hi.exc;
+                return hi.exc || hi.bus;
             end
             page = lo.page;
-            return lo.exc;
+            return lo.exc || lo.bus;
         endfunction:data_exc
 
         // Computes the architectural load or store result and memory update for one item.
         function void flat_predict (mem_item t);
             part_t       lo, hi;
-            bit          cross_word, cross_page, exc;
+            bit          cross_word, cross_page, exc, hi_only;
             logic [63:0] hi_va, bpa;
             int unsigned word_addr, lane;
             int          lo_bytes, size;
             logic [63:0] v, sdata;
             access_parts(t, lo, hi, cross_word, cross_page, hi_va, lo_bytes);
-            exc       = lo.exc || (cross_word && hi.exc);
+            hi_only   = t.MemWriteM && cross_word && lo.bus && !hi.exc && !hi.bus;
+            exc       = lo.exc || lo.bus || (cross_word && (hi.exc || hi.bus));
             size      = 1 << t.funct3M[1:0];
             q_LoadW   = t.MemReadM && !t.TrapPendingM && !exc;
             q_ReadDataW = '0;
             q_FpLoadData = '0;
-            if(t.TrapPendingM || exc)
+            if(t.TrapPendingM || (exc && !hi_only))
                 return;
             if(t.AmoM)
             begin
@@ -289,7 +355,7 @@ logic                               q_FpLoadW;
                     bpa = lo.pa + 64'(i);
                 word_addr = bpa[FINAL_ADDR_WIDTH-1:0] >> BYTE_OFF_W;
                 lane      = bpa[FINAL_ADDR_WIDTH-1:0] % DATA_BYTES;
-                if(t.MemWriteM)
+                if(t.MemWriteM && !(hi_only && (i < DATA_BYTES - int'($unsigned(t.ALUOutM) % DATA_BYTES))))
                     mem_ref[word_addr][8*lane +: 8] = sdata[8*i +: 8];
                 if(t.MemReadM)
                     v[8*i +: 8] = mem_ref[word_addr][8*lane +: 8];
@@ -397,10 +463,11 @@ logic                               q_FpLoadW;
             access_parts(t, lo, hi, cross_word, cross_page, hi_va, lo_bytes);
             exc = data_exc(t, lo, hi, cross_word, hi_va, page, tval);
             exp.DataExcM       = exc;
-            exp.DataExcCauseM  = t.MemWriteM ? (page ? StorePageFault : StoreAccessFault)
-                                             : (page ? LoadPageFault : LoadAccessFault);
+            exp.chk_exc        = !((lo.bus || hi.bus) && t.StallW);
+            exp.DataExcCauseM  = data_cause(t, page, lo.denied);
             exp.DataTvalM      = tval[FINAL_DATA_WIDTH-1:0];
-            exp.chk_part       = t.rst && !t.StallW && mem_access(t) && cross_word && !lo.exc && !hi.exc;
+            exp.chk_part       = t.rst && !t.StallW && mem_access(t) && cross_word && !lo.exc && !hi.exc &&
+                                 !lo.bus && !hi.bus;
             if(t.MemWriteM)
                 exp.LastPart   = MisLoWr;
             else
@@ -451,6 +518,8 @@ logic                               q_FpLoadW;
             if(t.rst && !t.StallW)
             begin
                 flat_predict(t);
+                if((t.FenceReq === 1'b1) && t.FenceIM && t.ValidM && !t.TrapPendingM)
+                    check_ram();
                 if(t.FlushW)
                 begin
                     reset_shadow();

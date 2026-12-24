@@ -1,13 +1,15 @@
 // Used by execute_predictor_pkg, csr_predictor_pkg, commit_checker and the pmp, mem_flat and fetch predictors via import.
 package riscv_iss_pkg;
 
+    import uvm_pkg::*;
+    `include "uvm_macros.svh"
     import shared_pkg::*;
     import flp_ref_pkg::*;
     import rvc_ref_pkg::*;
 
     localparam int  XLEN    = FINAL_DATA_WIDTH;
     localparam bit  IS_RV64 = (XLEN == 64);
-    localparam logic [31:0] MVENDORID_VALUE = 32'h48_41_4E_4F;
+    localparam logic [31:0] MVENDORID_VALUE = 32'h0;
     localparam logic [63:0] MSTATUS_UXL64   = 64'h2_0000_0000;
     localparam logic [63:0] MSTATUS_SXL64   = 64'h8_0000_0000;
     localparam logic [63:0] SSTATUS_MASK64  = IS_RV64 ? 64'h8000_0002_000C_6122 : 64'h800C_6122;
@@ -174,7 +176,7 @@ package riscv_iss_pkg;
             fd = $fopen(path, "r");
             if(fd == 0)
             begin
-                $error("riscv_iss: cannot open %s", path);
+                `uvm_error("riscv_iss", {"cannot open ", path})
                 return;
             end
             n = 0;
@@ -202,7 +204,7 @@ package riscv_iss_pkg;
             fd = $fopen(path, "r");
             if(fd == 0)
             begin
-                $error("riscv_iss: cannot open %s", path);
+                `uvm_error("riscv_iss", {"cannot open ", path})
                 return;
             end
             n = 0;
@@ -625,7 +627,7 @@ package riscv_iss_pkg;
                                   end
                 12'h7A0, 12'h7A1, 12'h7A2, 12'h7A3, 12'h7A4: v = '0;
                 12'hF11: v = xlen_t'(MVENDORID_VALUE);
-                12'hF12, 12'hF13, 12'hF14: v = '0;
+                12'hF12, 12'hF13, 12'hF14, 12'hF15: v = '0;
                 default: begin
                     if(a inside {[12'h3A0:12'h3AF]})
                     begin
@@ -1431,6 +1433,7 @@ package riscv_iss_pkg;
             logic [4:0]  f5;
             logic [2:0]  f3;
             int          rs1, rs2, size, tr;
+            bit          past_page;
             xlen_t       addr, src, mval, wval;
             logic [63:0] pa;
 
@@ -1451,12 +1454,16 @@ package riscv_iss_pkg;
                 return 0;
 
             addr = x[rs1];
+            past_page = int'(addr[11:0]) + size > 4096;
+            tr = translate(addr, past_page ? 4096 - int'(addr[11:0]) : size, int'(f5 != 5'b00010), data_mode(), pa, 1'b1);
             if((addr & xlen_t'(size - 1)) != 0)
             begin
-                take_trap(r, 0, (f5 == 5'b00010) ? 5 : 7, addr);
+                if(tr == TR_PAGE || (past_page && tr == TR_OK))
+                    take_trap(r, 0, (f5 == 5'b00010) ? 4 : 6, addr);
+                else
+                    take_trap(r, 0, (f5 == 5'b00010) ? 5 : 7, addr);
                 return 1;
             end
-            tr = translate(addr, size, int'(f5 != 5'b00010), data_mode(), pa, 1'b1);
             if(tr != TR_OK)
             begin
                 if(f5 == 5'b00010)

@@ -1,4 +1,4 @@
-// Used by plic_agent_pkg, plic_env_pkg and plic_test_pkg.
+// Used by plic_env_pkg and plic_test_pkg.
 package plic_config_pkg;
 
     import uvm_pkg::*;

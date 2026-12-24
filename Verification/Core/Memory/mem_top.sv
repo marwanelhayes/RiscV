@@ -1,5 +1,8 @@
 // Used by the memory simulation flow as the top-level module.
-module mem_top;
+module mem_top
+#(
+    parameter int WAY = shared_pkg::CACHE_WAY
+);
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
@@ -31,7 +34,7 @@ module mem_top;
     logic FenceIM, FenceIBusyM, InvalidateAll, InvalidateDone;
     // Reads the MEM_FENCEI plusarg to enable fence.i stress.
     initial fencei_en = $test$plusargs("MEM_FENCEI");
-    assign FenceIM = (fencei_en || intf.TrapPendingM) && !intf.MemReadM && !intf.MemWriteM && !intf.AmoM &&
+    assign FenceIM = (fencei_en || intf.TrapPendingM || intf.FenceReq) && !intf.MemReadM && !intf.MemWriteM && !intf.AmoM &&
                      (intf.ALUOutM[4:0] == 5'd0);
     exmem_t ExMemM;
     memwb_t MemWbW;
@@ -76,7 +79,7 @@ module mem_top;
 
     memory_stage #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(FINAL_ADDR_WIDTH),
     .CACHE_TOTAL_LINES(CACHE_TOTAL_LINES),
-    .CACHE_WAY(CACHE_WAY),
+    .CACHE_WAY(WAY),
     .CACHE_LINE_WORDS(CACHE_LINE_WORDS),
     .CACHE_READ_ONLY(DCACHE_READ_ONLY),
     .CACHE_AXI_SIZE(CACHE_AXI_SIZE),
@@ -161,6 +164,48 @@ module mem_top;
         .DataTvalM(intf.DataTvalM)
     );
 
+    axi_resp_t RamRResp, RamBResp;
+    axi_resp_t BurstResp;
+    logic [63:0] BurstLo, BurstHi, BeatAddr;
+    // Latches the read error of the sequence at each read request, because MEM can advance before the last beat, and tracks the beat address.
+    always_ff @(posedge clk or negedge intf.rst)
+    begin
+        if (!intf.rst)
+        begin
+            BurstResp <= AXI_OKAY;
+            BurstLo   <= '0;
+            BurstHi   <= '1;
+            BeatAddr  <= '0;
+        end
+        else if (axi_intf.MARValid && axi_intf.MARReady)
+        begin
+            BurstResp <= intf.InjResp;
+            BurstLo   <= intf.InjLo;
+            BurstHi   <= intf.InjHi;
+            BeatAddr  <= 64'(axi_intf.MARAddr) & ~64'(FINAL_DATA_WIDTH/8 - 1);
+        end
+        else if (axi_intf.MRRValid && axi_intf.MRReady)
+        begin
+            BeatAddr  <= BeatAddr + 64'(FINAL_DATA_WIDTH/8);
+        end
+    end
+
+    // Replaces the read response of the beats in the error range and the write response with the error the sequence asks for.
+    always_comb
+    begin
+        axi_intf.MRRResp = RamRResp;
+        axi_intf.MBResp  = RamBResp;
+        if ((BurstResp === AXI_SLVERR || BurstResp === AXI_DECERR) &&
+            (BeatAddr <= BurstHi) && (BeatAddr + 64'(FINAL_DATA_WIDTH/8 - 1) >= BurstLo))
+        begin
+            axi_intf.MRRResp = BurstResp;
+        end
+        if (intf.InjResp === AXI_SLVERR || intf.InjResp === AXI_DECERR)
+        begin
+            axi_intf.MBResp  = intf.InjResp;
+        end
+    end
+
     axi_interface #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) ram_bus (clk);
     axi_random_stall #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) DataStalls
     (
@@ -177,7 +222,7 @@ module mem_top;
         .m_MWValid(axi_intf.MWValid), .s_MWValid(ram_bus.MWValid),
         .m_MWReady(axi_intf.MWReady), .s_MWReady(ram_bus.MWReady),
         .m_MBReady(axi_intf.MBReady), .s_MBReady(ram_bus.MBReady),
-        .m_MBResp(axi_intf.MBResp), .s_MBResp(ram_bus.MBResp),
+        .m_MBResp(RamBResp), .s_MBResp(ram_bus.MBResp),
         .m_MBValid(axi_intf.MBValid), .s_MBValid(ram_bus.MBValid),
         .m_MARAddr(axi_intf.MARAddr), .s_MARAddr(ram_bus.MARAddr),
         .m_MARLen(axi_intf.MARLen), .s_MARLen(ram_bus.MARLen),
@@ -187,7 +232,7 @@ module mem_top;
         .m_MARReady(axi_intf.MARReady), .s_MARReady(ram_bus.MARReady),
         .m_MRReady(axi_intf.MRReady), .s_MRReady(ram_bus.MRReady),
         .m_MRRData(axi_intf.MRRData), .s_MRRData(ram_bus.MRRData),
-        .m_MRRResp(axi_intf.MRRResp), .s_MRRResp(ram_bus.MRRResp),
+        .m_MRRResp(RamRResp), .s_MRRResp(ram_bus.MRRResp),
         .m_MRRLast(axi_intf.MRRLast), .s_MRRLast(ram_bus.MRRLast),
         .m_MRRValid(axi_intf.MRRValid), .s_MRRValid(ram_bus.MRRValid)
     );
@@ -309,6 +354,9 @@ module mem_top;
         intf.UcDone      = DUT.UcDone;
         intf.CacheHitC   = DUT.CacheHitC;
         intf.MisPart     = DUT.MisState;
+        intf.AxiReq      = {axi_intf.MAWValid, axi_intf.MARValid};
+        intf.Busy        = {DUT.UBReady || DUT.URReady, DUT.MisState != MisLo, DUT.FenceState == FENCE_FLUSH, DUT.UcBusy, DUT.AmoWritePhase, DUT.PTWBusy,
+                            DUT.DCache.state == AXI_RD_DATA};
         intf.PtePmpFault = DUT.PTWBusy && !DUT.DataPmpAllow && ((DUT.PtwAddr >> FINAL_ADDR_WIDTH) == 0);
         intf.HitLevel    = '0;
         intf.HitClass    = '0;
@@ -345,12 +393,22 @@ module mem_top;
         intf.FlushW  = intf.ValidM && (intf.TrapPendingM || intf.DataExcM) && !intf.StallW;
     end
 
-    // Latches the invalidate-done flag each clock and clears it on reset.
+    int unsigned InvalidateWait;
+    // Answers an invalidate request after one to four clocks, as the I-cache stand-in.
     always_ff @(posedge clk or negedge intf.rst)
         if(!intf.rst)
+        begin
             InvalidateDone <= 1'b0;
+            InvalidateWait <= 0;
+        end
         else
-            InvalidateDone <= InvalidateAll;
+        begin
+            InvalidateDone <= (InvalidateWait == 1);
+            if(InvalidateAll)
+                InvalidateWait <= $urandom_range(1, 4);
+            else if(InvalidateWait != 0)
+                InvalidateWait <= InvalidateWait - 1;
+        end
 
     bind memory_stage memory_sva MemorySva
     (
@@ -375,6 +433,9 @@ module mem_top;
         .FPUOutW(MemWbW.FPUOutW),
         .FPURegWriteW(MemWbW.FPURegWriteW)
     );
+
+    // Tells the directed sequence the way count of the D-cache.
+    initial intf.CacheWays = WAY;
 
     // Generates the simulation clock.
     initial

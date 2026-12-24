@@ -6,7 +6,7 @@ module tlb_sva #(parameter int ENTRIES = 8) (
     input logic clk, rst,
     input logic RefillEn, FlushEn, FlushAnyVA, FlushAnyAsid, TLBHit, PageFault, VAFault,
     input vm_mode_t SatpMode,
-    input logic [MMU_VPN_W-1:0] RefillVPN,
+    input logic [MMU_VPN_W-1:0] RefillVPN, FlushVPN,
     input logic [ENTRIES-1:0] HitVec, Valid, Global, FlushHit,
     input logic [ENTRIES-1:0][2:0] Level,
     input logic [ENTRIES-1:0][MMU_ASID_W-1:0] Asid,
@@ -61,9 +61,13 @@ module tlb_sva #(parameter int ENTRIES = 8) (
     // The replacement pointer advances on each refill.
     a_ptr: assert property (RefillEn && !FlushEn |=> Ptr == $past(Ptr) + 1'b1)
         else uvm_report_error("SVA_TLB", "replacement pointer did not advance on refill");
+    // Cover: the replacement pointer wraps to the first entry.
+    a_ptr_cover: cover property (RefillEn && !FlushEn && (&Ptr) |=> Ptr == '0);
     // The replacement pointer holds without a refill.
     a_ptr_hold: assert property (!(RefillEn && !FlushEn) |=> $stable(Ptr))
         else uvm_report_error("SVA_TLB", "replacement pointer moved without a refill");
+    // Cover: a non-zero replacement pointer holds without a refill.
+    a_ptr_hold_cover: cover property (!(RefillEn && !FlushEn) && Ptr != '0 |=> $stable(Ptr));
     // A virtual-address fault requires translation to be enabled.
     a_vafault_mode: assert property (VAFault |-> SatpMode != Bare)
         else uvm_report_error("SVA_TLB", "VAFault in Bare mode");
@@ -72,4 +76,22 @@ module tlb_sva #(parameter int ENTRIES = 8) (
     // The TLB hit, page-fault and VA-fault outputs are never unknown.
     a_known: assert property (!$isunknown({TLBHit, PageFault, VAFault}))
         else uvm_report_error("SVA_TLB", "X on TLBHit/PageFault/VAFault");
+    // Cover: the lookup outputs are known on a hit.
+    a_known_cover: cover property (TLBHit && !$isunknown({PageFault, VAFault}));
+    // An entry whose lookup faults on its flags stays valid until a flush.
+    a_fault_keeps_entry: assert property (PageFault && !FlushEn |=> (Valid & $past(HitVec)) == $past(HitVec))
+        else uvm_report_error("SVA_TLB", "a page fault removed the entry without a flush");
+    // Cover: a page-fault entry stays valid.
+    a_fault_keeps_entry_cover: cover property (PageFault && !FlushEn |=> (Valid & $past(HitVec)) == $past(HitVec));
+    logic [ENTRIES-1:0] FlushInside;
+    // Marks each superpage entry whose page holds the flush address while its low VPN bits differ from that address.
+    always_comb
+        for (int i = 0; i < ENTRIES; i++)
+            FlushInside[i] = FlushEn && !FlushAnyVA && Valid[i] && (FlushAnyAsid || !Global[i]) &&
+                             VPN[i] != FlushVPN && ((VPN[i] ^ FlushVPN) & ~low_mask(Level[i])) == '0;
+    // A flush of any address inside a superpage removes the entry when the ASID rule selects it.
+    a_flush_super: assert property (FlushAnyAsid && |FlushInside |=> (Valid & $past(FlushInside)) == '0)
+        else uvm_report_error("SVA_TLB", "superpage entry survived a flush of an address inside it");
+    // Cover: a flush address inside a superpage removes the entry.
+    a_flush_super_cover: cover property (FlushAnyAsid && |FlushInside |=> (Valid & $past(FlushInside)) == '0);
 endmodule

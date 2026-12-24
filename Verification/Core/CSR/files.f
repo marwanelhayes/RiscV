@@ -13,5 +13,6 @@ csr_reg_block_pkg.sv
 csr_predictor_pkg.sv
 csr_reg_checker_pkg.sv
 csr_env_pkg.sv
+csr_block_env_pkg.sv
 csr_test_pkg.sv
 csr_top.sv

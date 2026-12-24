@@ -43,7 +43,7 @@ package flp_test_pkg;
 
         // Exercise single rounding below a midpoint and exact cancellation before random traffic.
         virtual task pre_main();
-            flp_item op = new();
+            flp_item op = flp_item::type_id::create("op");
             wait (configuration.vif.rst === 1'b1);
             op.rst = 1;
             op.hold = 0;
@@ -76,6 +76,14 @@ package flp_test_pkg;
             op.InA = 64'h0000000000000001;
             check_result(op, 64'h1E60000000000000, 5'h00);
         endtask:pre_main
+
+        // Runs the reset and held-request scenarios after the main sequence.
+        virtual task post_main ();
+            flp_directed_seq directed;
+            directed = flp_directed_seq::type_id::create("directed");
+            directed.vif = configuration.vif;
+            directed.start(env.agent.seq);
+        endtask:post_main
 
     endclass:flp_test
 

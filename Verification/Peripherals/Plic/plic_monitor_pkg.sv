@@ -1,4 +1,4 @@
-// Used by plic_agent_pkg.
+// Used by plic_env_pkg.
 package plic_monitor_pkg;
 
     import uvm_pkg::*;
@@ -6,7 +6,7 @@ package plic_monitor_pkg;
     import tb_base_pkg::*;
     import plic_item_pkg::*;
 
-    // Used by plic_agent_pkg as the monitor parameter of plic_agent.
+    // Used by plic_env_pkg as the monitor parameter of plic_env.
     class plic_monitor extends base_monitor #(plic_item, virtual plic_interface);
 
         `uvm_component_utils(plic_monitor)

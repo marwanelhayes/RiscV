@@ -44,6 +44,7 @@ interface execute_interface
     logic                                    MRetE;
     logic                                    SRetE;
     logic                                    WfiE;
+    logic                                    FenceIE;
     logic                                    SFenceVmaE;
     logic                                    AmoE;
     amo_op_t                                 AmoOpE;
@@ -123,7 +124,7 @@ interface execute_interface
         output ValidE, RD1E, RD2E, SignImmE, PCPlus4E, PCBranchE, ALUControlE, funct3E;
         output BranchE, JumpE, JalrE, AuipcE, WordOpE, ForwardAE, ForwardBE, Rs1E;
         output RdE, RegWriteE, CsrAccessE, CsrOperationE, CsrIndexE, SelectorE, ALUSrcE, MemWriteE;
-        output MemReadE, MRetE, SRetE, WfiE, SFenceVmaE, EcallE, EbreakE, IllegaleInstructionE, RdFE, RD1FE, RD2FE;
+        output MemReadE, MRetE, SRetE, WfiE, FenceIE, SFenceVmaE, EcallE, EbreakE, IllegaleInstructionE, RdFE, RD1FE, RD2FE;
         output AmoE, AmoOpE;
         output FPUControlE, FmtE, RoundModeE, FPURegWriteE, FPUValidE, MoveOperationE, ForwardFloatingAE, ForwardFloatingBE, Rs1FE;
         output ForwardFloatingCE, RD3FE, FpLoadE, FpStoreE;
@@ -187,6 +188,7 @@ interface execute_interface
         MRetE <= 1'b0;
         SRetE <= 1'b0;
         WfiE <= 1'b0;
+        FenceIE <= 1'b0;
         SFenceVmaE <= 1'b0;
         AmoE <= 1'b0;
         AmoOpE <= AMO_ADD;
@@ -274,6 +276,7 @@ interface execute_interface
             mck.MRetE <= drv.MRetE;
             mck.SRetE <= drv.SRetE;
             mck.WfiE <= drv.WfiE;
+            mck.FenceIE <= drv.FenceIE;
             mck.SFenceVmaE <= drv.SFenceVmaE;
             mck.AmoE <= drv.AmoE;
             mck.AmoOpE <= drv.AmoOpE;

@@ -24,6 +24,10 @@ package mem_subscriber_pkg;
         fp_mem_t FpMemKind;
         int MisCode;
         int va_bins [];
+        bit [1:0] AxiSeen;
+        bit PrevRst;
+        logic [5:0] PrevBusy;
+        logic [5:0] ResetState;
 
 
         covergroup cvr_grp();
@@ -56,6 +60,37 @@ package mem_subscriber_pkg;
                 bins w = {W};
                 bins d = {D} with (FINAL_DATA_WIDTH == 64);
             }
+
+            AmoRefill_cg: coverpoint AxiSeen[0] iff(sub_item.rst && sub_item.AmoM && !sub_item.StallW && !sub_item.TrapPendingM && !sub_item.DataExcM)
+            {
+                bins hit    = {0};
+                bins refill = {1};
+            }
+            AmoOp_x_Size_x_Refill_cx: cross AmoOp_cg, AmoSize_cg, AmoRefill_cg;
+            FenceI_cg: coverpoint AxiSeen[1] iff(sub_item.rst && sub_item.ValidM && (sub_item.FenceIM === 1'b1) && !sub_item.StallW && !sub_item.TrapPendingM)
+            {
+                bins clean = {0};
+                bins dirty = {1};
+            }
+            ResetBusy_cg: coverpoint ResetState
+            {
+                wildcard bins refill    = {6'b?????1};
+                wildcard bins walk      = {6'b????1?};
+                wildcard bins amo_write = {6'b???1??};
+                wildcard bins uncached  = {6'b??1???};
+                wildcard bins fencei    = {6'b?1????};
+                wildcard bins split     = {6'b1?????};
+            }
+            PmpType_cg: coverpoint sub_item.PmpCfg[0][4:3] iff(sub_item.rst && sub_item.ValidM && (sub_item.MemReadM || sub_item.MemWriteM) &&
+                !sub_item.AmoM && !sub_item.StallW && !sub_item.TrapPendingM && (sub_item.SatpMode == Bare));
+            PmpPerm_cg: coverpoint sub_item.PmpCfg[0][1:0] iff(sub_item.rst)
+            {
+                bins none = {2'b00};
+                bins r    = {2'b01};
+                bins rw   = {2'b11};
+                ignore_bins reserved = {2'b10};
+            }
+            PmpLock_cg: coverpoint sub_item.PmpCfg[0][7] iff(sub_item.rst);
 
             ValidM_cg: coverpoint sub_item.ValidM iff(sub_item.rst)     { bins lo = {0}; bins hi = {1}; }
             MemReadM_cg: coverpoint sub_item.MemReadM iff(sub_item.rst) { bins lo = {0}; bins hi = {1}; }
@@ -160,6 +195,7 @@ package mem_subscriber_pkg;
                 bins machine    = {MachineMode};
             }
             Mode_x_Priv_cx: cross Mode_cg, Priv_cg;
+            PmpData_cx: cross PmpType_cg, PmpPerm_cg, PmpLock_cg, Priv_cg, MemWriteM_cg;
             DataExc_cg: coverpoint sub_item.DataExcCauseM iff(sub_item.rst && !sub_item.StallW && sub_item.DataExcM)
             {
                 bins load_access  = {LoadAccessFault};
@@ -234,6 +270,20 @@ package mem_subscriber_pkg;
                 bins na4_straddle  = {3'b111} with (FINAL_DATA_WIDTH == 64);
             }
 
+            PtePmpType_cg: coverpoint {sub_item.PmpCfg[0][7], sub_item.PmpCfg[0][4:3], sub_item.PmpCfg[0][2:0], sub_item.PtePmpFault}
+                iff(sub_item.rst && sub_item.PTWBusy)
+            {
+                bins tor_pass    = {7'b0_01_001_0};
+                bins tor_deny    = {7'b0_01_000_1};
+                bins tor_partial = {7'b0_01_011_1} with (FINAL_DATA_WIDTH == 64);
+                bins napot_pass  = {7'b0_11_001_0};
+                bins napot_deny  = {7'b0_11_000_1};
+                bins xonly_deny  = {7'b0_11_100_1};
+                bins lock_pass   = {7'b1_11_001_0};
+                bins lock_deny   = {7'b1_11_000_1};
+                bins no_match    = {7'b0_11_111_1};
+            }
+
             IoKind_cg: coverpoint sub_item.MemWriteM iff(sub_item.rst && sub_item.UncachedM && !sub_item.StallW && !sub_item.TrapPendingM)
             {
                 bins load  = {0};
@@ -253,6 +303,16 @@ package mem_subscriber_pkg;
             {
                 bins advance = {0};
                 bins frozen  = {1};
+            }
+            MisAtomic_cg: coverpoint {sub_item.AmoOpM == AMO_LR, sub_item.AmoOpM == AMO_SC, sub_item.DataExcCauseM}
+                iff(sub_item.rst && !sub_item.StallW && !sub_item.TrapPendingM && sub_item.AmoM && (MisCls != K_ALIGNED) && sub_item.DataExcM)
+            {
+                bins lr_misaligned  = {{2'b10, LoadAddrMisaligned}};
+                bins lr_access      = {{2'b10, LoadAccessFault}};
+                bins sc_misaligned  = {{2'b01, StoreAddrMisaligned}};
+                bins sc_access      = {{2'b01, StoreAccessFault}};
+                bins rmw_misaligned = {{2'b00, StoreAddrMisaligned}};
+                bins rmw_access     = {{2'b00, StoreAccessFault}};
             }
             IoAmoOp_cg: coverpoint sub_item.AmoOpM iff(sub_item.rst && !sub_item.StallW && !sub_item.TrapPendingM && sub_item.AmoM && sub_item.IoM && sub_item.DataExcM)
             {
@@ -408,7 +468,18 @@ package mem_subscriber_pkg;
                 FpMemKind = FPM_FLD;
             else if(t.MemWriteM && (load_store_t'(t.funct3M) == D))
                 FpMemKind = FPM_FSD;
+            if(!t.rst)
+                AxiSeen = '0;
+            else
+                AxiSeen |= {t.AxiReq[1] === 1'b1, (t.AxiReq[0] === 1'b1) && !t.PTWBusy};
+            ResetState = '0;
+            if(!t.rst && PrevRst)
+                ResetState = PrevBusy;
             cvr_grp.sample();
+            PrevRst  = t.rst;
+            PrevBusy = t.Busy;
+            if(!t.StallW)
+                AxiSeen = '0;
         endfunction
 
     endclass:mem_subscriber

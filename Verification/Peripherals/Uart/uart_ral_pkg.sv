@@ -15,16 +15,17 @@ package uart_ral_pkg;
         uvm_reg_map   lcr_map;
         int           dlab_req = -1;
         uart_predictor pred;
+        virtual uart_interface vif;
 
-        // Creates the byte register with its name and width.
-        function new (string name = "uart_byte_reg", int unsigned n_bits = 8);
-            super.new(name, n_bits, UVM_NO_COVERAGE);
+        // Creates the byte register with its name.
+        function new (string name = "uart_byte_reg");
+            super.new(name, 8, UVM_NO_COVERAGE);
         endfunction:new
 
-        // Creates and configures the field of the register.
-        function void build_field (string access, bit volatile, uvm_reg_data_t reset);
+        // Creates and configures the field in the low bits of the register.
+        function void build_field (int unsigned bits, string access, bit volatile, uvm_reg_data_t reset);
             val = uvm_reg_field::type_id::create("val");
-            val.configure(this, get_n_bits(), 0, access, volatile, reset, 1, 0, 1);
+            val.configure(this, bits, 0, access, volatile, reset, 1, 0, 1);
         endfunction:build_field
 
         // Writes the DLAB bit of the LCR when the access needs it.
@@ -41,17 +42,17 @@ package uart_ral_pkg;
             end
         endtask:set_dlab
 
-        // Waits one time unit so that a backdoor access lands between clock edges.
+        // Waits for the falling clock edge so that a backdoor access lands between clock edges.
         virtual task pre_write (uvm_reg_item rw);
             if(rw.path == UVM_BACKDOOR)
-                #1;
+                @(negedge vif.clk);
             set_dlab(rw);
         endtask:pre_write
 
         // Sets the DLAB state before a read of a DLAB-sensitive register.
         virtual task pre_read (uvm_reg_item rw);
             if(rw.path == UVM_BACKDOOR)
-                #1;
+                @(negedge vif.clk);
             set_dlab(rw);
         endtask:pre_read
 
@@ -80,9 +81,9 @@ package uart_ral_pkg;
         function uart_byte_reg make (string name, int unsigned bits, string access, bit volatile,
                                      uvm_reg_data_t reset, string hdl, int dlab);
             uart_byte_reg r;
-            r = new(name, bits);
+            r = uart_byte_reg::type_id::create(name);
             r.configure(this, null, "");
-            r.build_field(access, volatile, reset);
+            r.build_field(bits, access, volatile, reset);
             if(hdl != "")
                 r.add_hdl_path_slice(hdl, 0, bits);
             r.lcr = lcr;
@@ -104,7 +105,7 @@ package uart_ral_pkg;
             ier = make("IER", 4, "RW", 0, 4'h0, "Ier", 0);
             fcr = make("FCR", 8, "WO", 0, 8'h00, "", -1);
             iir = make("IIR", 8, "RO", 1, 8'h01, "Iir", -1);
-            mcr = make("MCR", 8, "RW", 0, 8'h00, "Mcr", -1);
+            mcr = make("MCR", 6, "RW", 0, 6'h00, "Mcr", -1);
             lsr = make("LSR", 8, "RO", 1, 8'h60, "Lsr", -1);
             msr = make("MSR", 8, "RO", 1, 8'hB0, "Msr", -1);
             scr = make("SCR", 8, "RW", 0, 8'h00, "Scr", -1);

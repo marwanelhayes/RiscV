@@ -1,3 +1,4 @@
+commit_coverage_pkg.sv
 commit_checker.sv
 axi_arbiter_sva.sv
 csr_wr.sv
@@ -8,6 +9,6 @@ flp_wr.sv
 hazard_wr.sv
 memory_wr.sv
 wb_wr.sv
-risc_interface.sv
+risc_seq_pkg.sv
 risc_test_pkg.sv
 risc_top.sv

@@ -22,16 +22,16 @@ package fetch_env_pkg;
             super.new(name,parent);
         endfunction:new
 
-        fetch_reg_block   reg_block;
+        fetch_reg_block   fetch_regs;
         fetch_mem_checker mem_checker;
 
         // Builds and locks the register block, then creates the memory checker.
         virtual function void build_phase (uvm_phase phase);
             super.build_phase(phase);
-            reg_block = fetch_reg_block::type_id::create("fetch_reg_block");
-            reg_block.build();
-            reg_block.lock_model();
-            uvm_config_db #(fetch_reg_block)::set(this, "mem_checker", "REG_BLOCK", reg_block);
+            fetch_regs = fetch_reg_block::type_id::create("fetch_regs");
+            fetch_regs.build();
+            fetch_regs.lock_model();
+            uvm_config_db #(fetch_reg_block)::set(this, "mem_checker", "REG_BLOCK", fetch_regs);
             mem_checker = fetch_mem_checker::type_id::create("mem_checker",this);
         endfunction:build_phase
 

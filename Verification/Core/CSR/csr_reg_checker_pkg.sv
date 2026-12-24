@@ -10,7 +10,7 @@ package csr_reg_checker_pkg;
     class csr_reg_checker extends uvm_component;
         `uvm_component_utils(csr_reg_checker)
 
-        csr_reg_block         reg_block;
+        csr_reg_block         csr_regs;
         virtual csr_interface vif;
         int success;
         int fail;
@@ -23,7 +23,7 @@ package csr_reg_checker_pkg;
         // Fetches the register block and interface from the config DB.
         virtual function void build_phase(uvm_phase phase);
             super.build_phase(phase);
-            if(!uvm_config_db #(csr_reg_block)::get(this, "", "REG_BLOCK", reg_block))
+            if(!uvm_config_db #(csr_reg_block)::get(this, "", "REG_BLOCK", csr_regs))
                 `uvm_fatal(get_type_name(), "checker could not receive register block")
             if(!uvm_config_db #(virtual csr_interface)::get(this, "", "INTF", vif))
                 `uvm_fatal(get_type_name(), "checker could not receive interface")
@@ -52,8 +52,8 @@ package csr_reg_checker_pkg;
             bit ok;
 
             failures = 0;
-            foreach(reg_block.regs[index]) begin
-                compare_reg(reg_block.regs[index], check_name, ok);
+            foreach(csr_regs.regs[index]) begin
+                compare_reg(csr_regs.regs[index], check_name, ok);
                 if(ok)
                     success++;
                 else begin

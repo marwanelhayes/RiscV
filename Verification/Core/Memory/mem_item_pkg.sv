@@ -1,4 +1,4 @@
-// Used by mem_agent_pkg, mem_driver_pkg, mem_flat_predictor_pkg, mem_interface, mem_monitor_pkg, mem_predictor_pkg, mem_scoreboard_pkg, mem_seq_pkg, mem_subscriber_pkg, mem_test_pkg and mem_top.
+// Used by mem_agent_pkg, mem_driver_pkg, mem_flat_predictor_pkg, mem_interface, mem_monitor_pkg, mem_scoreboard_pkg, mem_seq_pkg, mem_subscriber_pkg, mem_test_pkg and mem_top.
 package mem_item_pkg;
 
     import uvm_pkg::*;
@@ -83,6 +83,7 @@ package mem_item_pkg;
         rand logic AmoM;
         rand amo_op_t AmoOpM;
         rand bit reuse_lr_addr;
+        rand bit AmoMisaligned;
         rand logic MStatusSUM;
         rand logic MStatusMXR;
         rand logic TLBFlush;
@@ -110,6 +111,12 @@ package mem_item_pkg;
         logic StallW;
         logic FlushW;
         logic FenceIM;
+        logic FenceReq = 1'b0;
+        axi_resp_t InjResp = AXI_OKAY;
+        logic [63:0] InjLo = '0;
+        logic [63:0] InjHi = '1;
+        logic [1:0] AxiReq;
+        logic [5:0] Busy;
 
         logic ITLBMissF;
         logic [FINAL_DATA_WIDTH-1:0] VAddrI;
@@ -147,6 +154,7 @@ package mem_item_pkg;
         bit chk_readdata = 1;
         bit chk_fpuout = 1;
         bit chk_part = 0;
+        bit chk_exc = 1;
         mis_state_t LastPart;
 
 
@@ -265,7 +273,7 @@ package mem_item_pkg;
 
         // Sets the last LR address when an LR commits without a trap.
         function void post_randomize();
-            if(AmoM && !TrapPendingM && (AmoOpM == AMO_LR))
+            if(AmoM && !TrapPendingM && (AmoOpM == AMO_LR) && !AmoMisaligned)
                 last_lr_addr = ALUOutM;
         endfunction:post_randomize
 
@@ -289,7 +297,8 @@ package mem_item_pkg;
         constraint Alignment
         {
             MisKind dist {K_ALIGNED:=40, K_IN_WORD:=15, K_WORD:=20, K_LINE:=12, K_PAGE:=13};
-            (!(MemReadM || MemWriteM) || AmoM || (funct3M[1:0] == 2'd0)) -> (MisKind == K_ALIGNED);
+            AmoMisaligned dist {0:=85, 1:=15};
+            (!(MemReadM || MemWriteM) || (AmoM && !AmoMisaligned) || (funct3M[1:0] == 2'd0)) -> (MisKind == K_ALIGNED);
             ((MemReadM || MemWriteM) && (MisKind == K_ALIGNED)) -> ((int'(ALUOutM[2:0]) & ((1 << funct3M[1:0]) - 1)) == 0);
             (MisKind == K_IN_WORD) -> (((int'(ALUOutM[2:0]) & ((1 << funct3M[1:0]) - 1)) != 0) &&
                                        (int'(ALUOutM[MIS_BYTE_OFF_W-1:0]) + (1 << funct3M[1:0]) <= MIS_WORD_BYTES));
@@ -345,9 +354,9 @@ package mem_item_pkg;
             super_ok  = super.do_compare(rhs, comparer);
             ok = super_ok
                 && (this.ValidW       === other.ValidW)
-                && (this.DataExcM     === other.DataExcM)
-                && (!other.DataExcM   || (this.DataExcCauseM === other.DataExcCauseM))
-                && (!other.DataExcM   || (this.DataTvalM === other.DataTvalM))
+                && (!other.chk_exc    || ((this.DataExcM === other.DataExcM) &&
+                                          (!other.DataExcM || ((this.DataExcCauseM === other.DataExcCauseM) &&
+                                                               (this.DataTvalM === other.DataTvalM)))))
                 && (!other.chk_part   || (this.MisPart === other.LastPart))
                 && (this.ITLBWaitF    === other.ITLBWaitF)
                 && (this.RefillI      === other.RefillI)
@@ -464,6 +473,13 @@ package mem_item_pkg;
             this.MStatusMXR     = other.MStatusMXR;
             this.TLBFlush       = other.TLBFlush;
             this.FenceIM        = other.FenceIM;
+            this.FenceReq       = other.FenceReq;
+            this.InjResp        = other.InjResp;
+            this.InjLo          = other.InjLo;
+            this.InjHi          = other.InjHi;
+            this.AxiReq         = other.AxiReq;
+            this.Busy           = other.Busy;
+            this.chk_exc        = other.chk_exc;
             this.ITLBMissF      = other.ITLBMissF;
             this.VAddrI         = other.VAddrI;
             this.FaultClearI    = other.FaultClearI;

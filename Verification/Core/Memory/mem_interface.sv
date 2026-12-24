@@ -42,6 +42,12 @@ interface mem_interface
     logic [MMU_VPN_W-1:0] TLBFlushVPN;
     logic [MMU_ASID_W-1:0] TLBFlushAsid;
     logic FenceIM;
+    logic FenceReq;
+    axi_resp_t InjResp;
+    logic [63:0] InjLo, InjHi;
+    logic [1:0] AxiReq;
+    logic [6:0] Busy;
+    int         CacheWays;
     logic ITLBMissF;
     logic [FINAL_DATA_WIDTH-1:0] VAddrI;
     logic FaultClearI;
@@ -107,7 +113,8 @@ interface mem_interface
         output FpLoadM;
         output AmoM;
         output AmoOpM;
-        output SatpMode, SatpAsid, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid, TLBFlushVPN, TLBFlushAsid;
+        output FenceReq, InjResp, InjLo, InjHi;
+        output SatpMode,SatpAsid, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid, TLBFlushVPN, TLBFlushAsid;
 
         input CacheHitM;
         input DataExcM;
@@ -153,7 +160,8 @@ interface mem_interface
         input FpLoadM;
         input AmoM;
         input AmoOpM;
-        input SatpMode, SatpAsid, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid, TLBFlushVPN, TLBFlushAsid, FenceIM;
+        input FenceReq, InjResp, InjLo, InjHi, AxiReq, Busy;
+        input SatpMode,SatpAsid, SatpPpn, MStatusSUM, MStatusMXR, TLBFlush, TLBFlushAnyVA, TLBFlushAnyAsid, TLBFlushVPN, TLBFlushAsid, FenceIM;
         input ITLBMissF, VAddrI, FaultClearI;
         input PTWBusy, DTLBHit, DTLBVAFault, PtePmpFault, IoM, UncachedM, UcDone, HitLevel, HitClass, ITLBWaitF, RefillI, RefillVPN, RefillPPN, RefillLevel, RefillFlags, RefillAsid, FaultI, FaultAccI;
 
@@ -202,6 +210,10 @@ interface mem_interface
         FpLoadM <= 0;
         AmoM <= 0;
         AmoOpM <= AMO_ADD;
+        FenceReq <= 0;
+        InjResp <= AXI_OKAY;
+        InjLo <= '0;
+        InjHi <= '1;
         SatpMode <= Bare;
         SatpAsid <= 0;
         SatpPpn <= table_ppn(0);
@@ -254,6 +266,10 @@ interface mem_interface
             mck.FpLoadM <= drv.FpLoadM;
             mck.AmoM <= drv.AmoM;
             mck.AmoOpM <= drv.AmoOpM;
+            mck.FenceReq <= drv.FenceReq;
+            mck.InjResp <= drv.InjResp;
+            mck.InjLo <= drv.InjLo;
+            mck.InjHi <= drv.InjHi;
             mck.SatpAsid <= drv.SatpAsid;
             mck.MStatusSUM <= drv.MStatusSUM;
             mck.MStatusMXR <= drv.MStatusMXR;
@@ -310,6 +326,12 @@ interface mem_interface
         mon.TLBFlushVPN = pck.TLBFlushVPN;
         mon.TLBFlushAsid = pck.TLBFlushAsid;
         mon.FenceIM = pck.FenceIM;
+        mon.FenceReq = pck.FenceReq;
+        mon.InjResp = pck.InjResp;
+        mon.InjLo = pck.InjLo;
+        mon.InjHi = pck.InjHi;
+        mon.AxiReq = pck.AxiReq;
+        mon.Busy = pck.Busy;
         mon.ITLBMissF = pck.ITLBMissF;
         mon.VAddrI = pck.VAddrI;
         mon.FaultClearI = pck.FaultClearI;

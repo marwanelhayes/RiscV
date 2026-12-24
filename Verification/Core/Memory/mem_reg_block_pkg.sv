@@ -5,7 +5,7 @@ package mem_reg_block_pkg;
     `include "uvm_macros.svh"
     import shared_pkg::*;
 
-    // Instantiated in mem_env as reg_block.
+    // Instantiated in mem_env as mem_regs.
     class mem_reg_block extends uvm_reg_block;
         `uvm_object_utils(mem_reg_block)
 

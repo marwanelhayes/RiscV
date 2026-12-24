@@ -189,10 +189,7 @@ package decode_subscriber_pkg;
 
             Rs1D_cg: coverpoint sub_item.Rs1D iff(sub_item.rst);
             Rs2D_cg: coverpoint sub_item.Rs2D iff(sub_item.rst);
-            RdW_cg: coverpoint sub_item.RdW iff(sub_item.rst)
-            {
-                ignore_bins x0 = {zero};
-            }
+            RdW_cg: coverpoint sub_item.RdW iff(sub_item.rst);
 
             opcode_x_Selector_cx: cross opcode_cg, SelectorE_cg;
             FsOff_x_FpClass_cx: cross FsOff_cg, FpClass_cg;

@@ -1,5 +1,15 @@
 rcc_sva.sv
 rcc_top.sv
+soc_item_pkg.sv
 soc_interface.sv
+soc_sva.sv
+soc_config_pkg.sv
+soc_monitor_pkg.sv
+soc_predictor_pkg.sv
+soc_scoreboard_pkg.sv
+soc_subscriber_pkg.sv
+soc_console_pkg.sv
+soc_seq_pkg.sv
+soc_env_pkg.sv
 soc_test_pkg.sv
 soc_top.sv

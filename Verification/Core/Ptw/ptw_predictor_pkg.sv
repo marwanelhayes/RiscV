@@ -65,7 +65,7 @@ package ptw_predictor_pkg;
             exp = ptw_item::type_id::create("exp");
             exp.copy(t);
             if (t.ReqI && t.ReqD)
-                exp.Side = !t.Second;
+                exp.Side = (t.OtherAt == 0 || t.FirstD) ? !t.Second : t.Second;
             else
                 exp.Side = t.ReqD;
             t.fill_image(mem, fault);

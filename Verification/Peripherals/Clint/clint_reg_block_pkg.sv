@@ -3,10 +3,10 @@ package clint_reg_block_pkg;
 
     import uvm_pkg::*;
     `include "uvm_macros.svh"
-    import clint_item_pkg::*;
+    import apb_reg_adapter_pkg::*;
 
     // Used by clint_reg_block as its registers.
-    class clint_reg extends uvm_reg;
+    class clint_reg extends apb_reg;
 
         `uvm_object_utils(clint_reg)
 
@@ -15,28 +15,11 @@ package clint_reg_block_pkg;
         int unsigned field_w = 32;
         bit [31:0]   reset_value = 32'h0;
         bit          volatile_f = 0;
-        bit [15:0]   offset = '0;
 
         // Constructs the register.
         function new (string name = "clint_reg");
-            super.new(name, 32, UVM_NO_COVERAGE);
+            super.new(name);
         endfunction:new
-
-        // Writes the register through the APB interface, because the access sequence uses the backdoor and a deposit into the flops is a state change.
-        virtual task backdoor_write (uvm_reg_item rw);
-            virtual clint_interface vif;
-            clint_item it = clint_item::type_id::create("bd_item");
-            if (!uvm_config_db #(virtual clint_interface)::get(null, "", "INTF", vif))
-                `uvm_fatal(get_type_name(), "INTF not set by the top")
-            it.rst = 1'b1;
-            it.PWrite = 1'b1;
-            it.PAddr = offset;
-            it.PWData = 32'(rw.value[0]);
-            it.PStrb = 4'hF;
-            it.Gap = 1;
-            vif.drv2intf(it);
-            rw.status = UVM_IS_OK;
-        endtask:backdoor_write
 
         // Builds the single value field of the register.
         virtual function void build ();

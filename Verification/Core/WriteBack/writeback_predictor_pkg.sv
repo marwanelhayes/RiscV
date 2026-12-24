@@ -20,6 +20,7 @@ package writeback_predictor_pkg;
         writeback_item exp, exp_clone, shadow_inputs;
 
         logic [FINAL_DATA_WIDTH-1:0] q_PCF;
+        logic [63:0] reset_vector = BENCH_RESET_VECTOR;
 
         // Creates the expected-item object and the output port.
         virtual function void build_phase (uvm_phase phase);
@@ -28,15 +29,15 @@ package writeback_predictor_pkg;
             reset_shadow();
         endfunction:build_phase
 
-        // Clears the PC shadow at reset.
+        // Sets the PC shadow to the reset vector at reset.
         virtual task reset_phase (uvm_phase phase);
             super.reset_phase(phase);
             reset_shadow();
         endtask:reset_phase
 
-        // Clears the PC shadow.
+        // Sets the PC shadow to the reset vector.
         function void reset_shadow();
-            q_PCF = '0;
+            q_PCF = FINAL_DATA_WIDTH'(reset_vector);
         endfunction:reset_shadow
 
         // Selects the write-back result from the selector, as wb_stage does.

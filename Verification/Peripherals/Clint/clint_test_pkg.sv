@@ -9,7 +9,7 @@ package clint_test_pkg;
     import clint_config_pkg::*;
 
     // Used by clint_top via run_test.
-    class clint_test extends block_test #(clint_config, clint_env, clint_seq, virtual clint_interface);
+    class clint_test extends block_test #(clint_config, clint_env, clint_vseq, virtual clint_interface);
 
         `uvm_component_utils(clint_test)
 
@@ -32,9 +32,11 @@ package clint_test_pkg;
             main_sequence.vif = configuration.vif;
         endtask:pre_main
 
-        // Holds the bus idle after the main sequence.
+        // Runs the directed sequence after the main sequence.
         virtual task post_main ();
-            configuration.vif.idle();
+            clint_directed_vseq directed = clint_directed_vseq::type_id::create("directed");
+            directed.vif = configuration.vif;
+            directed.start(env.vsqr);
         endtask:post_main
 
     endclass:clint_test

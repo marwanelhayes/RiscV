@@ -49,6 +49,7 @@ module soc_vtop
     logic [7:0]                       DramAWLen;
     logic [CACHE_AXI_SIZE-1:0]        DramAWSize;
     axi_burst_t                       DramAWBurst;
+    logic [2:0]                       DramAWProt;
     logic                             DramAWValid;
     logic                             DramAWReady;
     logic [FINAL_DATA_WIDTH-1:0]      DramWData;
@@ -63,6 +64,7 @@ module soc_vtop
     logic [7:0]                       DramARLen;
     logic [CACHE_AXI_SIZE-1:0]        DramARSize;
     axi_burst_t                       DramARBurst;
+    logic [2:0]                       DramARProt;
     logic                             DramARValid;
     logic                             DramARReady;
     logic                             DramRReady;
@@ -98,6 +100,7 @@ module soc_vtop
         .DramAWLen(DramAWLen),
         .DramAWSize(DramAWSize),
         .DramAWBurst(DramAWBurst),
+        .DramAWProt(DramAWProt),
         .DramAWValid(DramAWValid),
         .DramAWReady(DramAWReady),
         .DramWData(DramWData),
@@ -112,6 +115,7 @@ module soc_vtop
         .DramARLen(DramARLen),
         .DramARSize(DramARSize),
         .DramARBurst(DramARBurst),
+        .DramARProt(DramARProt),
         .DramARValid(DramARValid),
         .DramARReady(DramARReady),
         .DramRReady(DramRReady),
@@ -287,10 +291,10 @@ module soc_vtop
 
     logic unused_dram;
 
-    // Ties the unused DRAM address and length bits into a dummy signal.
+    // Ties the unused DRAM address, length and protection bits into a dummy signal.
     always_comb
     begin
-        unused_dram = ^{DramAWAddr[SOC_ADDR_WIDTH-1:SOC_DRAM_LOG2], DramARAddr[SOC_ADDR_WIDTH-1:SOC_DRAM_LOG2], DramAWLen};
+        unused_dram = ^{DramAWAddr[SOC_ADDR_WIDTH-1:SOC_DRAM_LOG2], DramARAddr[SOC_ADDR_WIDTH-1:SOC_DRAM_LOG2], DramAWLen, DramAWProt, DramARProt};
     end
 
 endmodule

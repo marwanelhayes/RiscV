@@ -20,7 +20,8 @@ module fetch_sva (
     input vm_mode_t SatpMode,
     input logic ITLBMissF, FetchPageF, TranslateF, ITLBHit, ITLBPageFault, ITLBVAFault,
     input logic RefillI, FaultI, FaultAccI,
-    input logic [2:0] RefillLevel
+    input logic [2:0] RefillLevel,
+    input logic BusErrF, BusErrHeldF
 );
     default clocking @(posedge clk);
     endclocking
@@ -53,11 +54,18 @@ module fetch_sva (
         else uvm_report_error("SVA_FETCH", "IF/ID did not capture the fetched instruction");
     // Covers IF/ID capturing the fetched instruction.
     a_advance_cover: cover property (!StallD && !FlushD |=> IfIdD.ValidD && IfIdD.InstructionD == ($past(FetchExcF) ? 32'h13 : $past(InstructionF)) && IfIdD.PCPlus4D == $past(PCPlus4F));
+    // Checks that a refill bus error is held as a fetch access fault until fetch advances.
+    a_bus_error_fault: assert property (BusErrF |-> FetchExcF && !FetchPageF ##1 ($past(!StallD || FlushD) || BusErrF))
+        else uvm_report_error("SVA_FETCH", "refill bus error is not held as a fetch access fault");
+    // Covers a refill bus error that a stall holds.
+    a_bus_error_fault_cover: cover property (BusErrHeldF);
     // Covers a fetch fault propagating into IF/ID.
     c_fetch_exc: cover property (!StallD && !FlushD && FetchExcF |=> IfIdD.FetchExcD);
     // Checks that a flush clears any fetch fault in IF/ID.
     a_flush_no_exc: assert property (FlushD |=> !IfIdD.FetchExcD)
         else uvm_report_error("SVA_FETCH", "FlushD left a fetch fault in IF/ID");
+    // Covers a flush that removes a fetch fault from IF/ID.
+    a_flush_no_exc_cover: cover property (FlushD && IfIdD.FetchExcD ##1 !IfIdD.FetchExcD);
     // Checks that no I-cache read is issued during an ITLB miss.
     a_no_fetch_on_miss: assert property (ITLBMissF |-> !ICache.CPUReadEn)
         else uvm_report_error("SVA_FETCH", "I-cache request during an ITLB miss");

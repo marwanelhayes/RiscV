@@ -8,8 +8,75 @@ module hazard_sva (
     input logic FPUValidE, FPUDoneE, ICacheHit, DCacheHit, FenceIBusyM, FenceIFlush, WfiStallE,
     input logic PTWBusy, ITLBWaitF,
     input logic FpLoadE, FpReadsD,
-    input fpr_t RdFE, Rs1FD, Rs2FD, Rs3FD
+    input fpr_t RdFE, Rs1FD, Rs2FD, Rs3FD,
+    input gpr_t Rs1E, Rs2E, RdE, Rs1D, Rs2D, RdM, RdW,
+    input logic RegWriteM, RegWriteW,
+    input fpr_t Rs1FE, Rs2FE, Rs3FE, RdFM, RdFW,
+    input logic FPURegWriteM, FPURegWriteW,
+    input logic [2:0] ForwardAE, ForwardBE,
+    input logic [1:0] ForwardFloatingAE, ForwardFloatingBE, ForwardFloatingCE,
+    input selector_t SelectorE,
+    input logic PCSrcE, TrapIsSet
 );
+    logic [4:0] MemHit, WbHit, PriorityOk, WriterOk;
+    logic [4:0][2:0] Select;
+    logic LoadUse, Killed;
+
+    // Checks the forward selects, the load-use hold and the trap flush rules whenever their inputs are known.
+    always_comb
+        if (!$isunknown({Rs1E, Rs2E, RdE, Rs1D, Rs2D, RdM, RdW, RegWriteM, RegWriteW, Rs1FE, Rs2FE, Rs3FE, RdFM, RdFW,
+                         FPURegWriteM, FPURegWriteW, RdFE, Rs1FD, Rs2FD, Rs3FD, FpLoadE, FpReadsD, SelectorE, PCSrcE,
+                         TrapIsSet, TrapTakenM, SerializeM, FenceIFlush, StallF, StallD, StallE, StallM, FlushE, FlushW}))
+        begin
+            Select = {{1'b0, ForwardFloatingCE}, {1'b0, ForwardFloatingBE}, {1'b0, ForwardFloatingAE}, ForwardBE, ForwardAE};
+            MemHit = {FPURegWriteM && RdFM == Rs3FE, FPURegWriteM && RdFM == Rs2FE, FPURegWriteM && RdFM == Rs1FE,
+                      RegWriteM && RdM == Rs2E && Rs2E != zero, RegWriteM && RdM == Rs1E && Rs1E != zero};
+            WbHit  = {FPURegWriteW && RdFW == Rs3FE, FPURegWriteW && RdFW == Rs2FE, FPURegWriteW && RdFW == Rs1FE,
+                      RegWriteW && RdW == Rs2E && Rs2E != zero, RegWriteW && RdW == Rs1E && Rs1E != zero};
+            for (int i = 0; i < 5; i++)
+            begin
+                PriorityOk[i] = (MemHit[i] -> Select[i] == 3'b010) && ((WbHit[i] && !MemHit[i]) -> Select[i] == 3'b001);
+                WriterOk[i]   = Select[i] == 3'b000 || (Select[i] == 3'b010 && MemHit[i]) || (Select[i] == 3'b001 && WbHit[i]);
+            end
+            Killed  = PCSrcE || TrapIsSet || TrapTakenM || SerializeM || FenceIFlush;
+            LoadUse = !Killed && ((!FpLoadE && SelectorE == MemToReg && RdE != zero && (RdE == Rs1D || RdE == Rs2D))
+                                  || (FpLoadE && FpReadsD && (RdFE == Rs1FD || RdFE == Rs2FD || RdFE == Rs3FD)));
+
+            // An operand must take the MEM result when it matches, otherwise the matching WB result.
+            a_fwd_priority: assert final (&PriorityOk)
+                else uvm_report_error("SVA_HAZARD", "forward select missed the youngest producer");
+            // A forward select must name a stage that writes the source register.
+            a_fwd_needs_writer: assert final (&WriterOk)
+                else uvm_report_error("SVA_HAZARD", "forward select without a matching writer");
+            // The integer register x0 must never be forwarded.
+            a_fwd_x0: assert final ((Rs1E == zero -> ForwardAE == 3'b000) && (Rs2E == zero -> ForwardBE == 3'b000))
+                else uvm_report_error("SVA_HAZARD", "x0 was forwarded");
+            // A live load consumer in decode must be held with a bubble into execute unless execute is held.
+            a_load_use: assert final (LoadUse -> (StallF && StallD && (StallE || FlushE)))
+                else uvm_report_error("SVA_HAZARD", "load-use consumer was not held with a bubble");
+            // Write-back may be flushed only by a taken trap.
+            a_flushw_only_trap: assert final (FlushW -> TrapTakenM)
+                else uvm_report_error("SVA_HAZARD", "write-back flushed without a taken trap");
+            // A trap may be taken only while the memory stage advances.
+            a_trap_needs_advance: assert final (TrapTakenM -> !StallM)
+                else uvm_report_error("SVA_HAZARD", "trap taken while the memory stage was held");
+
+            // Cover: MEM and WB both match one operand.
+            a_fwd_priority_cover:       cover final (|(MemHit & WbHit));
+            // Cover: a matching name without a write enable selects no forward.
+            a_fwd_needs_writer_cover:   cover final (Rs1E != zero && RdM == Rs1E && RdW == Rs1E && !RegWriteM && !RegWriteW && ForwardAE == 3'b000);
+            // Cover: an enabled x0 producer is not forwarded.
+            a_fwd_x0_cover:             cover final (Rs1E == zero && RdM == zero && RegWriteM && ForwardAE == 3'b000);
+            // Cover: f0 is forwarded from MEM.
+            c_fwd_f0:                   cover final (Rs1FE == f0 && RdFM == f0 && FPURegWriteM && ForwardFloatingAE == 2'b10);
+            // Cover: a load consumer is held with a bubble into execute.
+            a_load_use_cover:           cover final (LoadUse && StallF && StallD && FlushE);
+            // Cover: a taken trap flushes write-back.
+            a_flushw_only_trap_cover:   cover final (FlushW && TrapTakenM);
+            // Cover: a trap is taken while the memory stage advances.
+            a_trap_needs_advance_cover: cover final (TrapTakenM && !StallM);
+        end
+
     // Checks the hazard relations below whenever all hazard inputs are known.
     always_comb
         if (!$isunknown({StallF, StallD, StallE, StallM, StallW, FlushD, FlushE, FlushM,

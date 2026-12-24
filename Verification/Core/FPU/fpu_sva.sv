@@ -30,6 +30,39 @@ module fpu_sva #(parameter int WIDTH = 32) (
         NoFlagOp = accepted_op inside {FSGNJ_S, FSGNJN_S, FSGNJX_S, FMV_X_S, FMV_S_X, FCLASS_S};
     end
 
+    logic AfterReset;
+    // Tracks the window from a reset to the next accepted request.
+    always_ff @(posedge clk)
+    begin
+        if(!rst)
+        begin
+            AfterReset <= 1'b1;
+        end
+        else if(req_accept)
+        begin
+            AfterReset <= 1'b0;
+        end
+    end
+
+    // Checks that reset clears busy, done, results and flags and that nothing appears before a new request.
+    a_reset_clear: assert property (disable iff (1'b0) AfterReset |->
+                                    !busy && !done && Result == '0 && IntResult == '0 && Fflags == '0)
+        else uvm_report_error("SVA_FPU", "state or a late result visible after reset");
+    // Covers a cleared unit after a reset.
+    a_reset_clear_cover: cover property (disable iff (1'b0) AfterReset && !busy && !done);
+    // Covers a reset of an idle unit.
+    c_reset_idle: cover property (disable iff (1'b0) rst && !valid && !busy && !done ##1 !rst);
+    // Covers a reset shortly after a result was taken.
+    c_reset_after_done: cover property (disable iff (1'b0) rst && done && !hold ##1 rst && !busy && !done ##1 !rst);
+    // Covers a reset of a running operation.
+    c_reset_busy: cover property (disable iff (1'b0) rst && busy ##1 !rst);
+    // Covers a reset on the cycle that would accept a request.
+    c_reset_accept: cover property (disable iff (1'b0) rst && !busy && !done ##1 !rst && valid);
+    // Covers a reset of a stalled result.
+    c_reset_held_done: cover property (disable iff (1'b0) rst && done && hold ##1 !rst && hold);
+    // Covers a request waiting on a busy unit.
+    c_held_request: cover property ((valid && busy) [*2]);
+
     // Check acceptance against the visible slot state on every cycle.
     a_slot: assert property (req_accept == (valid && !busy && !done))
         else uvm_report_error("SVA_FPU", "request acceptance disagrees with the free slot");

@@ -30,26 +30,32 @@ the others were corrected from `iff(!rst)`, which had been sampling only reset).
 
 ## Coverage collected
 
-| Environment | Functional coverage | Scoreboard | Notes |
-|-------------|--------------------:|-----------:|-------|
-| CSR         | subscriber **100.00%**, predictor 99.52% | 0 fail | Sstc stimecmp/STCE/STIP groups (see CSR section); satp MODE/ASID/WARL, flush cause and Any* shape, RV64 SUM/MXR/TVM, medeleg 12/13/15; the predictor gap is the pre-existing `s_trap_cg` U x cause cross |
-| Hazard      | **100.00%** | 0 fail | predictor from the spec contract |
-| CLINT       | pending | pending | `clint_top` (TIMEBASE_DIV = 3): registers x direction x byte strobes, mtimecmp sentinel writes, MTimerIrq / MSoftIrq edges, mtime 32-bit wrap; RAL hw-reset / access / bit-bash through the APB frontdoor |
-| PLIC        | subscriber + predictor groups, target **100.00%** (phase 2) | 0 fail | register classes x read/write, per-source lines, claim/complete outcomes x context, gateway events, EIP routing |
-| TLB         | **100.00%** | 0 fail | 8-entry array + round-robin pointer, levels/ASID/G/selective flush/VAFault from the spec, permission rules from `vm_ref_pkg` |
-| PTW         | **100.00%** | 0 fail | Sv32/Sv39/48/57 walker; software-walk predictor on `vm_ref_pkg::pte_eval` |
-| Memory      | **100.00%** | 0 fail | sub-word loads/stores from the ISA; I/O window (uncached path) |
-| WriteBack   | **100.00%** | 0 fail | |
-| Execute     | 99.51% | 0 fail | SatpMode/Asid, TLBFlushAny*, `Flush_x_Any_cx`; gaps `CsrOperationE.system`, `funct3 x Branch` unchanged |
-| Decode      | 94.84% | 0 fail | FPUControlE 20/21, EcallE 1/2 (stimulus) |
-| FPU         | 91.17% | 0 fail | D33 fixed 2026-10-23 |
-| Fetch       | **100.00%** | 0 fail | StallBit/FlushBit now sampled (2026-10-23) |
-| UART        | (phase 2: not run yet) | — | `apb_grp` / `rx_grp` / `state_grp`, frontdoor RAL, byte-stream check; `Verification/Peripherals/Uart/` |
-| risc_top    | — | 0 fail | ISS lock-step: 10 seeds, traps + random interrupts |
-| Bus | not yet run | — | decoder + boot ROM + AXI to APB bridge; regions, holes, bursts, RV64 splits (see the Bus section) |
+Bins hit in the merged database of the full regression (three seeds, compliance programs, SoC programs). Every run also
+ends with 0 scoreboard mismatches and 0 assertion failures.
 
-Status as of 2026-10-23 (32-bit regression). RTL bugs found by the envs and
-fixed with owner approval on 2026-10-23:
+| Block | Bench | XLEN 32 | XLEN 64 |
+|---|---|---:|---:|
+| `axi_interconnect` | `bus_top` | 360/360 | 385/385 |
+| `c_expander` | `rvc_top` | 234/234 | 237/237 |
+| `clint` | `clint_top` | 127/127 | 127/127 |
+| `csr_file` | `csr_top` | 1034/1034 | 1070/1070 |
+| `decode_stage` | `decode_top` | 499/499 | 504/504 |
+| `execute_stage` | `execute_top` | 982/982 | 1141/1141 |
+| `fetch_stage` | `fetch_top` | 154/154 | 182/182 |
+| `hazard_unit` | `hazard_top` | 139/139 | 139/139 |
+| `memory_stage` | `mem_top` | 592/592 | 771/771 |
+| `plic` | `plic_top` | 138/138 | 138/138 |
+| `pmp` | `pmp_top` | 1820/1820 | 1820/1820 |
+| `ptw` | `ptw_top` | 71/71 | 229/229 |
+| `rcc` | `rcc_top` | 2/2 | 2/2 |
+| `risc_fpu` | `flp_top` | 1136/1136 | 1261/1261 |
+| `riscv_processor` | `risc_top`, `soc_top` | 187/187 | 187/187 |
+| `riscv_soc` | `soc_top` | 283/283 | 283/283 |
+| `tlb` | `tlb_top` | 194/194 | 250/250 |
+| `uart_16550` | `uart_top` | 206/206 | 206/206 |
+| `wb_stage` | `writeback_top` | 28/28 | 28/28 |
+
+RTL bugs found by the environments and fixed on 2026-10-23:
 
 - **D32** `risc_fpu.sv`: `done`/`Result` cleared the cycle after completion, so
   a cache freeze in the `done` cycle made the FPU re-accept and re-run the held
@@ -184,7 +190,7 @@ mismatches. Fixed by widening the parameter to `csr_index_t`.
 
 ### Bus (`bus_subscriber_pkg.sv`)
 
-- `Region_cg` {dram, rom, finisher, clint, plic, uart, io_gap, hole}, `Rw_cg`, `Size_cg` {1, 2, 4 B; 8 B only at RV64 by a `with` clause}, `Burst_cg` {single, INCR burst, FIXED burst}, `Len_cg` (beats 1, 2, 3-4, 5-8, 9-16, 17-64), `Resp_cg` {OKAY, SLVERR, DECERR}, `Reset_cg`
+- `Region_cg` {dram, rom, finisher, clint, plic, uart, io_gap, hole}, `Rw_cg`, `Size_cg` {1, 2, 4 B; 8 B only at RV64 by a `with` clause}, `Burst_cg` {single, INCR burst, FIXED burst, WRAP burst (ROM reads)}, `Len_cg` (beats 1, 2, 3-4, 5-8, 9-16, 17-64), `Resp_cg` {OKAY, SLVERR, DECERR}, `Reset_cg`
 - `Hole_cg`: the seven address ranges that no device claims: DECERR holes (below ROM, ROM to I/O window, after the I/O window, above DRAM) and SLVERR gaps inside the I/O window (finisher to CLINT, CLINT to PLIC, UART tail)
 - `Split_cg` {lower word only, upper word only (RV64), both words (RV64)}: the APB transfer pattern of a single-beat device access, taken from what the monitor saw on the device ports
 - `Dev_x_ByteOff_cx`: device x PADDR[1:0] (0..3) of a single-beat device read; the byte offset is forwarded because the UART selects byte registers by it
@@ -211,7 +217,7 @@ mismatches. Fixed by widening the parameter to `csr_index_t`.
 - `held_cg` {0, 1, >=2 cycles}: a finished result held by `hold` before it is taken (the unit test drives `hold` on ~30% of cycles)
 - Handshake (valid/busy/done) is covered by the SVA covers `c_busy_during_op`, `c_done_low_while_busy`, `c_valid_low_between_ops`: item-level sampling sees one finished op per item and cannot hit them
 - SVA (`fpu_sva.sv`): `a_fflags_hold` (Fflags stable while `hold`), `a_fflags_zero` (Fflags == 0 for FSGNJ*/FMV/FCLASS), each with a cover
-- The Python golden was removed; `flp_ref_pkg` is the single reference and `flp_ref_selftest` checks it against hand-computed vectors.
+- The Python golden was removed; `flp_ref_pkg` is the single reference and `flp_ref_selftest`, called by `flp_top` at time 0, checks it against hand-computed vectors.
 
 ### Fetch (`fetch_subscriber_pkg.sv`) — 100%
 - `rst_cg`: active{0}, idle{1}
@@ -225,8 +231,17 @@ mismatches. Fixed by widening the parameter to `csr_index_t`.
 
 ### UART (`uart_subscriber_pkg.sv`)
 
-Three covergroups, explicit bins, no `ignore_bins` except `Count_x_Pop_cx.empty_pop` (a pop at an empty FIFO cannot happen).
-- `apb_grp` (one sample per APB access cycle): `Reg_cg` x `Dir_cg` (all 8 byte registers, read and write; writes to LSR / MSR are ignored by the DUT); `Window_cg` x `Dir_cg` (offsets >= 8 read 0, writes ignored); `Strobe_cg` (none, each lane, full, several) because the byte-lane rule is the port contract; `Banked_cx` = `Dlab_cg` x `Bank_cg` {offset 0, 1} x `Dir_cg` (DLAB banking of RBR/THR/DLL and IER/DLM); `Iir_cg` {0x01, 0x02, 0x04, 0xC1, 0xC2, 0xC4} (ID priority and FCR FIFO-enable bits); `Lsr_cg` {0x60, 0x61}; `Msr_cg` {0xB0}; `RbrRead_cg` (empty, one, partly filled, full); `ThrByte_cg`, `ThrePend_cg` (THR written with THRE pending or not); `IerValue_cg` (all 16), `EtbeiEdge_cg` (the ETBEI 0 -> 1 re-arm rule); `FcrEnable_cg`.
+Four covergroups, explicit bins, no `ignore_bins` except `Count_x_Pop_cx.empty_pop` and `Fifo_x_Held_x_Pop_cx.empty_pop` (a pop at an empty FIFO cannot happen).
+- `apb_grp` (one sample per APB access cycle): `Reg_cg` x `Dir_cg` (all 8 byte registers, read and write; writes to LSR / MSR are ignored by the DUT); `Window_cg` x `Dir_cg` (offsets >= 8 read 0, writes ignored); `Strobe_cg` (none, each lane, full, several) because the byte-lane rule is the port contract; `Banked_cx` = `Dlab_cg` x `Bank_cg` {offset 0, 1} x `Dir_cg` (DLAB banking of RBR/THR/DLL and IER/DLM); `Iir_cg` {0x00, 0x01, 0x02, 0x04, 0x06, 0xC0, 0xC1, 0xC2, 0xC4, 0xC6} (ID priority and FCR FIFO-enable bits); `Lsr_cg` {0x60, 0x61}; `Msr_cg` (all 16 values of the status lines), `MsrCts_cg`, `MsrDsr_cg`, `MsrTeri_cg`, `MsrDcd_cg` (each change bit clear and set); `McrRsvd_cg` (written value of MCR 7:6), `Loop_cg`; `FcrClear_cg` x `FcrData_cg` (FIFO enable before and after, clear bit, FIFO empty or not); `RbrRead_cg` (empty, one, partly filled, full); `ThrByte_cg`, `ThrePend_cg` (THR written with THRE pending or not); `IerValue_cg` (all 16), `EtbeiEdge_cg` (the ETBEI 0 -> 1 re-arm rule); `FcrEnable_cg`.
 - `rx_grp` (one sample per RX byte offered): FIFO count {empty, one, mid, nearfull, full = byte dropped} x simultaneous RBR pop.
-- `state_grp` (every cycle): reset seen; `Irq_cg`; `Cause_cg` {none, THRE only, RX only, both}.
-The DUT state taps (RxCount, Dlab, ThrePending, Ier, FifoEn) come from `uart_top` and feed coverage only.
+- `path_grp` (one sample per received byte, from the line or looped back): FIFO enable, loopback, data held, simultaneous pop and clear.
+- `state_grp` (every cycle): reset seen; `Irq_cg`; `Cause_cg` {none, THRE only, RX only, both}; `Ms_cg` (modem status interrupt pending).
+The DUT state taps (RxCount, Dlab, ThrePending, Ier, FifoEn, Mcr, MsrDelta) come from `uart_top` and feed coverage only.
+
+### Core commit (`commit_coverage_pkg.sv`)
+
+Sampled by `commit_checker` from the reference model before each step, on `risc_top` and `soc_top`; both benches fill one set of bins.
+- `trap_cg`: mode x exception cause x target mode. Illegal: a trap from M to S, an ECALL cause of another mode, an instruction page fault in M.
+- `irq_cg`: each pending source x mode x delegation x outcome (`mie` clear, global enable clear, held in M, lost to a higher priority, taken), and for a taken interrupt mode x delegation x global enable of the target mode.
+- `time_cg`: step between two reads of `time` or `timeh` (0, 1 to 15, 16 or more) and a change of the upper half.
+- `Verification/Soc/tests/soc_trap_matrix.S` alone reaches every bin of `trap_cg` and `irq_cg`.

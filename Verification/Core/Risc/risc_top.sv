@@ -12,15 +12,16 @@ module risc_top
     bit clk;
 
 
-    risc_interface intf (clk);
+    clock_interface clk_intf (clk);
+    irq_interface irq_intf (clk);
     axi_interface #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) iaxi_intf (clk);
     axi_interface #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) daxi_intf (clk);
     axi_interface #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) core_bus (clk);
 
     logic [63:0] MTime;
     // Advances the machine timer each cycle after reset.
-    always_ff @(posedge clk or negedge intf.rst)
-        if(!intf.rst)
+    always_ff @(posedge clk or negedge clk_intf.rst)
+        if(!clk_intf.rst)
             MTime <= 64'h0000_0000_FFFF_FF00;
         else
             MTime <= MTime + 64'd1;
@@ -33,12 +34,12 @@ module risc_top
         .PMA_MAP(BENCH_MAP), .RESET_VECTOR(BENCH_RESET_VECTOR)) 
     DUT 
     (
-        .clk(intf.clk),
-        .rst(intf.rst),
-        .ExternalInterrupt(intf.ExternalInterrupt),
-        .TimerInterrupt(intf.TimerInterrupt),
-        .SoftwareInterrupt(intf.SoftwareInterrupt),
-        .SExternalInterrupt(intf.SExternalInterrupt),
+        .clk(clk),
+        .rst(clk_intf.rst),
+        .ExternalInterrupt(irq_intf.Lines[2]),
+        .TimerInterrupt(irq_intf.Lines[1]),
+        .SoftwareInterrupt(irq_intf.Lines[0]),
+        .SExternalInterrupt(irq_intf.Lines[3]),
         .MTime(MTime),
         .MAWAddr(core_bus.MAWAddr),
         .MAWLen(core_bus.MAWLen),
@@ -102,8 +103,8 @@ module risc_top
 
     risc_data_memory #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) DataMem
     (
-        .clk(intf.clk),
-        .rst(intf.rst),
+        .clk(clk),
+        .rst(clk_intf.rst),
         .MAWAddr(ram_bus.MAWAddr),
         .MAWLen(ram_bus.MAWLen),
         .MAWSize(ram_bus.MAWSize),
@@ -185,8 +186,8 @@ module risc_top
     // Copies the reset into the AXI interfaces.
     always_comb
     begin
-        iaxi_intf.rst = intf.rst;
-        daxi_intf.rst = intf.rst;
+        iaxi_intf.rst = clk_intf.rst;
+        daxi_intf.rst = clk_intf.rst;
     end
 
     bind DUT.Fetch fetch_wr Fetch_bind
@@ -335,30 +336,99 @@ module risc_top
     bind cache cache_sva #(.DATA_WIDTH(DATA_WIDTH), .ADDR_WIDTH(ADDR_WIDTH), .TOTAL_LINES(TOTAL_LINES), .WAY(WAY), .LINE_WORDS(LINE_WORDS)) CacheSva (.*);
 
     // The CSR commit flag must match an advancing M-stage instruction.
-    a_csr_commit: assert property (@(posedge clk) disable iff ($sampled(intf.rst) !== 1'b1)
+    a_csr_commit: assert property (@(posedge clk) disable iff ($sampled(clk_intf.rst) !== 1'b1)
         DUT.Execute.CSR.Commit == (DUT.ExMemM.ValidM && !DUT.StallM))
         else uvm_report_error("SVA_COMMIT", "CSR commit differs from the advancing M instruction");
+    // Covers a CSR commit of the advancing M instruction.
+    a_csr_commit_cover: cover property (@(posedge clk) disable iff ($sampled(clk_intf.rst) !== 1'b1)
+        DUT.Execute.CSR.Commit && DUT.ExMemM.ValidM && !DUT.StallM);
 
     // A FENCE.I start must squash the younger instructions in decode and execute.
-    a_fence_issue: assert property (@(posedge clk) disable iff ($sampled(intf.rst) !== 1'b1)
+    a_fence_issue: assert property (@(posedge clk) disable iff ($sampled(clk_intf.rst) !== 1'b1)
         DUT.FenceIStartE |=> DUT.ExMemM.FenceIM && !DUT.IfIdD.ValidD && !DUT.IdExE.ValidE)
         else uvm_report_error("SVA_FENCE_I", "FENCE.I did not squash younger instructions on issue");
+    // Covers a FENCE.I that starts and reaches M.
+    a_fence_issue_cover: cover property (@(posedge clk) disable iff ($sampled(clk_intf.rst) !== 1'b1)
+        DUT.FenceIStartE ##1 DUT.ExMemM.FenceIM);
     // While FENCE.I cache maintenance is busy, the pipeline must not advance or fetch.
-    a_fence_wait: assert property (@(posedge clk) disable iff ($sampled(intf.rst) !== 1'b1)
+    a_fence_wait: assert property (@(posedge clk) disable iff ($sampled(clk_intf.rst) !== 1'b1)
         DUT.FenceIBusyM |-> DUT.StallW && !DUT.IdExE.ValidE && !DUT.Fetch.ICache.CPUReadEn)
         else uvm_report_error("SVA_FENCE_I", "Pipeline advanced or fetched during cache maintenance");
+    // Covers a pipeline stalled by FENCE.I maintenance.
+    a_fence_wait_cover: cover property (@(posedge clk) disable iff ($sampled(clk_intf.rst) !== 1'b1)
+        DUT.FenceIBusyM && DUT.StallW);
     // The I-cache invalidation must follow the D-cache write-back.
-    a_fence_invalidate: assert property (@(posedge clk) disable iff ($sampled(intf.rst) !== 1'b1)
+    a_fence_invalidate: assert property (@(posedge clk) disable iff ($sampled(clk_intf.rst) !== 1'b1)
         DUT.CPUInvalidateAll |-> DUT.Memory.CPUFlushDone && DUT.FenceIBusyM)
         else uvm_report_error("SVA_FENCE_I", "I-cache invalidated before D-cache write-back completed");
+    // Covers an I-cache invalidation after the D-cache write-back.
+    a_fence_invalidate_cover: cover property (@(posedge clk) disable iff ($sampled(clk_intf.rst) !== 1'b1)
+        DUT.CPUInvalidateAll && DUT.Memory.CPUFlushDone);
     // After FENCE.I completes, fetch restarts at PC+4.
-    a_fence_restart: assert property (@(posedge clk) disable iff ($sampled(intf.rst) !== 1'b1)
+    a_fence_restart: assert property (@(posedge clk) disable iff ($sampled(clk_intf.rst) !== 1'b1)
         DUT.FenceIRestartM |-> DUT.ExMemM.FenceIM && DUT.CPUInvalidateDone && !DUT.StallW ##1
         DUT.PCF == $past(DUT.ExMemM.PCPlus4M) && DUT.MemWbW.ValidW && !DUT.ExMemM.ValidM)
         else uvm_report_error("SVA_FENCE_I", "FENCE.I did not complete and restart fetch at PC+4");
     // Cover: FENCE.I restart reaches the next fetch PC.
-    a_fence_restart_cover: cover property (@(posedge clk) disable iff ($sampled(intf.rst) !== 1'b1)
+    a_fence_restart_cover: cover property (@(posedge clk) disable iff ($sampled(clk_intf.rst) !== 1'b1)
         DUT.FenceIRestartM ##1 DUT.PCF == $past(DUT.ExMemM.PCPlus4M));
+
+    localparam logic [31:0] RESET_REQUEST = 32'h5E5E_7E57;
+    localparam int          RESET_LIMIT   = 40;
+    int                     ResetPulses;
+
+    // Pulses reset a random time after a program stores the request word, up to the pulse limit.
+    always @(posedge clk)
+        if((ResetPulses < RESET_LIMIT) && (clk_intf.rst === 1'b1) && DUT.Memory.CacheWriteEnM &&
+           DUT.Memory.CacheHitC && (DUT.Memory.StoreDataM[31:0] == RESET_REQUEST))
+        begin
+            ResetPulses++;
+            repeat($urandom_range(1, 3000)) @(posedge clk);
+            clk_intf.initialize();
+        end
+
+    localparam logic [31:0] IRQ_REQUEST = 32'h5E5E_1299;
+
+    // Tells the test that the program asks for interrupt pulses.
+    always @(posedge clk)
+        if((clk_intf.rst === 1'b1) && DUT.Memory.CacheWriteEnM && DUT.Memory.CacheHitC &&
+           (DUT.Memory.StoreDataM[31:0] == IRQ_REQUEST))
+            uvm_event_pool::get_global("IRQ_REQUEST").trigger();
+
+    // Covers a dropped page fault of a wrong-path instruction fetch.
+    c_fetch_walk_page_fault: cover property (@(posedge clk) disable iff ($sampled(clk_intf.rst) !== 1'b1)
+        DUT.FaultI && DUT.FaultClearI && !DUT.FaultAccI);
+    // Covers a dropped access fault of a wrong-path instruction fetch.
+    c_fetch_walk_access_fault: cover property (@(posedge clk) disable iff ($sampled(clk_intf.rst) !== 1'b1)
+        DUT.FaultAccI && DUT.FaultClearI);
+    // Covers an interrupt taken at the second fetch of a straddling instruction.
+    c_irq_second_half: cover property (@(posedge clk) disable iff ($sampled(clk_intf.rst) !== 1'b1)
+        DUT.TrapTakenM && DUT.Execute.IrqPendingM && DUT.Fetch.HiFetchF);
+    // Covers an interrupt taken while the second half has a fetch fault.
+    c_irq_second_half_fault: cover property (@(posedge clk) disable iff ($sampled(clk_intf.rst) !== 1'b1)
+        DUT.TrapTakenM && DUT.Execute.IrqPendingM && DUT.Fetch.HiFetchF && DUT.Fetch.FetchExcF);
+
+    // Reset drops every pending register write and the reservation.
+    a_reset_drops: assert property (@(posedge clk)
+        ($sampled(clk_intf.rst) === 1'b0) |-> !DUT.ExMemM.ValidM && !DUT.MemWbW.ValidW &&
+        !DUT.MemWbW.RegWriteW && !DUT.MemWbW.FPURegWriteW && !DUT.Memory.ResValid)
+        else uvm_report_error("SVA_RESET", "state survived reset");
+    // Covers a cycle in reset.
+    a_reset_drops_cover: cover property (@(posedge clk) $sampled(clk_intf.rst) === 1'b0);
+    // Covers a reset during a D-cache refill.
+    c_reset_refill: cover property (@(posedge clk) $fell(clk_intf.rst) && $past(DUT.Memory.DCache.state == AXI_RD_DATA));
+    // Covers a reset during a D-cache write-back.
+    c_reset_writeback: cover property (@(posedge clk) $fell(clk_intf.rst) && $past(DUT.Memory.DCache.state == AXI_WR_DATA));
+    // Covers a reset during a page-table walk.
+    c_reset_walk: cover property (@(posedge clk) $fell(clk_intf.rst) && $past(DUT.Memory.PTWBusy));
+    // Covers a reset during a FENCE.I.
+    c_reset_fencei: cover property (@(posedge clk) $fell(clk_intf.rst) && $past(DUT.FenceIBusyM));
+    // Covers a reset during a running FPU operation.
+    c_reset_fpu: cover property (@(posedge clk) $fell(clk_intf.rst) && $past(DUT.Execute.FPUBusyE));
+    // Covers a reset in S mode.
+    c_reset_s_mode: cover property (@(posedge clk) $fell(clk_intf.rst) && $past(DUT.Execute.CSR.PrivMode == 2'b01));
+    // Covers a reset in U mode.
+    c_reset_u_mode: cover property (@(posedge clk) $fell(clk_intf.rst) && $past(DUT.Execute.CSR.PrivMode == 2'b00));
 
     // Generates the clock.
     initial 
@@ -391,7 +461,8 @@ module risc_top
     // Publishes the interfaces in the configuration database and starts the test.
     initial
     begin
-        uvm_config_db #(virtual risc_interface)::set(null,"","INTF",intf);
+        uvm_config_db #(virtual clock_interface)::set(null,"","CLK_INTF",clk_intf);
+        uvm_config_db #(virtual irq_interface)::set(null,"","IRQ_INTF",irq_intf);
         uvm_config_db #(virtual axi_interface #(FINAL_DATA_WIDTH, FINAL_ADDR_WIDTH,
             CACHE_AXI_SIZE))::set(null,"","AXI_INTF",daxi_intf);
         uvm_config_db #(virtual axi_interface #(FINAL_DATA_WIDTH, FINAL_ADDR_WIDTH,

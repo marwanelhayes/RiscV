@@ -10,7 +10,7 @@ package decode_reg_checker_pkg;
     class decode_reg_checker extends uvm_component;
         `uvm_component_utils(decode_reg_checker)
 
-        decode_reg_block          reg_block;
+        decode_reg_block          decode_regs;
         virtual decode_interface  vif;
 
         int cont_success, cont_fail;
@@ -23,8 +23,8 @@ package decode_reg_checker_pkg;
         // Fetches the register block and the interface from the config database.
         virtual function void build_phase(uvm_phase phase);
             super.build_phase(phase);
-            if(!uvm_config_db #(decode_reg_block)::get(this,"","REG_BLOCK",reg_block))
-                `uvm_fatal(get_type_name(), "reg_checker couldn't receive reg_block")
+            if(!uvm_config_db #(decode_reg_block)::get(this,"","REG_BLOCK",decode_regs))
+                `uvm_fatal(get_type_name(), "reg_checker couldn't receive decode_regs")
             if(!uvm_config_db #(virtual decode_interface)::get(this,"","INTF",vif))
                 `uvm_fatal(get_type_name(), "reg_checker couldn't receive interface")
         endfunction
@@ -60,14 +60,14 @@ package decode_reg_checker_pkg;
                 @(negedge vif.clk);
                 if(vif.rst) begin
                     if(vif.RegWriteW) begin
-                        compare_reg(reg_block.gpr_rf.regs[int'(vif.RdW)], "GPR", ok);
+                        compare_reg(decode_regs.gpr_rf.regs[int'(vif.RdW)], "GPR", ok);
                         if(ok)
                             cont_success++;
                         else
                             cont_fail++;
                     end
                     if(vif.FPURegWriteW) begin
-                        compare_reg(reg_block.fpr_rf.regs[int'(vif.RdFW)], "FPR", ok);
+                        compare_reg(decode_regs.fpr_rf.regs[int'(vif.RdFW)], "FPR", ok);
                         if(ok)
                             cont_success++;
                         else
@@ -82,13 +82,13 @@ package decode_reg_checker_pkg;
             bit ok;
             int fin_fail = 0;
             repeat(3) @(posedge vif.clk);
-            foreach(reg_block.gpr_rf.regs[i]) begin
-                compare_reg(reg_block.gpr_rf.regs[i], "GPR", ok);
+            foreach(decode_regs.gpr_rf.regs[i]) begin
+                compare_reg(decode_regs.gpr_rf.regs[i], "GPR", ok);
                 if(!ok)
                     fin_fail++;
             end
-            foreach(reg_block.fpr_rf.regs[i]) begin
-                compare_reg(reg_block.fpr_rf.regs[i], "FPR", ok);
+            foreach(decode_regs.fpr_rf.regs[i]) begin
+                compare_reg(decode_regs.fpr_rf.regs[i], "FPR", ok);
                 if(!ok)
                     fin_fail++;
             end

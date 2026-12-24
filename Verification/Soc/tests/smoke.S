@@ -1,6 +1,7 @@
 # Smoke test of the SoC flow (build_tests.py --soc, soc_top, finisher end): the boot ROM
 # ran (a0 = mhartid = 0, a1 = 0, t0 = 0x8000_0000, zero-extended on RV64) and _start is the
-# first instruction in DRAM; one DRAM store/load round trip; then the finisher pass write.
+# first instruction in DRAM; one DRAM store/load round trip; then the finisher pass write with
+# a nonzero upper half, which the finisher ignores for a pass.
 #include "soc_test.h"
 
     .section .text.init
@@ -15,7 +16,10 @@ _start:
     sw   t3, 0(t2)
     lw   t4, 0(t2)
     bne  t3, t4, fail
-    SOC_PASS
+    li   t6, FINISHER_BASE
+    li   t5, 0xABCD0000 | FINISHER_PASS
+    sw   t5, 0(t6)
+1:  j 1b
 fail:
     SOC_FAIL(1)
 

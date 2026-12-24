@@ -1,7 +1,8 @@
 // Used by sim_fetch.do as the simulation top.
 module fetch_top
 #(
-    parameter string PROGRAM_DIR = ""
+    parameter string PROGRAM_DIR = "",
+    parameter int    WAY         = shared_pkg::CACHE_WAY
 );
 
     import uvm_pkg::*;
@@ -39,14 +40,49 @@ module fetch_top
     end
     axi_interface #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) axi_intf (clk);
 
+    localparam pma_map_t FETCH_MAP = '{MemBase: BENCH_MAP.MemBase, MemLog2: BENCH_MAP.MemLog2,
+                                       RomBase: BENCH_MAP.RomBase, RomLog2: BENCH_MAP.RomLog2,
+                                       IoBase:  fetch_code_pkg::IO_BASE, IoLimit: fetch_code_pkg::IO_LIMIT};
+
+    axi_resp_t InstrRResp;
+    logic BurstErr;
+    logic [FINAL_ADDR_WIDTH-1:0] BeatAddr;
+    // Latches the error control at each read request, because fetch can advance before the last beat, and tracks the beat address.
+    always_ff @(posedge clk or negedge intf.rst)
+    begin
+        if (!intf.rst)
+        begin
+            BurstErr <= 1'b0;
+            BeatAddr <= '0;
+        end
+        else if (axi_intf.MARValid && axi_intf.MARReady)
+        begin
+            BurstErr <= intf.RespErr;
+            BeatAddr <= axi_intf.MARAddr;
+        end
+        else if (axi_intf.MRRValid && axi_intf.MRReady)
+        begin
+            BeatAddr <= BeatAddr + FINAL_ADDR_WIDTH'(FINAL_DATA_WIDTH/8);
+        end
+    end
+
+    // Replaces the ROM read response of the beats in the error range with SLVERR.
+    always_comb
+    begin
+        axi_intf.MRRResp = InstrRResp;
+        if (BurstErr && (BeatAddr <= intf.ErrHi) && (BeatAddr + FINAL_ADDR_WIDTH'(FINAL_DATA_WIDTH/8 - 1) >= intf.ErrLo))
+        begin
+            axi_intf.MRRResp = AXI_SLVERR;
+        end
+    end
 
     fetch_stage #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(FINAL_ADDR_WIDTH),
     .CACHE_TOTAL_LINES(CACHE_TOTAL_LINES),
-    .CACHE_WAY(CACHE_WAY),
+    .CACHE_WAY(WAY),
     .CACHE_LINE_WORDS(CACHE_LINE_WORDS),
     .CACHE_READ_ONLY(ICACHE_READ_ONLY),
     .CACHE_AXI_SIZE(CACHE_AXI_SIZE),
-    .PMA_MAP(BENCH_MAP),
+    .PMA_MAP(FETCH_MAP),
     .INSTR_W(INSTR_WIDTH),
     .TLB_COUNT(TLB_ENTRIES),
     .PMP_COUNT(PMP_ENTRIES),
@@ -86,8 +122,8 @@ module fetch_top
         .StallD(intf.StallD),
         .FlushD(intf.FlushD),
         .FenceIM(intf.FenceIM),
-        .CPUInvalidateAll(1'b0),
-        .CPUInvalidateDone(),
+        .CPUInvalidateAll(intf.InvalidateAll),
+        .CPUInvalidateDone(intf.InvalidateDone),
         .IfIdD(IfIdD),
         .PCPlus4F(intf.PCPlus4F),
         .FetchVAddrF(intf.FetchVAddrF),
@@ -121,36 +157,123 @@ module fetch_top
 
     bit program_dir_set = tb_base_pkg::set_program_dir(PROGRAM_DIR);
 
+    axi_interface #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) wr_intf (clk);
+
+    // Idles the master signals of the second instruction memory until the directed sequence drives them.
+    initial
+    begin
+        wr_intf.MAWValid = 1'b0;
+        wr_intf.MWValid  = 1'b0;
+        wr_intf.MBReady  = 1'b0;
+        wr_intf.MARValid = 1'b0;
+        wr_intf.MRReady  = 1'b0;
+    end
+
+    risc_instruction_memory #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(FINAL_ADDR_WIDTH),
+                              .AXI_SIZE(CACHE_AXI_SIZE), .INSTR_W(INSTR_WIDTH), .INIT_FILE({PROGRAM_DIR, "/binary1.txt"})) WrMem
+    (
+        .clk(intf.clk),
+        .rst(intf.rst),
+        .MAWAddr(wr_intf.MAWAddr),
+        .MAWLen(wr_intf.MAWLen),
+        .MAWSize(wr_intf.MAWSize),
+        .MAWBurst(wr_intf.MAWBurst),
+        .MAWValid(wr_intf.MAWValid),
+        .MAWReady(wr_intf.MAWReady),
+        .MWData(wr_intf.MWData),
+        .MWStrb(wr_intf.MWStrb),
+        .MWLast(wr_intf.MWLast),
+        .MWValid(wr_intf.MWValid),
+        .MWReady(wr_intf.MWReady),
+        .MBReady(wr_intf.MBReady),
+        .MBResp(wr_intf.MBResp),
+        .MBValid(wr_intf.MBValid),
+        .MARAddr(wr_intf.MARAddr),
+        .MARLen(wr_intf.MARLen),
+        .MARSize(wr_intf.MARSize),
+        .MARBurst(wr_intf.MARBurst),
+        .MARValid(wr_intf.MARValid),
+        .MARReady(wr_intf.MARReady),
+        .MRReady(wr_intf.MRReady),
+        .MRRData(wr_intf.MRRData),
+        .MRRResp(wr_intf.MRRResp),
+        .MRRLast(wr_intf.MRRLast),
+        .MRRValid(wr_intf.MRRValid)
+    );
+
+    // Tells the directed sequence the way count of the I-cache.
+    initial intf.CacheWays = WAY;
+
+    // Stops the run when one I-cache way is larger than a page, which a virtually indexed cache does not allow.
+    initial
+    begin
+        if ((CACHE_TOTAL_LINES / WAY) * fetch_code_pkg::LINE_BYTES > 4096)
+            $fatal(1, "I-cache way is larger than 4096 bytes");
+        `uvm_info("DIRECTED", "DIRECTED fetch_vipt_geometry", UVM_LOW)
+    end
+
+    axi_interface #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) rom_bus (clk);
+
+    axi_random_stall #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) RomStalls
+    (
+        .clk(clk),
+        .m_MAWAddr(axi_intf.MAWAddr), .s_MAWAddr(rom_bus.MAWAddr),
+        .m_MAWLen(axi_intf.MAWLen), .s_MAWLen(rom_bus.MAWLen),
+        .m_MAWSize(axi_intf.MAWSize), .s_MAWSize(rom_bus.MAWSize),
+        .m_MAWBurst(axi_intf.MAWBurst), .s_MAWBurst(rom_bus.MAWBurst),
+        .m_MAWValid(axi_intf.MAWValid), .s_MAWValid(rom_bus.MAWValid),
+        .m_MAWReady(axi_intf.MAWReady), .s_MAWReady(rom_bus.MAWReady),
+        .m_MWData(axi_intf.MWData), .s_MWData(rom_bus.MWData),
+        .m_MWStrb(axi_intf.MWStrb), .s_MWStrb(rom_bus.MWStrb),
+        .m_MWLast(axi_intf.MWLast), .s_MWLast(rom_bus.MWLast),
+        .m_MWValid(axi_intf.MWValid), .s_MWValid(rom_bus.MWValid),
+        .m_MWReady(axi_intf.MWReady), .s_MWReady(rom_bus.MWReady),
+        .m_MBReady(axi_intf.MBReady), .s_MBReady(rom_bus.MBReady),
+        .m_MBResp(axi_intf.MBResp), .s_MBResp(rom_bus.MBResp),
+        .m_MBValid(axi_intf.MBValid), .s_MBValid(rom_bus.MBValid),
+        .m_MARAddr(axi_intf.MARAddr), .s_MARAddr(rom_bus.MARAddr),
+        .m_MARLen(axi_intf.MARLen), .s_MARLen(rom_bus.MARLen),
+        .m_MARSize(axi_intf.MARSize), .s_MARSize(rom_bus.MARSize),
+        .m_MARBurst(axi_intf.MARBurst), .s_MARBurst(rom_bus.MARBurst),
+        .m_MARValid(axi_intf.MARValid), .s_MARValid(rom_bus.MARValid),
+        .m_MARReady(axi_intf.MARReady), .s_MARReady(rom_bus.MARReady),
+        .m_MRReady(axi_intf.MRReady), .s_MRReady(rom_bus.MRReady),
+        .m_MRRData(axi_intf.MRRData), .s_MRRData(rom_bus.MRRData),
+        .m_MRRResp(InstrRResp), .s_MRRResp(rom_bus.MRRResp),
+        .m_MRRLast(axi_intf.MRRLast), .s_MRRLast(rom_bus.MRRLast),
+        .m_MRRValid(axi_intf.MRRValid), .s_MRRValid(rom_bus.MRRValid)
+    );
+
     risc_instruction_memory #(.DATA_WIDTH(FINAL_DATA_WIDTH), .ADDR_WIDTH(FINAL_ADDR_WIDTH),
                               .AXI_SIZE(CACHE_AXI_SIZE), .INSTR_W(INSTR_WIDTH), .INIT_FILE({PROGRAM_DIR, "/binary1.txt"})) InstrMem
     (
         .clk(intf.clk),
         .rst(intf.rst),
-        .MAWAddr(axi_intf.MAWAddr),
-        .MAWLen(axi_intf.MAWLen),
-        .MAWSize(axi_intf.MAWSize),
-        .MAWBurst(axi_intf.MAWBurst),
-        .MAWValid(axi_intf.MAWValid),
-        .MAWReady(axi_intf.MAWReady),
-        .MWData(axi_intf.MWData),
-        .MWStrb(axi_intf.MWStrb),
-        .MWLast(axi_intf.MWLast),
-        .MWValid(axi_intf.MWValid),
-        .MWReady(axi_intf.MWReady),
-        .MBReady(axi_intf.MBReady),
-        .MBResp(axi_intf.MBResp),
-        .MBValid(axi_intf.MBValid),
-        .MARAddr(axi_intf.MARAddr),
-        .MARLen(axi_intf.MARLen),
-        .MARSize(axi_intf.MARSize),
-        .MARBurst(axi_intf.MARBurst),
-        .MARValid(axi_intf.MARValid),
-        .MARReady(axi_intf.MARReady),
-        .MRReady(axi_intf.MRReady),
-        .MRRData(axi_intf.MRRData),
-        .MRRResp(axi_intf.MRRResp),
-        .MRRLast(axi_intf.MRRLast),
-        .MRRValid(axi_intf.MRRValid)
+        .MAWAddr(rom_bus.MAWAddr),
+        .MAWLen(rom_bus.MAWLen),
+        .MAWSize(rom_bus.MAWSize),
+        .MAWBurst(rom_bus.MAWBurst),
+        .MAWValid(rom_bus.MAWValid),
+        .MAWReady(rom_bus.MAWReady),
+        .MWData(rom_bus.MWData),
+        .MWStrb(rom_bus.MWStrb),
+        .MWLast(rom_bus.MWLast),
+        .MWValid(rom_bus.MWValid),
+        .MWReady(rom_bus.MWReady),
+        .MBReady(rom_bus.MBReady),
+        .MBResp(rom_bus.MBResp),
+        .MBValid(rom_bus.MBValid),
+        .MARAddr(rom_bus.MARAddr),
+        .MARLen(rom_bus.MARLen),
+        .MARSize(rom_bus.MARSize),
+        .MARBurst(rom_bus.MARBurst),
+        .MARValid(rom_bus.MARValid),
+        .MARReady(rom_bus.MARReady),
+        .MRReady(rom_bus.MRReady),
+        .MRRData(rom_bus.MRRData),
+        .MRRResp(rom_bus.MRRResp),
+        .MRRLast(rom_bus.MRRLast),
+        .MRRValid(rom_bus.MRRValid)
     );
 
     bind DUT AXI_Assertions #(FINAL_DATA_WIDTH,FINAL_ADDR_WIDTH,CACHE_AXI_SIZE) axi_protocol_assertions(
@@ -204,8 +327,9 @@ module fetch_top
     always_comb
     begin
         axi_intf.rst = intf.rst;
+        rom_bus.rst = intf.rst;
         intf.StallD = intf.StallBit | (!intf.CacheHitF) | intf.ITLBMissF;
-        intf.FlushD = intf.FlushBit & (!intf.StallD);
+        intf.FlushD = intf.FlushBit & ((!intf.StallD) | intf.FlushUnderStall);
         intf.TLBFlush = intf.TLBFlushBit & intf.CacheHitF;
         intf.TLBFlushAnyVA = intf.TLBFlushAnyVABit;
         intf.TLBFlushAnyAsid = intf.TLBFlushAnyAsidBit;
@@ -219,7 +343,6 @@ module fetch_top
     // Derives the ITLB hit level and class for the current fetch address from the ITLB contents.
     always_comb
     begin
-        intf.FenceIM     = 1'b0;
         intf.CacheHitRawF = DUT.CacheHitRawF;
         intf.ParcelF     = DUT.ParcelF;
         intf.ITLBHit     = DUT.ITLBHit;
@@ -283,7 +406,7 @@ module fetch_top
                     WalkWait <= $urandom_range(1, 4);
                 else if (WalkWait > 1)
                     WalkWait <= WalkWait - 1;
-                else if ($urandom_range(0, 9) < 8)
+                else if (intf.WalkForce || $urandom_range(0, 9) < 8)
                 begin
                     WalkWait <= 0;
                     intf.RefillI <= 1'b1;
@@ -301,6 +424,12 @@ module fetch_top
                         intf.RefillFlags <= {1'($urandom_range(0, 3) == 0), (6'($urandom) & 6'b110111) | 6'b010100 | ((intf.PrivMode == UserMode) ? 6'b001000 : 6'b0)};
                     else
                         intf.RefillFlags <= 7'($urandom);
+                    if (intf.WalkForce)
+                    begin
+                        intf.RefillLevel <= '0;
+                        intf.RefillPPN <= intf.WalkPPN;
+                        intf.RefillFlags <= intf.WalkFlags;
+                    end
                 end
                 else
                 begin
@@ -322,24 +451,15 @@ module fetch_top
         end
     end
 
-    // Publishes the interfaces to the UVM config database and starts the test named by +UVM_TESTNAME.
+    // Publishes the interfaces to the UVM config database and starts fetch_test.
     initial
     begin
-        string test_name;
-        uvm_cmdline_processor clp;
-
-        test_name = "fetch_test";
-        clp = uvm_cmdline_processor::get_inst();
-        if (clp.get_arg_value("+UVM_TESTNAME=", test_name))
-        begin
-            if (test_name != "fetch_test")
-                test_name = "fetch_test";
-        end
-
         uvm_config_db #(virtual fetch_interface)::set(null,"","INTF",intf);
         uvm_config_db #(virtual axi_interface #(FINAL_DATA_WIDTH, FINAL_ADDR_WIDTH,
             CACHE_AXI_SIZE))::set(null,"uvm_test_top.env.predictor","I_AXI",axi_intf);
-        run_test(test_name);
+        uvm_config_db #(virtual axi_interface #(FINAL_DATA_WIDTH, FINAL_ADDR_WIDTH,
+            CACHE_AXI_SIZE))::set(null,"","W_AXI",wr_intf);
+        run_test("fetch_test");
     end
 
 endmodule

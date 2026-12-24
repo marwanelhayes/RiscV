@@ -37,16 +37,31 @@ package uart_subscriber_pkg;
                 bins none = {8'h01};
                 bins thre = {8'h02};
                 bins rx = {8'h04};
+                bins line_status = {8'h06};
                 bins fifo_none = {8'hC1};
                 bins fifo_thre = {8'hC2};
                 bins fifo_rx = {8'hC4};
+                bins fifo_line_status = {8'hC6};
+                bins modem = {8'h00};
+                bins fifo_modem = {8'hC0};
             }
             Lsr_cg: coverpoint sub_item.PRData[15:8] iff(sub_item.rst && !sub_item.PWrite && sub_item.PAddr[7:0] == 8'd5)
             {
                 bins dr_clear = {8'h60};
                 bins dr_set = {8'h61};
+                bins overrun_empty = {8'h62};
+                bins overrun_data = {8'h63};
             }
-            Msr_cg: coverpoint sub_item.PRData[23:16] iff(sub_item.rst && !sub_item.PWrite && sub_item.PAddr[7:0] == 8'd6) { bins cts_dsr_dcd = {8'hB0}; }
+            Msr_cg: coverpoint sub_item.PRData[23:20] iff(sub_item.rst && !sub_item.PWrite && sub_item.PAddr[7:0] == 8'd6) { bins lines[] = {[0:15]}; }
+            MsrCts_cg: coverpoint sub_item.PRData[16] iff(sub_item.rst && !sub_item.PWrite && sub_item.PAddr[7:0] == 8'd6) { bins same = {0}; bins changed = {1}; }
+            MsrDsr_cg: coverpoint sub_item.PRData[17] iff(sub_item.rst && !sub_item.PWrite && sub_item.PAddr[7:0] == 8'd6) { bins same = {0}; bins changed = {1}; }
+            MsrTeri_cg: coverpoint sub_item.PRData[18] iff(sub_item.rst && !sub_item.PWrite && sub_item.PAddr[7:0] == 8'd6) { bins same = {0}; bins changed = {1}; }
+            MsrDcd_cg: coverpoint sub_item.PRData[19] iff(sub_item.rst && !sub_item.PWrite && sub_item.PAddr[7:0] == 8'd6) { bins same = {0}; bins changed = {1}; }
+            McrRsvd_cg: coverpoint sub_item.PWData[7:6] iff(sub_item.rst && sub_item.PWrite && sub_item.PAddr[7:0] == 8'd4 && sub_item.PStrb[0]) { bins zero = {0}; bins ones[] = {[1:3]}; }
+            Loop_cg: coverpoint sub_item.PWData[4] iff(sub_item.rst && sub_item.PWrite && sub_item.PAddr[7:0] == 8'd4 && sub_item.PStrb[0]) { bins off = {0}; bins on = {1}; }
+            FcrClear_cg: coverpoint {sub_item.FifoEn, sub_item.PWData[16], sub_item.PWData[17]} iff(sub_item.rst && sub_item.PWrite && sub_item.PAddr[7:0] == 8'd2 && sub_item.PStrb[2]) { bins v[] = {[0:7]}; }
+            FcrData_cg: coverpoint (sub_item.RxCount != 0) iff(sub_item.rst && sub_item.PWrite && sub_item.PAddr[7:0] == 8'd2 && sub_item.PStrb[2]) { bins empty = {0}; bins held = {1}; }
+            FcrClear_x_Data_cx: cross FcrClear_cg, FcrData_cg;
             RbrRead_cg: coverpoint int'(sub_item.RxCount) iff(sub_item.rst && !sub_item.PWrite && sub_item.PAddr[7:0] == 8'd0 && !sub_item.Dlab)
             {
                 bins empty = {0};
@@ -91,7 +106,21 @@ package uart_subscriber_pkg;
             }
         endgroup:rx_grp
 
-        covergroup state_grp with function sample (bit rst, bit irq, bit rx_int, bit thre_int);
+        covergroup path_grp with function sample (bit fifo, bit loop, bit held, bit pop, bit clear);
+            Fifo_cg: coverpoint fifo { bins off = {0}; bins on = {1}; }
+            Loop_cg: coverpoint loop { bins line = {0}; bins loopback = {1}; }
+            Held_cg: coverpoint held { bins empty = {0}; bins held = {1}; }
+            Pop_cg: coverpoint pop { bins no = {0}; bins yes = {1}; }
+            Clear_cg: coverpoint clear { bins no = {0}; bins yes = {1}; }
+            Fifo_x_Loop_x_Held_cx: cross Fifo_cg, Loop_cg, Held_cg;
+            Fifo_x_Held_x_Pop_cx: cross Fifo_cg, Held_cg, Pop_cg
+            {
+                ignore_bins empty_pop = binsof(Held_cg.empty) && binsof(Pop_cg.yes);
+            }
+        endgroup:path_grp
+
+        covergroup state_grp with function sample (bit rst, bit irq, bit rx_int, bit thre_int, bit ms_int);
+            Ms_cg: coverpoint ms_int iff(rst) { bins none = {0}; bins pending = {1}; }
             Reset_cg: coverpoint rst { bins asserted = {0}; bins released = {1}; }
             Irq_cg: coverpoint irq iff(rst) { bins low = {0}; bins high = {1}; }
             Cause_cg: coverpoint {rx_int, thre_int} iff(rst)
@@ -108,24 +137,30 @@ package uart_subscriber_pkg;
             super.new(name, parent);
             apb_grp = new();
             rx_grp = new();
+            path_grp = new();
             state_grp = new();
         endfunction:new
 
         // Classifies each UART item and samples the APB and RX coverage groups.
         virtual function void write (uart_item t);
-            bit access, pop, rx_int, thre_int;
+            bit access, pop, rx_int, thre_int, ms_int, loop, thr_write, clear;
             sub_item = t;
             access = t.PSel && t.PEnable;
             rx_int = t.Ier[0] && (t.RxCount != 0);
             thre_int = t.Ier[1] && t.ThrePending;
+            ms_int = t.Ier[3] && t.MsrDelta != 0;
             if(t.rst && access)
                 apb_grp.sample();
-            if(t.rst && t.RxValid)
+            loop = t.Mcr[4];
+            pop = access && !t.PWrite && (t.PAddr == 8'd0) && !t.Dlab && (t.RxCount != 0);
+            thr_write = access && t.PWrite && (t.PAddr[7:2] == 0) && t.PStrb[0] && !t.Dlab;
+            clear = access && t.PWrite && (t.PAddr[7:2] == 0) && t.PStrb[2] && (t.PWData[16] != t.FifoEn || (t.PWData[16] && t.PWData[17]));
+            if(t.rst && (loop ? thr_write : t.RxValid))
             begin
-                pop = access && !t.PWrite && (t.PAddr == 8'd0) && !t.Dlab && (t.RxCount != 0);
                 rx_grp.sample(int'(t.RxCount), pop);
+                path_grp.sample(t.FifoEn, loop, t.RxCount != 0, pop, clear);
             end
-            state_grp.sample(t.rst, t.Irq, rx_int, thre_int);
+            state_grp.sample(t.rst, t.Irq, rx_int, thre_int, ms_int);
         endfunction:write
 
     endclass:uart_subscriber

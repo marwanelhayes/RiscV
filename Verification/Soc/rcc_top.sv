@@ -7,8 +7,8 @@ module rcc_top;
 
     localparam int NPULSE    = 30;
     localparam int MIN_CYCLES = 3000;
-    localparam int NDUT      = 4;
-    localparam int DIVS [NDUT] = '{1, 2, 3, 8};
+    localparam int NDUT      = 5;
+    localparam int DIVS [NDUT] = '{1, 2, 3, 7, 8};
 
     bit   clk;
     logic rst;
@@ -24,11 +24,13 @@ module rcc_top;
         end
     end
 
+    logic PClks [NDUT];
+
     for (genvar i = 0; i < NDUT; i++)
     begin : g
-        logic PClk, ARst, PRst;
+        logic ARst, PRst;
 
-        rcc #(.PCLK_DIV(DIVS[i])) Dut (.clk(clk), .rst(rst), .PClk(PClk), .ARst(ARst), .PRst(PRst));
+        rcc #(.PCLK_DIV(DIVS[i])) Dut (.clk(clk), .rst(rst), .PClk(PClks[i]), .ARst(ARst), .PRst(PRst));
     end
 
     bind rcc rcc_sva #(.PCLK_DIV(PCLK_DIV)) RccSva (.*, .Done(rcc_top.Done));
@@ -40,6 +42,38 @@ module rcc_top;
         begin
             #1;
         end
+    endtask
+
+    // For each divider, releases the reset and then asserts it again while that PClk is low.
+    task automatic ResetLowPhase();
+        for (int i = 0; i < NDUT; i++)
+        begin
+            rst = 1'b1;
+            WaitOffEdge(CLK_PERIOD * 30);
+            @(negedge PClks[i]);
+            #1;
+            rst = 1'b0;
+            WaitOffEdge(CLK_PERIOD * 3);
+        end
+        `uvm_info("DIRECTED", "DIRECTED rcc_reset_low_phase", UVM_LOW)
+    endtask
+
+    // Releases the reset for 0 to 3 clk edges, asserts it again, then checks a full release.
+    task automatic ResetInterrupted();
+        for (int n = 0; n < 4; n++)
+        begin
+            @(negedge clk);
+            #1;
+            rst = 1'b1;
+            #(CLK_PERIOD * n + 1);
+            rst = 1'b0;
+            #(CLK_PERIOD * 3);
+            rst = 1'b1;
+            WaitOffEdge(CLK_PERIOD * 30);
+            rst = 1'b0;
+            WaitOffEdge(CLK_PERIOD * 3);
+        end
+        `uvm_info("DIRECTED", "DIRECTED rcc_reset_interrupted", UVM_LOW)
     endtask
 
     int Len;
@@ -64,6 +98,8 @@ module rcc_top;
             rst = 1'b0;
             WaitOffEdge(Len);
         end
+        ResetLowPhase();
+        ResetInterrupted();
         rst = 1'b1;
         WaitOffEdge(CLK_PERIOD * 100);
         while ($time < CLK_PERIOD * MIN_CYCLES)

@@ -1,10 +1,8 @@
 clint_sva.sv
 clint_item_pkg.sv
 clint_config_pkg.sv
-clint_driver_pkg.sv
 clint_monitor_pkg.sv
 clint_seq_pkg.sv
-clint_agent_pkg.sv
 clint_scoreboard_pkg.sv
 clint_subscriber_pkg.sv
 clint_predictor_pkg.sv
