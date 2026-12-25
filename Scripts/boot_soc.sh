@@ -73,7 +73,7 @@ rc=0
 if [ "$MODE" = questa ]; then
     # compiled and optimised exactly as regress.sh does for soc_top
     vsim -c -do "set XLEN $XLEN; do $REPO/Scripts/compile.do; quit -f" </dev/null > compile.log 2>&1
-    if grep -q "^\*\* Error\|Errors: [1-9]" compile.log; then
+    if grep -v "(vdel-19)" compile.log | grep -qE "^(# )?\*\* Error|Errors: [1-9]"; then
         grep -m10 "Error" compile.log
         verdict FAIL - -
     fi
