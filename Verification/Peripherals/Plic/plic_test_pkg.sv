@@ -23,6 +23,7 @@ package plic_test_pkg;
             uvm_reg_hw_reset_seq hw_reset = uvm_reg_hw_reset_seq::type_id::create("hw_reset");
             hw_reset.model = env.reg_model;
             hw_reset.start(null);
+            `uvm_info("DIRECTED", "DIRECTED plic_reset_values", UVM_LOW)
         endtask:pre_main
 
         // Runs the directed sequence, the reset sequence and the built-in register sequences.
@@ -35,6 +36,7 @@ package plic_test_pkg;
             env.reg_model.reset();
             bit_bash.model = env.reg_model;
             bit_bash.start(null);
+            `uvm_info("DIRECTED", "DIRECTED plic_bit_bash", UVM_LOW)
             access.model = env.reg_model;
             access.start(null);
         endtask:post_main

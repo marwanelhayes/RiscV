@@ -269,6 +269,22 @@ package clint_seq_pkg;
             beat(K_CMP_LO_R, 0, 0, 4'hF, 2);
         endtask:narrow_live
 
+        // Writes each register with every strobe value and a different byte in each lane, from two known values, and reads it back.
+        task byte_strobes ();
+            clint_kind_t wr_kind [5] = '{K_MSIP_W, K_CMP_LO_W, K_CMP_HI_W, K_TIME_LO_W, K_TIME_HI_W};
+            clint_kind_t rd_kind [5] = '{K_MSIP_R, K_CMP_LO_R, K_CMP_HI_R, K_TIME_LO_R, K_TIME_HI_R};
+            foreach (wr_kind[r])
+            begin
+                for (int m = 0; m < 32; m++)
+                begin
+                    beat(wr_kind[r], 0, m[4] ? 32'h1010_1010 : 32'h0101_0101);
+                    beat(wr_kind[r], 0, m[4] ? 32'h4433_2211 : 32'h8866_4422, m[3:0]);
+                    beat(rd_kind[r], 0);
+                end
+            end
+            beat(K_MSIP_W, 0, 0);
+        endtask:byte_strobes
+
         // Runs the named directed groups, the reset group at the slow ratio and the rest at the fast one.
         virtual task body ();
             rtc_reset();
@@ -284,6 +300,8 @@ package clint_seq_pkg;
             `uvm_info("DIRECTED", "DIRECTED clint_wide_atomic", UVM_LOW)
             narrow_live();
             `uvm_info("DIRECTED", "DIRECTED clint_narrow_live", UVM_LOW)
+            byte_strobes();
+            `uvm_info("DIRECTED", "DIRECTED clint_byte_strobes", UVM_LOW)
             idle(3);
         endtask:body
 

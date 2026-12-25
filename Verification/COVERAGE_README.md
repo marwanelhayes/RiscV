@@ -217,7 +217,7 @@ mismatches. Fixed by widening the parameter to `csr_index_t`.
 - `held_cg` {0, 1, >=2 cycles}: a finished result held by `hold` before it is taken (the unit test drives `hold` on ~30% of cycles)
 - Handshake (valid/busy/done) is covered by the SVA covers `c_busy_during_op`, `c_done_low_while_busy`, `c_valid_low_between_ops`: item-level sampling sees one finished op per item and cannot hit them
 - SVA (`fpu_sva.sv`): `a_fflags_hold` (Fflags stable while `hold`), `a_fflags_zero` (Fflags == 0 for FSGNJ*/FMV/FCLASS), each with a cover
-- The Python golden was removed; `flp_ref_pkg` is the single reference and `flp_ref_selftest`, called by `flp_top` at time 0, checks it against hand-computed vectors.
+- The Python golden was removed; `flp_ref_pkg` is the reference of the scoreboard; Berkeley TestFloat vectors (`flp_testfloat`) are a second, independent one. `flp_ref_selftest`, called by `flp_top` at time 0, checks `flp_ref_pkg` against hand-computed vectors.
 
 ### Fetch (`fetch_subscriber_pkg.sv`) — 100%
 - `rst_cg`: active{0}, idle{1}

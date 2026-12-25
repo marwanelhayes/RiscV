@@ -215,6 +215,28 @@ module rvc_top;
         `uvm_info("DIRECTED", "DIRECTED rvc_no_system", UVM_LOW)
     endtask
 
+    logic [31:0] Gnu [65536];
+
+    // Compares every expansion with the table that GNU binutils produced, when the run gives one.
+    task automatic GnuTable();
+        string File;
+        if (!$value$plusargs("RVC_GNU=%s", File))
+        begin
+            `uvm_info("RVC", "no GNU table given", UVM_LOW)
+            return;
+        end
+        $readmemh(File, Gnu);
+        for (int v = 0; v < 65536; v++)
+        begin
+            if (v[1:0] != 2'b11 && First[v] !== Gnu[v])
+            begin
+                Mismatches++;
+                `uvm_error("RVC", $sformatf("parcel %04h: DUT %08h GNU %08h", v, First[v], Gnu[v]))
+            end
+        end
+        `uvm_info("DIRECTED", "DIRECTED rvc_gnu_table", UVM_LOW)
+    endtask
+
     // Expands every 16-bit compressed parcel and counts the rows hit and the mismatches.
     initial
     begin
@@ -255,6 +277,7 @@ module rvc_top;
         end
         ReverseSweep();
         NoSystem();
+        GnuTable();
         `uvm_info("RVC", $sformatf("XLEN=%0d checked=%0d mismatches=%0d (expect 49152 checked)",
                                    XL, Checked, Mismatches), UVM_LOW)
         if (Checked != 49152)

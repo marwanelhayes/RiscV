@@ -25,6 +25,8 @@ Scripts/
 ├── sim_risc.do      # Simulate full processor verification
 ├── regress.sh       # Headless regression (all tops x XLEN x seeds, compliance, merged coverage)
 ├── synth.sh         # Yosys synthesis (outputs in Scratch/syn/out_rv<XLEN>/)
+├── rvc_gnu_table.py # Expansion of every compressed parcel by the GNU tools (rvc_top)
+├── testfloat_vectors.sh # Berkeley TestFloat vectors (flp_top)
 ├── untrack.sh       # Untrack generated files
 └── README.md        # This file
 ```
@@ -83,6 +85,8 @@ Scripts/regress.sh -c                       # also run the riscv-tests complianc
 Scripts/regress.sh -t "" -c                 # compliance suite only
 Scripts/regress.sh -t "" -f                 # upstream and directed FENCE.I tests only
 Scripts/regress.sh -t "" -S                 # SoC suite only (soc_top, Verification/Soc/tests)
+Scripts/regress.sh -t "" -E                 # architectural certification tests on soc_top
+ACT_ONLY='M-*' Scripts/regress.sh -t "" -E  # only the programs that match the glob
 SOC_ONLY=soc_traffic SOC_SEED='1 2' Scripts/regress.sh -t "" -S -P "1 7"   # one SoC program, two seeds, two PCLK_DIV values
 Scripts/regress.sh -K "10:37 37:10"          # bus_top once per ACLK:PCLK period pair (ns)
 Scripts/regress.sh -A "30 95"               # risc_top also with 30 % and 95 % AXI stalls
@@ -92,6 +96,17 @@ JOBS=4 Scripts/regress.sh                   # fewer parallel simulations (defaul
 ```
 
 **Merged coverage:** after the runs of each XLEN, all UCDBs are merged with `vcover merge` into `Scratch/x<xlen>/merged.ucdb`, and the end of the regression prints one coverage line per covergroup type (also in `Scratch/x<xlen>/coverage.txt`). Open the merged database with `vsim -viewcov Scratch/x32/merged.ucdb` or report it with `vcover report -details`.
+
+**External references** (`ThirdParty/`, not tracked; `THIRD_PARTY=<dir>` selects another folder):
+
+| Row | Reference | Without the tools |
+|---|---|---|
+| `rvc_top` | `rvc_gnu_table.py`: the Buildroot GNU assembler and disassembler expand every compressed parcel | the regression stops |
+| `flp_top` | `testfloat_vectors.sh`: Berkeley TestFloat 3 and SoftFloat 3 with the RISC-V specialization | the vectors are skipped, `flp_testfloat` does not print |
+| `-E` | `Program/build_act.py`: riscv-arch-test 4 with the results of the Sail model | the row `act build` fails |
+
+`-E` runs each certification program on `soc_top` with the instruction-set simulator and Spike in lock-step. A program checks its own
+results and ends through the finisher. A failed program prints the reason on the UART: `run/jobs/act-<name>/uart.log`.
 
 **Compliance (`-c`):** `Verification/Program/build_tests.py` builds the riscv-tests rv<XLEN>ui/um/ua/uf/mi/si `-p-` programs (unmodified sources, a link script for the core's 128 KiB address space) and, at XLEN 32 only, the rv32ui/um/ua `-v-` (Sv32 virtual-memory) programs from a build-time copy of `env/` with `DRAM_BASE = 0` (`link_v.ld`, `tohost.txt` = kernel VA `0xFFC00000 + tohost`) and each one runs on `risc_top` with `+UVM_TESTNAME=risc_compliance_test`. A test passes when it writes `tohost = 1` and the ISS lock-step reports no mismatch. Needs `riscv64-unknown-elf-gcc` and the riscv-tests sources in `third_party/riscv-tests` (`git clone --recursive https://github.com/riscv-software-src/riscv-tests third_party/riscv-tests`). Programs that do not fit the address space are listed as SKIP.
 

@@ -25,6 +25,7 @@ package clint_test_pkg;
             uvm_reg_bit_bash_seq  bit_bash = uvm_reg_bit_bash_seq::type_id::create("bit_bash");
             hw_reset.model = env.reg_model;
             hw_reset.start(null);
+            `uvm_info("DIRECTED", "DIRECTED clint_reset_values", UVM_LOW)
             access.model = env.reg_model;
             access.start(null);
             bit_bash.model = env.reg_model;

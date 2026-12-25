@@ -75,14 +75,19 @@ package flp_test_pkg;
             op.operation = FSQRT_S;
             op.InA = 64'h0000000000000001;
             check_result(op, 64'h1E60000000000000, 5'h00);
+            `uvm_info("DIRECTED", "DIRECTED flp_golden_vectors", UVM_LOW)
         endtask:pre_main
 
         // Runs the reset and held-request scenarios after the main sequence.
         virtual task post_main ();
             flp_directed_seq directed;
+            flp_value_seq    values;
             directed = flp_directed_seq::type_id::create("directed");
             directed.vif = configuration.vif;
             directed.start(env.agent.seq);
+            values = flp_value_seq::type_id::create("values");
+            values.vif = configuration.vif;
+            values.start(env.agent.seq);
         endtask:post_main
 
     endclass:flp_test

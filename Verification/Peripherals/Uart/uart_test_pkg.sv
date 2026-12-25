@@ -26,6 +26,7 @@ package uart_test_pkg;
             reset_seq = uvm_reg_hw_reset_seq::type_id::create("reset_seq");
             reset_seq.model = env.regmodel;
             reset_seq.start(null);
+            `uvm_info("DIRECTED", "DIRECTED uart_reset_values", UVM_LOW)
             access_seq = uvm_reg_access_seq::type_id::create("access_seq");
             access_seq.model = env.regmodel;
             access_seq.start(null);

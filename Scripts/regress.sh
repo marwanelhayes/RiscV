@@ -25,7 +25,7 @@
 #   soc/            SoC directed test program directories (-S)
 #   merged.ucdb     all runs merged; coverage.txt its per-covergroup summary
 #
-# Usage: Scripts/regress.sh [-n N] [-s "seed ..."] [-x "32 64"] [-t "top ..."] [-c|-f] [-S] [-P "n ..."] [-K "a:p ..."] [-A "pct ..."] [-C] | -V LOG
+# Usage: Scripts/regress.sh [-n N] [-s "seed ..."] [-x "32 64"] [-t "top ..."] [-c|-f] [-S] [-E] [-P "n ..."] [-K "a:p ..."] [-A "pct ..."] [-C] | -V LOG
 #   -n N     number of random seeds (default 3)
 #   -s LIST  explicit seeds instead of random ones
 #   -x LIST  XLEN values (default "32 64")
@@ -37,6 +37,9 @@
 #   SOC_ONLY: list of SoC programs to run (default all).
 #   -S       also run the SoC directed tests (Verification/Soc/tests/*.S) on soc_top,
 #            ISS + Spike lock-step at the virt map (contract: Verification/Soc/README.md)
+#   -E       also run the RISC-V architectural certification tests (Program/build_act.py) on soc_top, ISS + Spike
+#            lock-step. The programs stay in ACT_DIR (default ThirdParty/out/act), so only the first run builds them.
+#   ACT_ONLY: glob of the certification programs to run, for example "M-*" (default all).
 #   -P LIST  PCLK_DIV values (default "1"): every soc_top run is repeated per value with
 #            -gPCLK_DIV=<n>, row name suffix .p<n>
 #   -K LIST  bus_top clock pairs "<aclk_ns>:<pclk_ns>[:<clint_pclk_ns>]" (default: the bench default only): every
@@ -49,6 +52,7 @@
 #            in the UCDBs; slower
 #   -V LOG   print the verdict of an existing transcript (PASS, or FAIL and the first offending line) and exit
 #   WORK     scratch directory (default <repo>/Scratch; deleted at the start of every run)
+#   THIRD_PARTY  folder of the external suites and tools (default <repo>/ThirdParty)
 #   JOBS     parallel simulations (default 12; each needs ~250 MB RAM)
 #   MEM_MIN_MB  RAM guard (default 2048): a new simulation starts only when MemAvailable (capped by the
 #            cgroup v2 memory.max - memory.current) is at least this many MB, or when none of this script runs
@@ -81,6 +85,7 @@ set -u
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 WORK=${WORK:-$REPO/Scratch}
 JOBS=${JOBS:-12}
+export THIRD_PARTY=${THIRD_PARTY:-$REPO/ThirdParty}
 MUT_V=${MUT_V:-}
 MUT_INST=${MUT_INST:-}
 MUTANTS=${MUTANTS:-}
@@ -92,6 +97,8 @@ TOPS="risc_top fetch_top decode_top execute_top mem_top writeback_top hazard_top
 COMPLIANCE=0
 FENCE_I=0
 SOC=0
+ACT=0
+ACT_DIR=${ACT_DIR:-}
 PDIVS="1"
 KPAIRS=""
 STALLS=""
@@ -111,7 +118,7 @@ row_verdict() {
     else echo PASS; fi
 }
 
-while getopts "n:s:x:t:cfCSP:K:A:V:" opt; do
+while getopts "n:s:x:t:cfCSEP:K:A:V:" opt; do
     case $opt in
         n) NSEEDS=$OPTARG ;;
         s) SEEDS=$OPTARG ;;
@@ -120,6 +127,7 @@ while getopts "n:s:x:t:cfCSP:K:A:V:" opt; do
         c) COMPLIANCE=1 ;;
         f) FENCE_I=1 ;;
         S) SOC=1 ;;
+        E) ACT=1 ;;
         C) CODECOV=1 ;;
         P) PDIVS=$OPTARG ;;
         K) KPAIRS=$OPTARG ;;
@@ -345,7 +353,7 @@ for xlen in $XLENS; do
 
     echo "[XLEN=$xlen] compiling..."
     vsim -c -do "set XLEN $xlen; do $REPO/Scripts/compile.do; quit -f" </dev/null > logs/compile.log 2>&1
-    if grep -q "^\*\* Error\|Errors: [1-9]" logs/compile.log; then
+    if grep -v "(vdel-19)" logs/compile.log | grep -qE "^(# )?\*\* Error|Errors: [1-9]"; then
         grep -m10 "Error" logs/compile.log
         ROWS+=("$(printf '%-5s %-8s %-24s %-5s %s' "$xlen" "-" "compile" "FAIL" "see $S/run/logs/compile.log")")
         FAILED=1
@@ -364,7 +372,7 @@ for xlen in $XLENS; do
     fi
     vtops=$TOPS
     [ $COMPLIANCE = 1 ] || [ $FENCE_I = 1 ] && [[ " $TOPS " != *" risc_top "* ]] && vtops="$vtops risc_top"
-    [ $SOC = 1 ] && vtops="$vtops soc_top"
+    [ $SOC = 1 ] || [ $ACT = 1 ] && vtops="$vtops soc_top"
     shapes=""
     [ -z "$MUT_V" ] && shapes=$CACHE_WAYS
     for top in mem_top fetch_top; do
@@ -381,6 +389,12 @@ for xlen in $XLENS; do
                 extra=(); NOSPIKE=""
                 case $top in
                     fetch_top) extra=(-gPROGRAM_DIR="$prog") ;;
+                    rvc_top)   [ -f "$S/rvc_gnu.hex" ] || python3 "$REPO/Scripts/rvc_gnu_table.py" "$xlen" "$S/rvc_gnu.hex" || exit 1
+                               extra=(+RVC_GNU="$S/rvc_gnu.hex") ;;
+                    flp_top)   if [ -f "$THIRD_PARTY/berkeley-testfloat-3/COPYING.txt" ]; then   # independent vectors when the suite is there
+                                   [ -f "$WORK/testfloat.txt" ] || bash "$REPO/Scripts/testfloat_vectors.sh" "$WORK/testfloat.txt" || exit 1
+                                   extra=(+TESTFLOAT="$WORK/testfloat.txt")
+                               fi ;;
                     risc_top)  extra=(-gPROGRAM_DIR="$prog")
                                if [ -f "$SPIKE_LIB.so" ]; then extra+=(-sv_lib "$SPIKE_LIB" +SPIKE)   # Spike lock-step next to the ISS
                                else NOSPIKE=" NOSPIKE"; fi ;;
@@ -478,6 +492,27 @@ for xlen in $XLENS; do
                 done
             done
         done < logs/soc_build.log
+    fi
+
+    # ── Architectural certification tests on soc_top (self-checking with the results of the Sail model) ──
+    if [ $ACT = 1 ]; then
+        act=${ACT_DIR:-$THIRD_PARTY/out/act}/x$xlen
+        echo "[XLEN=$xlen] building the architectural certification tests..."
+        if ! python3 "$REPO/Program/build_act.py" --xlen "$xlen" --out "$act" > logs/act_build.log 2>&1; then
+            tail -3 logs/act_build.log
+            ROWS+=("$(printf '%-5s %-8s %-24s %-5s %s' "$xlen" "-" "act build" "FAIL" "see $S/run/logs/act_build.log")")
+            FAILED=1
+        fi
+        for bin in "$act"/bin/${ACT_ONLY:-*}.bin; do
+            [ -f "$bin" ] || continue
+            name=$(basename "$bin" .bin)
+            python3 "$REPO/Program/build_tests.py" --image "$bin" --xlen "$xlen" --out "$S/act/$name" || exit 1
+            extra=(); NOSPIKE=""
+            [ -f "$SPIKE_LIB.so" ] && extra=(-sv_lib "$SPIKE_LIB" +SPIKE) || NOSPIKE=" NOSPIKE"
+            echo "[XLEN=$xlen] act-$name"
+            queue "$xlen" 1 soc_top "act-$name" -gPROGRAM_DIR="$S/act/$name" "${extra[@]}" +IMAGE="$S/act/$name/image.hex" \
+                +MAX_CYCLES=20000000 +DIRECTED="act_${name%%[-_]*}"
+        done
     fi
 done
 

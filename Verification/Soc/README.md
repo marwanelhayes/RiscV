@@ -45,6 +45,9 @@ One test class starts each virtual sequence; `Scripts/regress.sh -S` picks the t
 | `soc_error_test` | `soc_wberr_vseq`, which runs `soc_error_vseq` first | `soc_dram_error` | one DRAM page answers with SLVERR and DECERR in turn, then the window follows the marks of the program so that write-backs fail (no lock-step: the models have no bus errors) |
 | `soc_fail_test` | `soc_vseq` | `soc_finish_fail` | the program must end with fail code 0x2A |
 
+`+DIRECTED=<name>` prints `DIRECTED <name>` when the program passes. The architectural certification tests (`Scripts/regress.sh -E`)
+use it: each program reports its group, for example `act_M`.
+
 A program that runs under a reset sequence writes all of its memory before it reads it: the reference models keep stores
 that a reset took out of the data cache.
 

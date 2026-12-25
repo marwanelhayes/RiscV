@@ -76,6 +76,37 @@ module rcc_top;
         `uvm_info("DIRECTED", "DIRECTED rcc_reset_interrupted", UVM_LOW)
     endtask
 
+    // For each divider, releases the reset and then asserts it again while that PClk is high.
+    task automatic ResetHighPhase();
+        for (int i = 0; i < NDUT; i++)
+        begin
+            rst = 1'b1;
+            WaitOffEdge(CLK_PERIOD * 30);
+            @(posedge PClks[i]);
+            #1;
+            rst = 1'b0;
+            #1;
+            if (DIVS[i] > 1 && PClks[i] !== 1'b0)
+            begin
+                `uvm_error("RCC", $sformatf("PCLK_DIV=%0d PClk still high after rst fell", DIVS[i]))
+            end
+            WaitOffEdge(CLK_PERIOD * 3);
+        end
+        `uvm_info("DIRECTED", "DIRECTED rcc_reset_high_phase", UVM_LOW)
+    endtask
+
+    // Asserts the reset for 1 to 40 time units and for 1 to 30 clk cycles, with a full release after each pulse.
+    task automatic ResetWidths();
+        for (int n = 1; n <= 70; n++)
+        begin
+            rst = 1'b1;
+            WaitOffEdge(CLK_PERIOD * 30);
+            rst = 1'b0;
+            WaitOffEdge((n <= 40) ? n : CLK_PERIOD * (n - 40));
+        end
+        `uvm_info("DIRECTED", "DIRECTED rcc_reset_widths", UVM_LOW)
+    endtask
+
     int Len;
 
     // Drives the reset pulses, waits for the run length, then ends the simulation.
@@ -100,6 +131,8 @@ module rcc_top;
         end
         ResetLowPhase();
         ResetInterrupted();
+        ResetHighPhase();
+        ResetWidths();
         rst = 1'b1;
         WaitOffEdge(CLK_PERIOD * 100);
         while ($time < CLK_PERIOD * MIN_CYCLES)

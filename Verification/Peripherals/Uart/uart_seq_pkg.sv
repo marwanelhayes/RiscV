@@ -389,6 +389,35 @@ package uart_seq_pkg;
             reg_xfer(K_REG_WR, 3'd1, 8'h00);
         endtask:loopback_modem
 
+        // Resets with received bytes stored, the transmit-empty interrupt pending and DLAB set, alone and during a read, then reads every register.
+        task reset_active ();
+            for(int in_read = 0; in_read < 2; in_read++)
+            begin
+                setup(1);
+                reg_xfer(K_REG_WR, 3'd1, 8'h02);
+                reg_xfer(K_REG_WR, 3'd0, 8'hC3);
+                repeat(3) rx_byte();
+                reg_xfer(K_REG_WR, 3'd7, 8'hA5);
+                reg_xfer(K_REG_WR, 3'd4, 8'h0B);
+                reg_xfer(K_REG_WR, 3'd3, 8'h9B);
+                reg_xfer(K_REG_WR, 3'd0, 8'h5A);
+                reg_xfer(K_REG_WR, 3'd1, 8'h3C);
+                fork
+                    reset(2);
+                    if(in_read == 1)
+                        reg_xfer(K_REG_RD, 3'd0);
+                join
+                for(int a = 0; a < 8; a++)
+                    reg_xfer(K_REG_RD, a[2:0]);
+                reg_xfer(K_REG_WR, 3'd3, 8'h80);
+                reg_xfer(K_REG_RD, 3'd0);
+                reg_xfer(K_REG_RD, 3'd1);
+                reg_xfer(K_REG_WR, 3'd3, 8'h00);
+                rx_byte();
+                reg_xfer(K_REG_RD, 3'd0);
+            end
+        endtask:reset_active
+
         // Runs the named directed groups on an empty RX FIFO.
         virtual task body ();
             thre_rearm();
@@ -409,6 +438,8 @@ package uart_seq_pkg;
             `uvm_info("DIRECTED", "DIRECTED uart_loopback_data", UVM_LOW)
             loopback_modem();
             `uvm_info("DIRECTED", "DIRECTED uart_loopback_modem", UVM_LOW)
+            reset_active();
+            `uvm_info("DIRECTED", "DIRECTED uart_reset_active", UVM_LOW)
             idle(3);
         endtask:body
 

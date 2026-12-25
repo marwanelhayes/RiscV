@@ -274,7 +274,9 @@ package plic_seq_pkg;
             last_claim = '{0, 0};
             directed(0);
             directed(1);
+            `uvm_info("DIRECTED", "DIRECTED plic_claim_complete", UVM_LOW)
             routing();
+            `uvm_info("DIRECTED", "DIRECTED plic_routing", UVM_LOW)
             reset_dut();
             fork
                 begin
@@ -332,12 +334,182 @@ package plic_seq_pkg;
             idle(1);
         endtask:complete_high_bits
 
-        // Runs the named directed group on both contexts.
+        // Sends one transfer to an offset that has no register.
+        task unmapped_xfer (bit wr, bit [PLIC_OFF_W-1:0] offset, bit [31:0] d);
+            new_item();
+            if (!item.randomize() with {Kind == K_UNMAPPED; PWrite == wr; PAddr == offset; PWData == d; Gap == 1; (PWrite -> PStrb == 4'hF);})
+                `uvm_error(get_type_name(), "Directed unmapped randomization failed")
+            send_item();
+        endtask:unmapped_xfer
+
+        // Reads or writes the pending register.
+        task pending_xfer (bit wr, bit [31:0] d = 0);
+            new_item();
+            if (!item.randomize() with {Kind == K_READBACK; RdSel == 1; PWrite == wr; PWData == d; Gap == 1; (PWrite -> PStrb == 4'hF);})
+                `uvm_error(get_type_name(), "Directed pending randomization failed")
+            send_item();
+        endtask:pending_xfer
+
+        // Reads the registers of source s and of both contexts.
+        task read_state (bit [4:0] s);
+            rd(0, 0, s);
+            pending_xfer(0);
+            for (int c = 0; c < 2; c++)
+            begin
+                rd(2, c[0], 1);
+                rd(3, c[0], 1);
+            end
+        endtask:read_state
+
+        // Gives every register a value that is not its reset value, with source 3 in flight on context c and source 5 pending.
+        task busy_state (bit c);
+            wr_prio(3, 7);
+            wr_prio(5, 6);
+            wr_en(c, (32'h1 << 3) | (32'h1 << 5));
+            wr_en(!c, 32'hFFFF_FFFE);
+            wr_thr(!c, 5);
+            level(bit_of(3) | bit_of(5));
+            idle(2);
+            claim(c);
+            wr_thr(c, 3);
+            pending_xfer(0);
+        endtask:busy_state
+
+        // Writes every offset without a register and checks that it reads zero and that no register changed.
+        task unmapped ();
+            bit [PLIC_OFF_W-1:0] offset [9] = '{26'h0, 26'h80, 26'h1004, 26'h2004, 26'h2100, 26'h200008, 26'h201008, 26'h202000, 26'h3FFFFFC};
+            reset_dut();
+            busy_state(0);
+            foreach (offset[i])
+            begin
+                unmapped_xfer(1, offset[i], 32'hFFFF_FFFF);
+                unmapped_xfer(0, offset[i], 0);
+                read_state(5);
+            end
+        endtask:unmapped
+
+        // Writes zeros and ones to the pending register while one source is pending, then claims that source only.
+        task pending_read_only ();
+            reset_dut();
+            wr_prio(5, 3);
+            wr_en(0, 32'hFFFF_FFFE);
+            level(bit_of(5));
+            idle(2);
+            pending_xfer(0);
+            pending_xfer(1, 32'h0);
+            pending_xfer(0);
+            pending_xfer(1, 32'hFFFF_FFFF);
+            pending_xfer(0);
+            claim(0);
+            claim(0);
+            level('0);
+            complete(0, 5);
+            idle(1);
+        endtask:pending_read_only
+
+        // Writes each priority value with the upper bits clear and set to the first and the last source.
+        task priority_values ();
+            bit [4:0] source [2] = '{5'd1, 5'(PLIC_SOURCES)};
+            reset_dut();
+            foreach (source[i])
+            begin
+                for (int v = 0; v < 8; v++)
+                begin
+                    wr_prio(source[i], 32'(v));
+                    rd(0, 0, source[i]);
+                    wr_prio(source[i], 32'hFFFF_FFF8 | 32'(7 - v));
+                    rd(0, 0, source[i]);
+                end
+            end
+        endtask:priority_values
+
+        // Toggles several lines while their sources are pending and while they are in flight, and completes with the line low and high.
+        task line_toggle (bit c);
+            bit [PLIC_SOURCES:1] lines = bit_of(2) | bit_of(9) | bit_of(PLIC_SOURCES);
+            reset_dut();
+            wr_prio(2, 5);
+            wr_prio(9, 4);
+            wr_prio(5'(PLIC_SOURCES), 3);
+            wr_en(c, 32'hFFFF_FFFE);
+            level(lines);
+            idle(2);
+            repeat (3)
+            begin
+                level('0);
+                idle(2);
+                pending_xfer(0);
+                level(lines);
+                idle(2);
+                pending_xfer(0);
+            end
+            repeat (3)
+                claim(c);
+            repeat (3)
+            begin
+                level('0);
+                idle(2);
+                pending_xfer(0);
+                level(lines);
+                idle(2);
+                pending_xfer(0);
+            end
+            level(bit_of(9));
+            idle(1);
+            complete(c, 2);
+            complete(c, 9);
+            complete(c, 5'(PLIC_SOURCES));
+            idle(2);
+            pending_xfer(0);
+            claim(c);
+            claim(c);
+            level('0);
+            complete(c, 9);
+            idle(1);
+        endtask:line_toggle
+
+        // Resets with a source pending, one in flight and, when chosen, a claim in progress, with the lines low or still high after it.
+        task reset_active (bit c, bit in_claim, bit lines_high);
+            reset_dut();
+            busy_state(c);
+            if (!lines_high)
+                level('0);
+            fork
+                reset(2);
+                if (in_claim)
+                    claim(c);
+            join
+            last_claim = '{0, 0};
+            read_state(3);
+            read_state(5);
+            claim(c);
+            claim(!c);
+            wr_prio(3, 1);
+            wr_en(c, 32'h1 << 3);
+            idle(2);
+            claim(c);
+            level('0);
+            complete(c, 3);
+            idle(1);
+        endtask:reset_active
+
+        // Runs the named directed groups on both contexts.
         virtual task body ();
             last_claim = '{0, 0};
             complete_high_bits(0);
             complete_high_bits(1);
             `uvm_info("DIRECTED", "DIRECTED plic_complete_high_bits", UVM_LOW)
+            unmapped();
+            `uvm_info("DIRECTED", "DIRECTED plic_unmapped", UVM_LOW)
+            pending_read_only();
+            `uvm_info("DIRECTED", "DIRECTED plic_pending_read_only", UVM_LOW)
+            priority_values();
+            `uvm_info("DIRECTED", "DIRECTED plic_priority_values", UVM_LOW)
+            line_toggle(0);
+            line_toggle(1);
+            `uvm_info("DIRECTED", "DIRECTED plic_line_toggle", UVM_LOW)
+            for (int v = 0; v < 8; v++)
+                reset_active(v[0], v[1], v[2]);
+            `uvm_info("DIRECTED", "DIRECTED plic_reset_active", UVM_LOW)
         endtask:body
 
     endclass:plic_directed_vseq

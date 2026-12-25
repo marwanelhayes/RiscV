@@ -110,6 +110,7 @@ package soc_test_pkg;
             uvm_event         final_ev = uvm_event_pool::get_global("ISS_FINAL");
             uvm_report_server rs = uvm_report_server::get_server();
             bit               ok;
+            string            directed;
             wait (main_sequence.ended);
             ok = (reason == "uart_done") || (reason == "finisher" && good_finish());
             if(!ok)
@@ -121,6 +122,8 @@ package soc_test_pkg;
             check_output();
             ok &= (rs.get_severity_count(UVM_ERROR) == 0) && (rs.get_severity_count(UVM_FATAL) == 0);
             `uvm_info(get_type_name(), $sformatf("SOC RESULT %s reason=%s cycles=%0d minstret=%0d", ok ? "PASS" : "FAIL", reason, cycle, configuration.vif.pck.Minstret), UVM_LOW)
+            if(ok && $value$plusargs("DIRECTED=%s", directed))
+                `uvm_info("DIRECTED", {"DIRECTED ", directed}, UVM_LOW)
         endtask:post_main
 
     endclass:soc_base_test
