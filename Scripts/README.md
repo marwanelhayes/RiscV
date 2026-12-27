@@ -23,6 +23,7 @@ Scripts/
 ├── sim_pmp.do       # Simulate PMP verification
 ├── sim_rvc.do       # Simulate c_expander exhaustive check
 ├── sim_risc.do      # Simulate full processor verification
+├── sim_ddr5.do      # Simulate the DDR5 controller bench with one test
 ├── regress.sh       # Headless regression (all tops x XLEN x seeds, compliance, merged coverage)
 ├── synth.sh         # Yosys synthesis (outputs in Scratch/syn/out_rv<XLEN>/)
 ├── rvc_gnu_table.py # Expansion of every compressed parcel by the GNU tools (rvc_top)
@@ -94,6 +95,15 @@ Scripts/regress.sh -c -S -C                 # also collect code coverage of the 
 Scripts/regress.sh -V run.log               # verdict of an existing transcript
 JOBS=4 Scripts/regress.sh                   # fewer parallel simulations (default 12, ~250 MB RAM each)
 ```
+
+**DDR5 controller bench:** `ddr5_top` is not in the default tops, because it elaborates only with the controller RTL or with the bench model.
+```sh
+Scripts/regress.sh -t ddr5_top                                   # every DDR5 test on the controller
+DDR5_MODEL=1 DDR5_TESTS=axi_rand_vseq DDR5_CLOCKS="100_400_50 533_400_133" Scripts/regress.sh -t ddr5_top
+DDR5_ID_WIDTH=1 Scripts/regress.sh -t ddr5_top                   # ID width 1, rows end in .id1
+DDR5_MODEL=1 DDR5_FAULTS="apb_lock_missing:apb_lock_vseq" Scripts/regress.sh -x 64 -t ddr5_top
+```
+With `DDR5_FAULTS` only the listed runs start, a FAIL row is the expected result, and `FAIL_FAST` has no effect.
 
 **Merged coverage:** after the runs of each XLEN, all UCDBs are merged with `vcover merge` into `Scratch/x<xlen>/merged.ucdb`, and the end of the regression prints one coverage line per covergroup type (also in `Scratch/x<xlen>/coverage.txt`). Open the merged database with `vsim -viewcov Scratch/x32/merged.ucdb` or report it with `vcover report -details`.
 

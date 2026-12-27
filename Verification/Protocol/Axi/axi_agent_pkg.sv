@@ -71,6 +71,8 @@ package axi_agent_pkg;
 
         // Samples the coverage of one access.
         virtual function void write (axi_item t);
+            if (t.ev != AXI_DONE)
+                return;
             sub_item = t;
             worst = AXI_OKAY;
             foreach (t.resp[i])

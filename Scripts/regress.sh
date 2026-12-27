@@ -30,6 +30,14 @@
 #   -s LIST  explicit seeds instead of random ones
 #   -x LIST  XLEN values (default "32 64")
 #   -t LIST  testbench tops (default: all sixteen; -t "" runs none)
+#            ddr5_top is not in the default list: it needs the DDR5 controller RTL, or DDR5_MODEL=1 (bench model), to
+#            elaborate. Its variables:
+#              DDR5_TESTS     sequences to run (default all)
+#              DDR5_CLOCKS    AXI_controller_APB clocks in MHz (default "400_400_100")
+#              DDR5_ID_WIDTH  AXI ID width (default 4; 1 adds the row suffix .id1)
+#              DDR5_MODEL=1   the bench model in place of the controller
+#              DDR5_FAULTS    "<fault>:<test> ...": only these runs, the fault planted in the bench model, row suffix .f_<fault>
+#            Rows: ddr5_top.<test>.k<clocks>.s<seed>[.id1][.f_<fault>]. FAIL_FAST has no effect when DDR5_FAULTS is set.
 #   -c       also run the riscv-tests compliance suite (Program/build_tests.py)
 #            (the -v- programs run Sv32 at XLEN 32, Sv39 at XLEN 64)
 #   -f       run just the two FENCE.I tests from that suite
@@ -216,7 +224,7 @@ killtree() {
 # fail_fast: with FAIL_FAST=1 and a finished row FAIL: kill the running simulations, print the
 # stop line, exit 1 (2 in mutant mode, where the unmutated baseline is the only row source)
 fail_fast() {
-    [ "${FAIL_FAST:-}" = 1 ] || return 0
+    [ "${FAIL_FAST:-}" = 1 ] && [ -z "${DDR5_FAULTS:-}" ] || return 0
     local row f p
     for row in "${ROWS[@]}"; do
         [[ $row == @* ]] || continue
@@ -320,6 +328,7 @@ vopt_tops() {
         src=work.$top
         gopt=()
         [[ $top == *_top_w* ]] && src=work.${top%_w*} && gopt=(-gWAY="${top##*_w}")   # cache shape
+        [ "$top" = ddr5_top ] && gopt=(-timescale 1ns/1ps -GID_WIDTH="${DDR5_ID_WIDTH:-4}" -GBENCH_MODEL="${DDR5_MODEL:-0}")
         if [ -n "$MUT_V" ]; then
             src=""
             paths=""
@@ -341,6 +350,33 @@ vopt_tops() {
         fi
         [ -n "$src" ] && vopt -64 +acc +floatparameters "${gopt[@]}" "${COVOPT[@]}" "$src" ${MUT_V:+-L mutlib} -o "${top}_opt" </dev/null > "logs/vopt_$top.log" 2>&1 ||
             { ROWS+=("$(printf '%-5s %-8s %-24s %-5s %s' "$xlen" "-" "vopt $top" "FAIL" "see $PWD/logs/vopt_$top.log")"); FAILED=1; }
+    done
+}
+
+if [[ " $TOPS " == *" ddr5_trace_top "* ]]; then
+    echo "regress.sh: ddr5_trace_top plays one trace per run (+TRACE=<name> +KIND=clean|bad) and is not a regression top" >&2
+    exit 2
+fi
+
+# ddr5_queue <xlen> <seed>: one run per test (or fault:test pair of DDR5_FAULTS) and clock set of ddr5_top
+ddr5_queue() {
+    local xlen=$1 seed=$2 pair k test fault name id=""
+    local tests=${DDR5_TESTS:-all}
+    [ "${DDR5_ID_WIDTH:-4}" = 1 ] && id=.id1
+    [ "$tests" = all ] && tests=$(grep -oE '^ *"[a-z0-9_]+_vseq":' "$REPO/Verification/Ddr5/ddr5_test_pkg.sv" | tr -d ' ":')
+    local pairs=()
+    if [ -n "${DDR5_FAULTS:-}" ]; then
+        for pair in $DDR5_FAULTS; do pairs+=("$pair"); done
+    else
+        for test in $tests; do pairs+=(":$test"); done
+    fi
+    for pair in "${pairs[@]}"; do
+        fault=${pair%%:*} test=${pair#*:}
+        for k in ${DDR5_CLOCKS:-400_400_100}; do
+            name=ddr5_top.$test.k$k.s$seed$id${fault:+.f_$fault}
+            echo "[XLEN=$xlen seed=$seed] $name"
+            queue "$xlen" "$seed" ddr5_top "$name" +DDR5_TEST="$test" +CLOCKS="$k" ${fault:+"+DDR5_FAULT=$fault"}
+        done
     done
 }
 
@@ -387,6 +423,7 @@ for xlen in $XLENS; do
             python3 "$REPO/Program/riscv_testcase_generator.py" --xlen "$xlen" --seed "$seed" --out-dir "$prog" > /dev/null || exit 1
             for top in $TOPS; do
                 extra=(); NOSPIKE=""
+                [ "$top" = ddr5_top ] && { ddr5_queue "$xlen" "$seed"; continue; }
                 case $top in
                     fetch_top) extra=(-gPROGRAM_DIR="$prog") ;;
                     rvc_top)   [ -f "$S/rvc_gnu.hex" ] || python3 "$REPO/Scripts/rvc_gnu_table.py" "$xlen" "$S/rvc_gnu.hex" || exit 1
