@@ -3,4 +3,5 @@
 -F Models/files.f
 -F Interconnect/files.f
 -F Peripherals/files.f
+-F Ddr5/files.f
 -F Soc/files.f

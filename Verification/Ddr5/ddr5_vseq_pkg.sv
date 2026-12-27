@@ -1549,9 +1549,15 @@ package ddr5_vseq_pkg;
             super.new(name);
         endfunction:new
 
-        // The whole initialization with the reset values of all registers and the full device times.
+        // The whole initialization with the reset values of all registers and the full device times, then with both long times one clock longer.
         virtual task scenario ();
             p_sequencer.phy_vif.ShortInit = 0;
+            reg_wr(R_CTRL, 32'h1);
+            wait_ready(1000, 3000);
+            rw(32'h40);
+            hard_reset();
+            reg_wr(R_TINIT1, R_RESET[3] + 1);
+            reg_wr(R_TINIT3, R_RESET[4] + 1);
             reg_wr(R_CTRL, 32'h1);
             wait_ready(1000, 3000);
             rw(32'h40);
@@ -1890,6 +1896,153 @@ package ddr5_vseq_pkg;
         endtask:scenario
 
     endclass:ddr_register_times_vseq
+
+    // Used by ddr5_test_pkg.
+    class ddr_long_times_vseq extends ddr5_base_seq;
+
+        `uvm_object_utils(ddr_long_times_vseq)
+
+        // Constructs the sequence.
+        function new (string name = "ddr_long_times_vseq");
+            super.new(name);
+        endfunction:new
+
+        // Bank and bank group times near their largest values in all banks, then one refresh interval longer than 4096 clocks.
+        virtual task scenario ();
+            reg_wr(R_TRCD, 40);
+            reg_wr(R_TRC, 63);
+            reg_wr(R_TRDA, 48);
+            reg_wr(R_TWRA, 63);
+            reg_wr(R_TWTRL, 60);
+            reg_wr(R_TWTRS, 48);
+            bring_up();
+            for (int b = 0; b < 16; b++)
+            begin
+                wr(32'h0010_0000 + ((b % 4) << 5) + ((b / 4) << 13));
+                rd(32'h0010_0000 + (((b + 1) % 4) << 5) + ((b / 4) << 13));
+                same_bank(((b % 4) << 5) + ((b / 4) << 13), 2);
+            end
+            drain();
+            hard_reset();
+            reg_wr(R_TREFI, 2060);
+            reg_wr(R_REFRESH, 32'h1);
+            bring_up();
+            wait_dfi(2000);
+            wait_ref(1);
+            rw(32'h0);
+        endtask:scenario
+
+    endclass:ddr_long_times_vseq
+
+    // Used by ddr5_test_pkg.
+    class ddr_dll_wait_vseq extends ddr5_base_seq;
+
+        `uvm_object_utils(ddr_dll_wait_vseq)
+
+        // Constructs the sequence.
+        function new (string name = "ddr_dll_wait_vseq");
+            super.new(name);
+        endfunction:new
+
+        // Holds the initialization in the wait for the DLL lock time, reads its status there, resets there and starts again.
+        virtual task scenario ();
+            bit rdy;
+            bit [3:0] code;
+            p_sequencer.phy_vif.TrainDelay[0] = 0;
+            repeat (3)
+            begin
+                reg_wr(R_TDLLK, 511);
+                start_init();
+                repeat (8000)
+                begin
+                    get_state(rdy, code);
+                    if (code >= 8)
+                        break;
+                end
+                if (code != 8)
+                    `uvm_error(get_type_name(), $sformatf("state 8 not seen, state %0d", code))
+                hard_reset();
+                get_state(rdy, code);
+            end
+            reg_wr(R_TDLLK, 511);
+            start_init();
+            wait_ready(0, 20000);
+            rw(32'h0);
+        endtask:scenario
+
+    endclass:ddr_dll_wait_vseq
+
+    // Used by ddr5_test_pkg.
+    class ddr_init_time_bits_vseq extends ddr5_base_seq;
+
+        `uvm_object_utils(ddr_init_time_bits_vseq)
+
+        // Constructs the sequence.
+        function new (string name = "ddr_init_time_bits_vseq");
+            super.new(name);
+        endfunction:new
+
+        // Loads the two long initialization times with every bit set and with 1, and resets soon after each load; the device reset is low for 1 us before the short time.
+        virtual task scenario ();
+            start_init(32'h1F_FFFF, 100);
+            wait_dfi(40);
+            hard_reset();
+            start_init(420, 32'h1F_FFFF);
+            wait_dfi(600);
+            hard_reset();
+            wait_dfi(500);
+            start_init(1, 32'h1F_FFFF);
+            wait_dfi(40);
+            hard_reset();
+            bring_up();
+            rw(32'h0);
+        endtask:scenario
+
+    endclass:ddr_init_time_bits_vseq
+
+    // Used by ddr5_test_pkg.
+    class axi_ready_edge_vseq extends ddr5_base_seq;
+
+        `uvm_object_utils(axi_ready_edge_vseq)
+
+        // Constructs the sequence.
+        function new (string name = "axi_ready_edge_vseq");
+            super.new(name);
+        endfunction:new
+
+        // Sweeps an address over the clocks around the first status read that shows Ready; address bit 31 changes on both channels.
+        virtual task scenario ();
+            int unsigned target;
+            bit [31:0] a;
+            for (int d = 0; d < 32; d++)
+            begin
+                target = ddr5_ref_count + 1;
+                start_init();
+                repeat (8000)
+                begin
+                    if (ddr5_ref_count >= target)
+                        break;
+                    wait_dfi(1);
+                end
+                wait_dfi(300);
+                a = 32'h40 + ((d % 4 < 2) ? 32'h8000_0000 : 32'h0);
+                fork
+                    wait_ready();
+                    begin
+                        clocks(d);
+                        if (d % 2 == 0)
+                            wr(a);
+                        else
+                            rd(a, 0, 0);
+                    end
+                join
+                drain();
+                rw(a ^ 32'h8000_0000);
+                hard_reset();
+            end
+        endtask:scenario
+
+    endclass:axi_ready_edge_vseq
 
     // Used by ddr5_test_pkg.
     class ddr_burst_data_order_vseq extends ddr5_base_seq;

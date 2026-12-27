@@ -1,0 +1,10 @@
+ddr5_pkg.sv
+ddr5_sync.sv
+ddr5_fifo.sv
+ddr5_regs.sv
+ddr5_init.sv
+ddr5_refresh.sv
+ddr5_sched.sv
+ddr5_dfi.sv
+ddr5_axi.sv
+ddr5_ctrl.sv

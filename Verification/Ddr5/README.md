@@ -12,7 +12,7 @@ Test bench of the DDR5 controller `ddr5_ctrl`.
 - Memory model: one byte for each address, from the AXI burst pseudocode. It never reads the device model.
 - Scoreboard: every response, ID, read beat and register transfer; every command against the request queue order, the write block rules and the programmed times.
 - The bench model proves the bench, not the controller. It is never a reference for the design.
-- The top can stop all clocks, invert the inputs of the AXI or APB port between two clock edges, and show the traffic of another APB peripheral. With inverted inputs it checks that no output of that port changes between two edges.
+- The top can stop all clocks, invert the inputs of the AXI or APB port between two clock edges, and show the traffic of another APB peripheral. With inverted inputs it checks that no output of that port changes between two edges. The AXI response payload is checked in every test, also while its VALID is low.
 
 ## Coverage
 

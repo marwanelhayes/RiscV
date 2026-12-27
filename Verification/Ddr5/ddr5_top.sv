@@ -159,6 +159,19 @@ module ddr5_top
         end
     end
 
+    // Checks that no response payload changes between two rising edges of the AXI clock, also while its VALID is low.
+    always @(axi_intf.MRRData, RId, RResp, axi_intf.MRRLast, BId, BResp)
+    begin
+        if (clk_intf.rst === 1'b1)
+        begin
+            // Checks that the response payload changes at a clock edge.
+            a_axi_payload_still: assert ($realtime == t_axi)
+                else uvm_report_error("SVA_GLITCH", "an AXI response payload changed between two clock edges");
+            // Covers a change of a response payload at a clock edge.
+            a_axi_payload_still_cover: cover ($realtime == t_axi);
+        end
+    end
+
     // Checks that no APB output changes between two rising edges of the APB clock while the inputs are inverted.
     always @(apb_intf.PRData, PReady, PSlvErr)
     begin
@@ -550,7 +563,7 @@ module ddr5_top
         realtime limit;
         limit = 3ms;
         if ($value$plusargs("DDR5_TEST=%s", test) && test == "ddr_init_real_times_vseq")
-            limit = 9ms;
+            limit = 13ms;
         #(limit);
         `uvm_error("WATCHDOG", "simulated time limit reached")
         uvm_root::get().die();
